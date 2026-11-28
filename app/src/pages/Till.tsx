@@ -13,10 +13,11 @@ import { DiscFields, discProblem } from '../components/Discount';
 import { QtyBox } from '../components/QtyBox';
 import { TicketsModal } from '../components/Tickets';
 import { useDeliveries, useOrders } from '../data/queries';
-import { getDevice, getParked, getSnapshot, nextInvoiceNo, peekInvoiceNo, takeInvoiceNo, outboxAll, outboxPut, setDevice, setParked, setSnapshot, type Device, type OutboxEntry, type Parked, type Snapshot } from '../offline/store';
+import { getDevice, getParked, getSnapshot, nextInvoiceNo, outboxAll, outboxPut, setParked, setSnapshot, type Device, type OutboxEntry, type Parked, type Snapshot } from '../offline/store';
 import { isNetworkError, startSync, syncOutbox } from '../offline/sync';
-import type { Category, Invoice, Product, Rank, SaleOrder, Settings, Shop, StockRow, Vendeur } from '../lib/types';
-import { CreditModal, PromoPicker, promoLines } from './Vendeurs';
+import type { Category, Invoice, Product, Rank, SaleOrder, Settings, Shop, StockRow } from '../lib/types';
+import { PromoPicker, promoLines } from './Vendeurs';
+import { registerOnce } from '../offline/device';
 
 const SHORT: Record<string, string> = { 'half dzn': '½ dz', dzn: 'dz', carton: 'ctn', 'half ctn': '½ ctn', 'quarter ctn': '¼ ctn' };
 /** A line of the sale: one item in one unit. */
@@ -69,19 +70,6 @@ export async function refreshSnapshot(shopId: string): Promise<Snapshot> {
 /** The shop admin always sells; a till operator only when the Admin turned on "Till operators sell directly". */
 const canSell = (isAdmin: boolean, s: Snapshot | null | undefined) => isAdmin || !!s?.settings.features?.till_sells;
 
-// one registration at a time per shop, so a double start never makes two tills
-const inflight = new Map<string, Promise<Device>>();
-function registerOnce(shopId: string, known: string | null): Promise<Device> {
-  if (!inflight.has(shopId)) inflight.set(shopId, (async () => {
-    try {
-      const r = await rpc<{ id: string; code: string; last_seq: number; shop_code: string }>('register_device', { p_device: known });
-      const d = { id: r.id, code: r.code, last_seq: r.last_seq, shop_code: r.shop_code, shop_id: shopId };
-      await setDevice(d); return d;
-    } finally { inflight.delete(shopId); }
-  })());
-  return inflight.get(shopId)!;
-}
-
 export default function Till() {
   const { profile } = useAuth();
   const toast = useToast(), nav = useNavigate();
@@ -91,7 +79,6 @@ export default function Till() {
   const [customer, setCustomer] = useState(''), [custDraft, setCustDraft] = useState(''), [editing, setEditing] = useState<SaleOrder | null>(null), [tickets, setTickets] = useState(false);
   const [pick, setPick] = useState<{ pid: string; k: string | null } | null>(null), [check, setCheck] = useState(false), [disc, setDisc] = useState(false), [tok, setTok] = useState<string | null>(null), [askCode, setAskCode] = useState(false), [reject, setReject] = useState<SaleOrder | null>(null);
   const [last, setLast] = useState<Invoice | null>(null), [view, setView] = useState<Invoice | null>(null), [outbox, setOutbox] = useState<OutboxEntry[]>([]), [flash, setFlash] = useState(false);
-  const [credit, setCredit] = useState(false);
   // promo items given free with this cash sale (Shop Admin, with the switch on): sent just after the sale, not invoiced
   const [promoLn, setPromoLn] = useState<Record<string, string>>({}), [promoPick, setPromoPick] = useState(false);
   const [cashFor, setCashFor] = useState<{ total: number; info: string; prints?: boolean; go: (pay: PayIn) => Promise<boolean>; cancel: () => void } | null>(null);
@@ -304,45 +291,6 @@ export default function Till() {
     if (!cashStep) { void sell(cart, dp, customer, null).then((ok) => { if (ok) resetSale(); }); return; }
     setCashFor({ total: T.total, info: `${custName(customer)} · ${T.count} ${T.count === 1 ? 'item' : 'items'}`, go: async (t) => { const ok = await sell(cart, dp, customer, null, t); if (ok) resetSale(); return ok; }, cancel: () => {} });
   };
-  // goods on credit to a vendeur (shop admin, Vendeurs on): the server checks and records it at once, so it needs the
-  // connection; the till number is used up only once the server has the invoice
-  const onCredit = isAdmin && !!snap?.settings.features?.vendeurs;
-  // day: today, or a past day for a credit sale entered late; ir: the internal rate it is owed at, in USD
-  const sellCredit = async (v: Vendeur, promo: { product_id: string; qty: number }[], note: string, day: string, ir: number) => {
-    if (busy.current || !snap) return false;
-    if (!dev) { toast('Connect to the internet once to register this till', 'bad'); return false; }
-    if (!navigator.onLine) { toast('Goods on credit need the internet connection', 'bad'); return false; }
-    const pr = cartPriced(cart.filter((l) => byId.has(l.pid)), byId, rate);
-    if (!pr.length) return false;
-    const S = totals(pr, dp, vat);
-    if (overLimit(S)) { toast(discProblem(dp, S.gross), 'warn'); return false; }
-    busy.current = true;
-    try {
-      // a past day: the sale is dated at noon of that day
-      const { no, n } = await peekInvoiceNo(dev), id = crypto.randomUUID(), t = day && day < today() ? new Date(day + 'T12:00:00').toISOString() : new Date().toISOString();
-      const items = pr.map((l) => ({ product_id: l.pid, name: l.p.name, unit: l.u.piece ? 'piece' : l.u.u, mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty, price: l.price, line: l.price * l.qty }));
-      const res = await rpc<{ status: string; no: string; due_date: string | null; promo: { no: string; value: number } | null }>('submit_invoice', { p: {
-        id, no, device_id: dev.id, cashier_id: profile!.id, t, rate, usd_rate: ir, vat_rate: vat, ...(typeof dp === 'number' ? { disc_pct: dp } : { disc: S.disc }),
-        customer: v.name, vendeur_id: v.id, items: items.map(({ product_id, unit, mult, piece, qty, price }) => ({ product_id, unit, mult, piece, qty, price })),
-        ...(promo.length ? { promo, promo_note: note } : {}) } });
-      await takeInvoiceNo(dev, n);
-      const inv: Invoice = { id, no, shop_id: shopId, cashier_id: profile!.id, cashier_name: profile!.name, t, rate, vat_rate: vat, gross: S.gross, disc_pct: S.pct, disc: S.disc, total: S.total, vat: S.vat, ht: S.ht,
-        tendered: 0, change: 0, copies: oneCopy ? 1 : 2, printed: oneCopy ? 1 : 2, items, edits: [], synced: true, customer: v.name, order_id: null, prepared_by_name: null, vendeur_id: v.id, due_date: res.due_date, usd_rate: ir };
-      // the till's stock: the goods, and the promo items (pcs or sets)
-      const stock = { ...snap.stock };
-      for (const l of pr) stock[l.pid] = takeLocal(stock[l.pid] ?? { qty: 0, open_pieces: 0 }, l.qty, l.u.piece ? 0 : l.u.mult, !!l.u.piece, l.p.pieces_per_set);
-      for (const l of promo) { const p = byId.get(l.product_id); if (p) stock[p.id] = takeLocal(stock[p.id] ?? { qty: 0, open_pieces: 0 }, l.qty, 1, false, p.pieces_per_set); }
-      const next = { ...snap, stock }; setSnap(next); void setSnapshot(next);
-      printHTML(saleCopies(inv, snap.settings.company, snap.shop, false, oneCopy));
-      setLast(inv);
-      toast(`Invoice ${no}: ${fUSD(Math.round((S.total / ir) * 100) / 100)} on credit to ${v.name}, due ${res.due_date ? res.due_date.split('-').reverse().join('/') : ''}.${res.promo ? ` Promo ${res.promo.no}: ${fCDF(res.promo.value)} of items, not invoiced.` : ''} Printing.`);
-      resetSale();
-      return true;
-    } catch (e) {
-      toast(isNetworkError(e) ? 'No connection: the goods were not given on credit. Try again when the internet is back.' : (e as Error).message, 'bad');
-      return false;
-    } finally { busy.current = false; }
-  };
   // approving an order: with the switch on, the cash received is asked first
   const sellOrder = async (lines: CartLine[], d: Disc, o: SaleOrder) => {
     if (!cashStep) return sell(lines, d, o.customer, o);
@@ -430,11 +378,10 @@ export default function Till() {
           <div className="grand"><span>{sells ? 'To pay' : 'Order total'}</span><b>{fCDF(T.total)}</b></div></div>
         {cashPromoOn && sells ? <button type="button" id="promobtn" className={`btn sm full ${promoLines(promoLn).length ? 'primary' : 'ghost'}`} style={{ marginBottom: 8 }} onClick={() => setPromoPick(true)} disabled={!priced.length}>
           <Icon n="gift" /> {promoLines(promoLn).length ? `Promo items: ${promoLines(promoLn).reduce((a, l) => a + l.qty, 0)} pcs, free with this sale` : 'Add promo items, free with this sale'}</button> : null}
-        <div className={`cact ${onCredit ? 'four' : 'three'}`}>
+        <div className="cact three">
           {/* the till operator's Discount button is locked: it opens with the Discount passcode from the Admin, once per invoice */}
           {<button id="discbtn" className={`btn ${T.disc ? 'primary' : ''}`} onClick={() => (isAdmin || tok ? setDisc(true) : setAskCode(true))} disabled={!cart.length} title={isAdmin || tok ? 'Discount on this invoice, as a percentage or an amount' : 'Discount on this invoice: locked, it opens with the Discount passcode'} aria-label="Discount on this invoice"><Icon n={isAdmin || tok ? 'tag' : 'lock'} /><span>{T.disc ? (typeof dp === 'number' ? `${dp}%` : fNum(T.disc)) : 'Discount'}</span></button>}
           <button id="park" className="btn" onClick={park} disabled={!priced.length} title="Put this sale aside and serve the next customer"><Icon n="pause" /><span>Park sale</span></button>
-          {onCredit ? <button id="creditbtn" className="btn" onClick={() => setCredit(true)} disabled={!priced.length || !ready} title="Give these goods on credit to a vendeur"><Icon n="users" /><span>On credit</span></button> : null}
           {sells
             ? <button id="paybtn" className="paybtn cash" onClick={pay} disabled={!priced.length || !ready}><Icon n="cash" /> {cashStep ? 'Take payment' : 'Take cash and print'}</button>
             : <button className="paybtn" onClick={() => void sendOrder()} disabled={!priced.length || !ready}><Icon n="printer" /> Print invoice and send for approval</button>}</div>
@@ -498,7 +445,6 @@ export default function Till() {
           {!navigator.onLine ? <Note warn i="wifioff">No connection now: promo items cannot be recorded until the till is online.</Note> : null}
           <PromoPicker products={snap.products} stockOf={(id) => { const p = byId.get(id); return p ? left(p) : 0; }} rate={rate} lines={promoLn} setLines={setPromoLn} />
         </Modal> : null}
-      {credit ? <CreditModal total={T.total} count={T.count} products={snap.products} stockOf={(id) => { const p = byId.get(id); return p ? left(p) : 0; }} rate={rate} usdRate={usdRate} onClose={() => setCredit(false)} onGive={sellCredit} /> : null}
       {showParked ? <ParkedModal list={parked} onResume={resume} onDelete={unpark} onClose={() => setShowParked(false)} /> : null}
       {tickets ? <TicketsModal products={hotSort(snap.products, snap.ranks)} rate={rate} shopName={snap.shop.name} onClose={() => setTickets(false)} /> : null}
       {view ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<button className="btn" onClick={() => setView(null)}>Close</button>}><div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, snap.settings.company, snap.shop, { copy: 'client', cash: cashStep }) }} /></Modal> : null}

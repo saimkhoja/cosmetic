@@ -29,7 +29,9 @@ export interface Product {
  *  net cost of one carton (or set), empty when the gross cost counts; cost_usd the cost that counts, per pc (or set). */
 export interface Cost { product_id: string; carton_cost_usd: number; net_cost_usd?: number | null; cost_usd: number }
 export interface StockRow { shop_id: string; product_id: string; qty: number; open_pieces: number }
-export interface InvoiceItem { line_no?: number; product_id: string; name: string; unit: string; mult: number; piece: boolean; qty: number; price: number; line: number }
+export interface InvoiceItem { line_no?: number; product_id: string; name: string; unit: string; mult: number; piece: boolean; qty: number; price: number; line: number;
+  /** a sale to a vendeur: the selling price in USD of the unit, and the line in USD */
+  price_usd?: number | null; line_usd?: number | null }
 export interface InvoiceEdit { at: string; by_name: string; reason: string; from_total: number; to_total: number }
 export interface Invoice {
   id: string; no: string; shop_id: string; cashier_id?: string; cashier_name: string; t: string; rate: number; vat_rate: number;
@@ -45,6 +47,8 @@ export interface Invoice {
   revised_from?: number | null;
   /** goods on credit: the vendeur who owes the invoice, and when it falls due */
   vendeur_id?: string | null; due_date?: string | null;
+  /** a sale to a vendeur from Vendeurs: what the vendeur owes, the selling prices in USD added up */
+  credit_usd?: number | null;
 }
 /** What a vendeur owes, from the server: payments settle the oldest goods first. Amounts in CDF. */
 export interface VendeurOpen { invoice_id: string | null; no: string; date: string; due: string; amount: number; owed: number; days_overdue: number }

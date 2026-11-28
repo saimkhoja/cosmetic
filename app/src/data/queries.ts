@@ -30,7 +30,7 @@ export const useDeliveries = (shopId?: string | null, enabled = true) => useQuer
 export const useInvoices = (shopId: string, sinceISO: string | null, find = '') => useQuery({
   queryKey: ['invoices', shopId, sinceISO, find],
   queryFn: async () => {
-    let q = supabase.from('invoices').select('*, items:invoice_items(line_no,product_id,name,unit,mult,piece,qty,price,line), edits:invoice_edits(at,by_name,reason,from_total,to_total)').eq('shop_id', shopId).order('t', { ascending: false }).limit(500);
+    let q = supabase.from('invoices').select('*, items:invoice_items(line_no,product_id,name,unit,mult,piece,qty,price,line,price_usd,line_usd), edits:invoice_edits(at,by_name,reason,from_total,to_total)').eq('shop_id', shopId).order('t', { ascending: false }).limit(500);
     if (sinceISO) q = q.gte('t', sinceISO);
     if (find) q = q.or(`no.ilike.%${find}%,customer.ilike.%${find}%,cashier_name.ilike.%${find}%`);
     const list = rows<Invoice>(await q);

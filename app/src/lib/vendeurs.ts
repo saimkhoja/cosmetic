@@ -1,6 +1,7 @@
 // Vendeurs: what the till and the Vendeurs tab say about a vendeur. What a vendeur owes is kept in USD.
 import { fCDF, fUSD } from './format';
-import type { VendeurState } from './types';
+import type { Product, VendeurState } from './types';
+import type { Unit } from './units';
 
 /** 2026-11-29 as 29/11/2026 */
 export const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
@@ -39,4 +40,15 @@ export function vendeurPayment(balance: number, usd: number | string, cdf: numbe
     // to pay it all: whole dollars, or Francs at the taux rounded up to 50 FC
     allUsd: Math.ceil(bal), allCdf: r > 0 ? Math.ceil((bal * r) / 50) * 50 : 0,
   };
+}
+
+/** A line of a sale to a vendeur: the item's selling price in USD for the unit (set by the Admin) × the quantity, in
+ *  cents; the same in Francs at the internal rate `ir`, a whole number of FC a unit. Mirrors vendeur_sale on the server. */
+export function saleLine(p: Pick<Product, 'id'>, u: Unit, qty: number, ir: number) {
+  const q = Math.max(0, Math.floor(Number(qty) || 0)), price = Math.round(u.usd * ir);
+  return { pid: p.id, unit: u, qty: q, usd: c2(u.usd * q), priceCdf: price, cdf: price * q };
+}
+/** What a vendeur owes for the sale: the lines' USD added up (each already in cents), and the Francs of the sale. */
+export function saleTotals(lines: { usd: number; cdf: number; qty: number }[]) {
+  return { usd: c2(lines.reduce((a, l) => a + l.usd, 0)), cdf: lines.reduce((a, l) => a + l.cdf, 0), units: lines.reduce((a, l) => a + l.qty, 0) };
 }

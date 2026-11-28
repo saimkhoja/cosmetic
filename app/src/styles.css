@@ -592,3 +592,18 @@ button.uchip svg{font-size:11px}
 .arrival-sec{margin-bottom:18px}.arrival-sec:last-child{margin-bottom:0}
 .arrival-head{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-bottom:8px}
 .arrival-q{color:var(--ok);font-size:16px}
+
+/* a sale to a vendeur (Vendeurs → New sale) */
+.salev{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:12px 14px;border:1.5px solid var(--line);border-radius:14px;background:var(--blue-l);margin-bottom:14px}
+.salegrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:14px;align-items:start;margin-bottom:12px}
+.salefound{max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.salefi{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.salefi:last-child{border-bottom:0}
+.saleunits{display:flex;flex-wrap:wrap;gap:6px}
+.saleunits .btn{min-height:34px;padding:0 10px;font-size:13px}
+.salecart{border:1.5px solid var(--line);border-radius:14px;padding:12px;background:var(--card)}
+.saletotal{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--ok-l)}
+.saletotal span:first-child{font-weight:800}
+.saletotal b{font-size:24px;color:var(--ok);margin-left:auto}
+.saletotal .code{flex-basis:100%;text-align:right}
+@media(max-width:860px){.salegrid{grid-template-columns:1fr}}

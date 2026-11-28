@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditWarnings, ddmm, vendeurPayment } from './vendeurs';
+import { creditWarnings, ddmm, saleLine, saleTotals, vendeurPayment } from './vendeurs';
 import type { VendeurState } from './types';
 
 const base: VendeurState & { name: string; credit_limit_usd: number } = { name: 'Papa Jean', credit_limit_usd: 100, balance: 20, available: 80, over_limit: false,
@@ -35,5 +35,21 @@ describe('vendeur payments off a USD debt', () => {
   });
   it('says how to pay it all: whole dollars, or Francs rounded up to 50', () => {
     expect(vendeurPayment(4.65, '', '', 2850, 2850)).toMatchObject({ allUsd: 5, allCdf: 13300 });
+  });
+});
+
+describe('a sale to a vendeur', () => {
+  const pcs = { u: 'pcs', mult: 1, usd: 15.52 }, dzn = { u: 'dzn', mult: 12, usd: 16 };
+  it('owes the selling price in USD times the quantity, whatever the rates', () => {
+    const l = saleLine({ id: 'tomate' }, pcs, 3, 2330);
+    expect(l.usd).toBe(46.56);
+    expect(l.priceCdf).toBe(36162);
+    expect(l.cdf).toBe(108486);
+  });
+  it('adds the lines in cents', () => {
+    const t = saleTotals([saleLine({ id: 'a' }, pcs, 3, 2330), saleLine({ id: 'b' }, dzn, 2, 2330), saleLine({ id: 'c' }, { u: 'pcs', mult: 1, usd: 0.1 }, 3, 2330)]);
+    expect(t.usd).toBe(78.86);
+    expect(t.units).toBe(8);
+    expect(t.cdf).toBe(108486 + 2 * 37280 + 3 * 233);
   });
 });
