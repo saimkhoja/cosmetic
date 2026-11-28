@@ -118,16 +118,23 @@ export function BillModal({ grn, onClose }: { grn?: Grn; onClose: () => void }) 
   const due = f.due || (sup && f.bill_date ? ld(new Date(f.bill_date + 'T12:00:00').getTime() + sup.credit_days * 864e5) : '');
   const byId = new Map((products.data ?? []).map((p) => [p.id, p]));
   // billed quantity per item (defaults to what arrived); billed but not received becomes a claim against the supplier
+  // each item in the unit it was received in: cartons (its pcs per carton) or pcs (1)
+  type GI = { product_id: string; qty: number; std_cost_usd?: number | string | null; in_cartons?: boolean };
+  const fac = (i: GI) => { const n = byId.get(i.product_id)?.per_carton ?? 0; return i.in_cartons && n > 1 && i.qty % n === 0 ? n : 1; };
+  const uname = (i: GI, n: number) => (fac(i) > 1 ? `${n} ctn` : `${n} ${byId.get(i.product_id)?.stock_unit ?? 'pcs'}`);
   const [billed, setBilled] = useState<Record<string, string>>({});
-  const bq = (i: { product_id: string; qty: number }) => { const v = billed[i.product_id]; return v === undefined || v === '' ? i.qty : Math.max(0, parseInt(v) || 0); };
+  // billed, in pcs: the units typed times the pcs in each
+  const bq = (i: GI) => { const v = billed[i.product_id]; return v === undefined || v === '' ? i.qty : Math.max(0, parseInt(v) || 0) * fac(i); };
   const missing = (grn?.grn_items ?? []).filter((i) => bq(i) > i.qty), claim = sum(missing, (i) => (bq(i) - i.qty) * Number(i.std_cost_usd ?? 0));
-  // optional: the supplier's cost per pc, in the bill's currency, only to work out the bill amount; the item cost is not changed
-  // (a bill above or below item cost goes to Purchase price difference, as before). Empty: the item cost.
+  // optional: the supplier's price of one unit (a carton or a pc, as received), in the bill's currency, only to work out the
+  // bill amount; the item cost is not changed (a bill above or below item cost goes to Purchase price difference, as before).
+  // Empty: the item cost of one unit.
   const [cost, setCost] = useState<Record<string, string>>({});
-  const icost = (i: { std_cost_usd?: number | string | null }) => Number(i.std_cost_usd ?? 0) * (fc ? rate : 1);
-  const uc = (i: { product_id: string; std_cost_usd?: number | string | null }) => { const v = cost[i.product_id]; return v === undefined || v === '' ? icost(i) : Math.max(0, Number(v) || 0); };
+  const icost = (i: GI) => Number(i.std_cost_usd ?? 0) * fac(i) * (fc ? rate : 1);
+  const uc = (i: GI) => { const v = cost[i.product_id]; return v === undefined || v === '' ? icost(i) : Math.max(0, Number(v) || 0); };
   const r2 = (x: number) => Math.round(x * 100) / 100;
-  const costTyped = Object.values(cost).some((v) => v !== ''), lines = r2(sum(grn?.grn_items ?? [], (i) => bq(i) * uc(i)));
+  const lineTotal = (i: GI) => (bq(i) / fac(i)) * uc(i);
+  const costTyped = Object.values(cost).some((v) => v !== ''), lines = r2(sum(grn?.grn_items ?? [], lineTotal));
   // with a cost typed, an empty amount is the total of the lines
   const amt = f.amount !== '' ? Number(f.amount) || 0 : grn && costTyped ? lines : 0, amtUsd = fc ? amt / rate : amt;
   const money = (x: number) => (fc ? fCDF(x) : fUSD(x));
@@ -139,15 +146,16 @@ export function BillModal({ grn, onClose }: { grn?: Grn; onClose: () => void }) 
   const charge = (ledgers.data ?? []).filter((l) => l.active && ['direxp', 'indexp', 'fixed', 'stock', 'advances'].includes(l.group_code) && !l.shop_id);
   return (
     <Modal title={grn ? `Enter the bill for ${grn.no}` : 'Enter a supplier bill'} icon="receipt" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Save bill</button></>}>
-      {grn ? <><Note i="truck">{sup0?.name}: at item cost the goods received are <b>{fUSD(std)}</b>; a different bill amount goes to Purchase price difference. If the bill charges for more than arrived, enter the billed quantity. If the supplier's price differs, you can type their cost per pc: it only makes the bill amount, the item cost stays.</Note>
-        <div className="tw" style={{ marginBottom: 12 }}><table className="t" id="billedtbl"><thead><tr><th>Item</th><th className="r">Received</th><th style={{ width: 120 }}>Billed qty</th><th style={{ width: 140 }}>Cost per pc ({fc ? 'CDF' : 'USD'}), optional</th><th className="r">Line total</th></tr></thead><tbody>
-          {grn.grn_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r">{i.qty} {p?.stock_unit}</td>
-            <td><input className="input" type="number" min="0" inputMode="numeric" style={{ minHeight: 38 }} value={billed[i.product_id] ?? ''} placeholder={String(i.qty)} onChange={(e) => setBilled({ ...billed, [i.product_id]: e.target.value })} aria-label={`Billed ${p?.name}`} /></td>
-            <td><input className="input" type="number" min="0" step="any" style={{ minHeight: 38 }} value={cost[i.product_id] ?? ''} placeholder={String(fc ? Math.round(icost(i)) : Math.round(icost(i) * 10000) / 10000)} onChange={(e) => setCost({ ...cost, [i.product_id]: e.target.value })} aria-label={`Cost per pc ${p?.name}`} /></td>
-            <td className="r nw">{money(bq(i) * uc(i))}</td></tr>; })}
+      {grn ? <><Note i="truck">{sup0?.name}: at item cost the goods received are <b>{fUSD(std)}</b>; a different bill amount goes to Purchase price difference. If the bill charges for more than arrived, enter the billed quantity. If the supplier's price differs, you can type their unit price (per carton or per pc, as received): it only makes the bill amount, the item cost stays.</Note>
+        <div className="tw" style={{ marginBottom: 12 }}><table className="t" id="billedtbl"><thead><tr><th>Item</th><th className="r">Received</th><th style={{ width: 120 }}>Billed qty</th><th style={{ width: 140 }}>Unit price ({fc ? 'CDF' : 'USD'}), optional</th><th className="r">Line total</th></tr></thead><tbody>
+          {grn.grn_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r nw">{uname(i, i.qty / fac(i))}</td>
+            <td><input className="input" type="number" min="0" inputMode="numeric" style={{ minHeight: 38 }} value={billed[i.product_id] ?? ''} placeholder={String(i.qty / fac(i))} onChange={(e) => setBilled({ ...billed, [i.product_id]: e.target.value })} aria-label={`Billed ${p?.name}`} /></td>
+            <td><input className="input" type="number" min="0" step="any" style={{ minHeight: 38 }} value={cost[i.product_id] ?? ''} placeholder={String(fc ? Math.round(icost(i)) : Math.round(icost(i) * 10000) / 10000)} onChange={(e) => setCost({ ...cost, [i.product_id]: e.target.value })} aria-label={`Unit price ${p?.name}`} />
+              <div className="code">per {fac(i) > 1 ? `carton of ${fac(i)}` : p?.stock_unit === 'pcs' || !p ? 'pc' : p.stock_unit}</div></td>
+            <td className="r nw">{money(lineTotal(i))}</td></tr>; })}
           <tr><td colSpan={4}><b>Total of the lines</b>{costTyped ? null : <span className="code"> at item cost</span>}</td><td className="r nw" id="billlines"><b>{money(lines)}</b></td></tr>
         </tbody></table></div>
-        {missing.length ? <Note i="alert" warn>Billed but not received: {missing.map((i) => `${bq(i) - i.qty} ${byId.get(i.product_id)?.name ?? ''}`).join(', ')}. A claim of <b>{fUSD(claim)}</b> (at item cost) is set against this bill, so you only owe for what arrived.</Note> : null}</>
+        {missing.length ? <Note i="alert" warn>Billed but not received: {missing.map((i) => `${uname(i, (bq(i) - i.qty) / fac(i))} ${byId.get(i.product_id)?.name ?? ''}`).join(', ')}. A claim of <b>{fUSD(claim)}</b> (at item cost) is set against this bill, so you only owe for what arrived.</Note> : null}</>
         : <div className="frow"><div className="field"><label>Supplier</label><select className="input" value={f.supplier} onChange={(e) => { const s = suppliers.data?.find((x) => x.id === e.target.value); setF({ ...f, supplier: e.target.value, currency: s?.currency ?? f.currency }); }}><option value="">Choose</option>{(suppliers.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
           <div className="field"><label>For (charged to)</label><select className="input" value={f.account} onChange={set('account')}><option value="">Choose a ledger</option>{charge.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.group_name})</option>)}</select><span className="hint">Goods for the store come in through Goods in; use this for transport, services, equipment.</span></div></div>}
       <div className="frow three"><div className="field"><label>Supplier's bill no.</label><input id="bno" className="input" maxLength={40} value={f.bill_no} onChange={set('bill_no')} autoFocus /></div>

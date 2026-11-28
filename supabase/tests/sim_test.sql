@@ -2083,4 +2083,26 @@ select t.ok(not exists (
     where n.nspname in ('public', 'app') and m[1] !~* '\swhere\s'),
   'no function has a DELETE or UPDATE without WHERE (the live API refuses them)');
 
+-- a receipt remembers how each item was counted: cartons (whole cartons only) or pcs; a correction keeps it
+reset role;
+update settings set features = features - 'no_warehouse' where id = 1;
+update products set per_carton = 24 where id = t.get('lotion')::uuid;
+update products set per_carton = 12 where id = t.get('argan')::uuid;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('gu', public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'lines', jsonb_build_array(
+  jsonb_build_object('product_id', t.get('lotion'), 'qty', 48, 'ctn', true), jsonb_build_object('product_id', t.get('argan'), 'qty', 24, 'ctn', false))))->>'id');
+select t.put('gud', public.grn_detail(t.get('gu')::uuid)::text);
+select t.ok((select bool_and(case e->>'product_id' when t.get('lotion') then (e->>'in_cartons')::boolean and (e->>'per_carton')::int = 24 else not (e->>'in_cartons')::boolean end)
+  from jsonb_array_elements(t.get('gud')::jsonb->'items') e), 'goods counted in cartons are kept as cartons, goods counted in pcs as pcs');
+select public.edit_grn(jsonb_build_object('id', t.get('gu'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 72), jsonb_build_object('product_id', t.get('argan'), 'qty', 24))));
+reset role;
+select t.ok((select in_cartons from grn_items where grn_id = t.get('gu')::uuid and product_id = t.get('lotion')::uuid)
+  and not (select in_cartons from grn_items where grn_id = t.get('gu')::uuid and product_id = t.get('argan')::uuid), 'a correction keeps how each item was counted');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.edit_grn(jsonb_build_object('id', t.get('gu'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 70), jsonb_build_object('product_id', t.get('argan'), 'qty', 24))));
+reset role;
+select t.ok(not (select in_cartons from grn_items where grn_id = t.get('gu')::uuid and product_id = t.get('lotion')::uuid), 'a quantity that is no longer whole cartons shows in pcs');
+
 \echo ALL TESTS PASSED

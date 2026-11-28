@@ -47,7 +47,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     if (!sup) throw new Error('Choose the supplier first');
     if (noStore && !sid) throw new Error('Choose the shop the goods go into');
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
-    const r = await rpc<{ no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })) } });
+    const r = await rpc<{ no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })) } });
     const where = noStore ? open.find((x) => x.id === sid)?.name ?? 'the shop' : 'the store';
     await refresh('products', 'stock', 'grns', 'audit'); toast(`${r.no} saved: ${units} units added to ${where}. The Admin enters the bill.`); onClose();
   });
