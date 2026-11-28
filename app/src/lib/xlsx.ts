@@ -150,8 +150,12 @@ export function impParse(rows: Cell[][], existingNames: string[], existingSkus: 
       open_cartons: isNaN(oc) ? 0 : oc, open_pcs: isNaN(op) ? 0 : op, reorder: isNaN(ro) ? null : ro };
     // a cost per pc gives the gross carton cost when that is empty; given both, they must agree (to the cent per pc)
     const pcc = inum(g(r, 'pcCost')), pccBad = String(g(r, 'pcCost')).trim() !== '' && (isNaN(pcc) || pcc < 0);
-    if (!pccBad && !isNaN(pcc) && o.per_carton > 0) {
-      if (isNaN(o.carton_cost)) o.carton_cost = Math.round(pcc * o.per_carton * 10000) / 10000;
+    // given only by the pc (the carton columns empty or 0): an empty or 0 pcs per carton means it is sold by the pc (1),
+    // and a 0 gross or net carton cost counts as empty
+    if (!pccBad && !isNaN(pcc) && pcc > 0 && !(o.carton_cost > 0)) {
+      if (!(o.per_carton > 0)) o.per_carton = 1;
+      o.carton_cost = Math.round(pcc * o.per_carton * 1e9) / 1e9;  // not rounded to the cent: the price may equal the cost
+      if (o.net_cost === 0) o.net_cost = NaN;
     }
     const row: ImportRow = { n: hi + i + 2, o, sku, barcode, status: 'ok', msg: '', qty: 0 };
     if (pccBad) { row.status = 'bad'; row.msg = 'Cost per pc must be a number, or left empty'; out.push(row); return; }
@@ -163,10 +167,10 @@ export function impParse(rows: Cell[][], existingNames: string[], existingSkus: 
     else if (bl.some((b) => codes.has(b))) { row.status = 'bad'; row.msg = `This barcode is in the file twice (${bl.find((b) => codes.has(b))})`; }
     else if (bl.some((b) => !/^[A-Za-z0-9-]{3,32}$/.test(b))) { row.status = 'bad'; row.msg = 'Each barcode must be 3 to 32 letters or digits; separate several with ;'; }
     else if (bl.length > MAX_BARCODES) { row.status = 'bad'; row.msg = `At most ${MAX_BARCODES} barcodes per item`; }
-    else if (isNaN(o.net_cost) && String(g(r, 'netCost')).trim() !== '') { row.status = 'bad'; row.msg = 'Net carton cost must be a number, or left empty'; }
+    else if (isNaN(o.net_cost) && isNaN(inum(g(r, 'netCost'))) && String(g(r, 'netCost')).trim() !== '') { row.status = 'bad'; row.msg = 'Net carton cost must be a number, or left empty'; }
     else {
       const p = itemProblem({ ...o, is_bundle: false, set_cost: 0, set_price: 0, pcs: 0, piece: 0 });
-      if (p) { row.status = 'bad'; row.msg = p; }
+      if (p) { row.status = 'bad'; row.msg = p === 'Enter the cost of one carton' && col.pcCost !== undefined ? 'Enter the cost per pc (or the gross carton cost)' : p; }
       else if (oc < 0 || op < 0 || ro < 0) { row.status = 'bad'; row.msg = 'Stock and reorder cannot be negative'; }
       else if ([oc, op, ro].some((x) => !isNaN(x) && x % 1)) { row.status = 'bad'; row.msg = 'Stock and reorder must be whole numbers'; }
       else {
