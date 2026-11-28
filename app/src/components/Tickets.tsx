@@ -4,6 +4,7 @@ import { Icon } from '../lib/icons';
 import { fCDF, toCDF } from '../lib/format';
 import { fitTickets, ticketsHTML, printHTML, type TicketLayout, type TicketUnit } from '../lib/print';
 import { unitLabel, unitsOf } from '../lib/units';
+import { barcodesOf } from '../lib/items';
 import { Empty, Modal, Note } from './ui';
 import type { Product } from '../lib/types';
 
@@ -16,7 +17,20 @@ export function TicketsModal({ products, rate, shopName, onClose }: { products: 
   const copies = (id: string) => Math.max(0, Math.min(200, parseInt(n[id]) || 0));
   const chosen = products.filter((p) => copies(p.id) > 0 && has(p)), skipped = products.filter((p) => copies(p.id) > 0 && !has(p));
   // every item is listed (no cap), so "1 of each shown" can take the whole catalogue; the search narrows it
-  const list = products.filter((p) => copies(p.id) > 0 || !ql || (p.name + ' ' + p.sku + ' ' + p.category).toLowerCase().includes(ql));
+  const matches = (p: Product) => (p.name + ' ' + p.sku + ' ' + p.category + ' ' + barcodesOf(p).join(' ')).toLowerCase().includes(ql);
+  const list = products.filter((p) => copies(p.id) > 0 || !ql || matches(p));
+  // a barcode scanned (or a code typed) into the search, then Enter: one more ticket for that item, the box cleared for the next scan
+  const scanBox = useRef<HTMLInputElement>(null);
+  const [scanned, setScanned] = useState<{ ok: boolean; t: string } | null>(null);
+  const scan = () => {
+    const c = q.trim(); if (!c) return;
+    const cl = c.toLowerCase(), hits = products.filter((p) => barcodesOf(p).includes(c) || p.sku.toLowerCase() === cl);
+    const found = products.filter(matches), p = hits.length === 1 ? hits[0] : found.length === 1 ? found[0] : null;
+    // not found: the text stays selected, so the next scan replaces it
+    if (!p) { setScanned({ ok: false, t: `No single item matches ${c}` }); scanBox.current?.select(); return; }
+    setN((m) => ({ ...m, [p.id]: String(Math.min(200, (parseInt(m[p.id]) || 0) + 1)) })); setQ('');
+    setScanned({ ok: true, t: `${p.name}: ${Math.min(200, copies(p.id) + 1)} ticket${copies(p.id) + 1 === 1 ? '' : 's'}` });
+  };
   const total = chosen.reduce((s, p) => s + copies(p.id), 0);
   const html = chosen.length ? ticketsHTML(chosen.map((p) => ({ p, copies: copies(p.id) })), rate, layout, shopName, units) : '';
   const prev = useRef<HTMLDivElement>(null);
@@ -28,8 +42,9 @@ export function TicketsModal({ products, rate, shopName, onClose }: { products: 
         <button className="btn sm" onClick={() => setN(Object.fromEntries(list.map((p) => [p.id, '1'])))}>1 of each shown</button>{chosen.length ? <button className="btn sm" onClick={() => setN({})}>Clear</button> : null}</div>
       <div className="field"><label>Prices on the ticket</label><div className="mchips" id="tunits">{([['pcs', 'Pcs'], ['half dzn', 'Half dozen'], ['dzn', 'Dozen'], ['carton', 'Carton']] as [TicketUnit, string][]).map(([u, l]) => <label key={u} className="chip" style={{ padding: '8px 12px', fontSize: 14, ...(units.includes(u) ? { background: 'var(--btn)', color: '#fff' } : {}) }}><input type="checkbox" checked={units.includes(u)} onChange={() => toggle(u)} /> {l}</label>)}</div>
         <span className="hint">Tick one or more. Each ticket shows only the ticked prices the item has.</span></div>
-      <div className="toolbar" style={{ marginBottom: 10 }}><div className="search" style={{ maxWidth: 'none' }}><Icon n="search" /><input placeholder="Find items" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>
-        <span className="chip" id="tcount">{ql ? `${list.length} of ${products.length} items` : `All ${products.length} items`}</span></div>
+      <div className="toolbar" style={{ marginBottom: 10 }}><div className="search" style={{ maxWidth: 'none' }}><Icon n="search" /><input id="tscan" ref={scanBox} placeholder="Scan a barcode, or find items" value={q} onChange={(e) => { setQ(e.target.value); setScanned(null); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scan(); } }} autoFocus /></div>
+        <span className="chip" id="tcount">{ql ? `${list.length} of ${products.length} items` : `All ${products.length} items`}</span>
+        {scanned ? <span className={`chip ${scanned.ok ? 'ok' : 'bad'}`} id="tscanned"><Icon n={scanned.ok ? 'check' : 'alert'} /> {scanned.t}</span> : null}</div>
       <div className="tw" style={{ maxHeight: '36vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>
         {list.length ? <table className="t"><thead><tr><th>Item</th><th>Prices</th><th style={{ width: 110 }}>Tickets</th></tr></thead><tbody>
           {list.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku}</div></td><td className="code">{unitsOf(p).map((u) => `${unitLabel(u)} ${fCDF(toCDF(u.usd, rate))}`).join(' · ')}</td>
