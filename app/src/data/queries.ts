@@ -4,22 +4,28 @@ import { supabase, rows, rpc } from '../lib/supabase';
 import type { Category, Cost, Delivery, Grn, Invoice, Ledger, Product, Profile, Rank, SaleOrder, Settings, Shop, ShopReturn, PromoReport, StockArrival, StockRequest, StockRow, Supplier, SupplierReturn, SupplierReturnValue, Vendeur } from '../lib/types';
 import type { Report } from '../lib/print';
 
-/** Reads every row of a query, 1000 at a time (Supabase returns at most 1000 per request). */
-async function all<T>(make: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+/** Every row of a list, 1 000 at a time (the most the server sends at once). Pages are asked four at a time rather than
+ *  one after the other, so a big catalogue on a slow connection waits for a quarter of the round trips. */
+export async function all<T>(make: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const out: T[] = [];
-  for (let from = 0; ; from += 1000) {
-    const page = rows(await make(from, from + 999));
-    out.push(...page);
-    if (page.length < 1000) return out;
+  for (let from = 0; ; from += 4000) {
+    const pages = await Promise.all([0, 1, 2, 3].map(async (k) => rows(await make(from + k * 1000, from + k * 1000 + 999))));
+    for (const page of pages) {
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
   }
 }
+/** The catalogue, costs and stock are big for a large shop: kept 5 minutes and not fetched again just because the
+ *  window comes back into view. Saving anything refreshes them at once (useRefresh). */
+const BIG = { staleTime: 5 * 60_000, refetchOnWindowFocus: false } as const;
 export const useSettings = (enabled = true) => useQuery({ queryKey: ['settings'], enabled, queryFn: async () => rows<Settings>(await supabase.from('settings').select('*'))[0] });
 export const useShops = () => useQuery({ queryKey: ['shops'], queryFn: async () => rows<Shop>(await supabase.from('shops').select('*').order('name')) });
-export const useProducts = () => useQuery({ queryKey: ['products'], queryFn: () => all<Product>((a, b) => supabase.from('products').select('*').order('name').range(a, b)) });
-export const useCosts = (enabled: boolean) => useQuery({ queryKey: ['costs'], enabled, queryFn: () => all<Cost>((a, b) => supabase.from('product_costs').select('*').range(a, b)) });
+export const useProducts = () => useQuery({ queryKey: ['products'], ...BIG, queryFn: () => all<Product>((a, b) => supabase.from('products').select('*').order('name').order('id').range(a, b)) });
+export const useCosts = (enabled: boolean) => useQuery({ queryKey: ['costs'], enabled, ...BIG, queryFn: () => all<Cost>((a, b) => supabase.from('product_costs').select('*').order('product_id').range(a, b)) });
 export const useStock = (shopId?: string | null) => useQuery({
-  queryKey: ['stock', shopId ?? 'all'],
-  queryFn: () => all<StockRow>((a, b) => { let q = supabase.from('shop_stock').select('*'); if (shopId) q = q.eq('shop_id', shopId); return q.range(a, b); }),
+  queryKey: ['stock', shopId ?? 'all'], staleTime: 60_000, refetchOnWindowFocus: false,
+  queryFn: () => all<StockRow>((a, b) => { let q = supabase.from('shop_stock').select('*'); if (shopId) q = q.eq('shop_id', shopId); return q.order('shop_id').order('product_id').range(a, b); }),
 });
 export const useDeliveries = (shopId?: string | null, enabled = true) => useQuery({
   queryKey: ['deliveries', shopId ?? 'all'], enabled, refetchInterval: 30000,

@@ -18,6 +18,7 @@ import { isNetworkError, startSync, syncOutbox } from '../offline/sync';
 import type { Category, Invoice, Product, Rank, SaleOrder, Settings, Shop, StockRow } from '../lib/types';
 import { PromoPicker, promoLines } from './Vendeurs';
 import { registerOnce } from '../offline/device';
+import { all } from '../data/queries';
 
 const SHORT: Record<string, string> = { 'half dzn': '½ dz', dzn: 'dz', carton: 'ctn', 'half ctn': '½ ctn', 'quarter ctn': '¼ ctn' };
 /** A line of the sale: one item in one unit. */
@@ -42,27 +43,30 @@ const changedFrom = (o: SaleOrder, lines: Priced[], disc: number) => {
   return disc !== (o.disc ?? 0) || lines.map((l) => key(asItem(l))).sort().join() !== o.items.map(key).sort().join();
 };
 
-/** Loads the shop's catalogue from the server and keeps it on the device for offline selling. */
+/** Loads the shop's catalogue from the server and keeps it on the device for offline selling. A big catalogue is
+ *  downloaded again only when an item changed (or was added, turned off or deleted), and at least every 30 minutes; the
+ *  stock, prices' rate and Settings are fresh every time. Pages come four at a time. */
 export async function refreshSnapshot(shopId: string): Promise<Snapshot> {
-  const [st, sh, pr, cats, ranks] = await Promise.all([
+  const prev = await getSnapshot(shopId).catch(() => undefined);
+  const ver = await supabase.from('products').select('updated_at', { count: 'exact' }).eq('active', true).order('updated_at', { ascending: false }).limit(1);
+  const pv = `${ver.count ?? ''}|${rows<{ updated_at: string }>(ver)[0]?.updated_at ?? ''}`;
+  const keep = !!prev && prev.pv === pv && prev.products.length > 0 && Date.now() - (prev.full_at ?? 0) < 30 * 60_000;
+  const [st, sh, pr, cats, ranks, stockRows] = await Promise.all([
     supabase.from('settings').select('*'), supabase.from('shops').select('*').eq('id', shopId),
-    (async () => { const out: Product[] = []; for (let a = 0; ; a += 1000) { const page = rows<Product>(await supabase.from('products').select('*').eq('active', true).order('name').range(a, a + 999)); out.push(...page); if (page.length < 1000) return out; } })(),
+    keep ? Promise.resolve(prev!.products) : all<Product>((a, b) => supabase.from('products').select('*').eq('active', true).order('name').order('id').range(a, b)),
     supabase.from('categories').select('id,name,seasonal,season_months').order('name'),
     rpc<Rank[]>('item_ranks', { p_shop: shopId }).catch(() => [] as Rank[]),
+    all<Pick<StockRow, 'product_id' | 'qty' | 'open_pieces'>>((a, b) => supabase.from('shop_stock').select('product_id,qty,open_pieces').eq('shop_id', shopId).order('product_id').range(a, b)),
   ]);
   const stock: Record<string, { qty: number; open_pieces: number }> = {};
-  for (let a = 0; ; a += 1000) {
-    const page = rows<StockRow>(await supabase.from('shop_stock').select('*').eq('shop_id', shopId).range(a, a + 999));
-    page.forEach((r) => { stock[r.product_id] = { qty: r.qty, open_pieces: r.open_pieces }; });
-    if (page.length < 1000) break;
-  }
+  for (const r of stockRows) stock[r.product_id] = { qty: r.qty, open_pieces: r.open_pieces };
   const products = pr, byId = new Map(products.map((p) => [p.id, p]));
   // sales still waiting in the outbox are not in the server stock yet (orders take no stock)
   for (const e of await outboxAll()) if (e.shop_id === shopId && e.kind !== 'order') for (const it of e.payload.items) {
     const p = byId.get(it.product_id); if (!p) continue;
     stock[p.id] = takeLocal(stock[p.id] ?? { qty: 0, open_pieces: 0 }, it.qty, it.mult, it.piece, p.pieces_per_set);
   }
-  const snap: Snapshot = { shop: rows<Shop>(sh)[0], settings: rows<Settings>(st)[0], products, stock, at: Date.now(), categories: rows<Category>(cats), ranks };
+  const snap: Snapshot = { shop: rows<Shop>(sh)[0], settings: rows<Settings>(st)[0], products, stock, at: Date.now(), categories: rows<Category>(cats), ranks, pv, full_at: keep ? prev!.full_at : Date.now() };
   await setSnapshot(snap);
   return snap;
 }

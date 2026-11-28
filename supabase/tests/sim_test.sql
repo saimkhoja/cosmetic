@@ -1953,6 +1953,11 @@ select public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'lin
 select t.ok((select count(*) from stock_arrivals) = t.get('arr0')::int + 3, 'goods into the central store tell no shop');
 reset role;
 
+-- ===== the till downloads the catalogue again only when an item changed: every change stamps the item =====
+update products set updated_at = now() - interval '1 day' where id = t.get('lotion')::uuid;
+update products set reorder = reorder where id = t.get('lotion')::uuid;
+select t.ok((select updated_at > now() - interval '1 minute' from products where id = t.get('lotion')::uuid), 'any change to an item stamps it as changed');
+
 -- ===== admin sees everything; disabled users are shut out =====
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
