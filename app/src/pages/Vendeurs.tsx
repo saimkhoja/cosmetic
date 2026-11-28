@@ -1,18 +1,20 @@
 // Vendeurs: resellers who take goods on credit from a shop. The Shop Admin keeps them (credit period, credit limit),
-// takes their payments, gives promo items from the stock and keeps or settles the monthly promo report.
-// The goods on credit themselves are sold at the till ("On credit"). Everything here needs the connection.
+// sells them goods on credit (New sale, at the items' selling prices in USD), takes their payments, gives promo items
+// from the stock and keeps or settles the monthly promo report. Francs are at the internal rate (taux interne)
+// throughout. Everything here needs the connection.
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { usePromoReport, useProducts, useRefresh, useSettings, useShops, useStock, useVendeurs } from '../data/queries';
 import { rpc } from '../lib/supabase';
-import { getDevice } from '../offline/store';
-import { pcValue } from '../lib/units';
+import { getDevice, peekInvoiceNo, takeInvoiceNo } from '../offline/store';
+import { deviceFor } from '../offline/device';
+import { pcValue, unitLabel, unitsOf, type Unit } from '../lib/units';
 import { bookRate, dt, fCDF, fUSD, ld, sum, toCDF, today } from '../lib/format';
-import { printHTML, promoReportHTML, vendeurPaymentHTML, vendeurStatementHTML } from '../lib/print';
+import { printHTML, promoReportHTML, saleCopies, vendeurPaymentHTML, vendeurStatementHTML } from '../lib/print';
 import { Dual2, Empty, Head, Kpi, Modal, Note, num, useAction, useToast } from '../components/ui';
-import { creditWarnings, ddmm, vendeurPayment } from '../lib/vendeurs';
-import type { Product, PromoData, PromoReport, Vendeur, VendeurPaid, VendeurState, VendeurStatement } from '../lib/types';
+import { creditWarnings, ddmm, saleLine, saleTotals, vendeurPayment } from '../lib/vendeurs';
+import type { Invoice, Product, PromoData, PromoReport, Vendeur, VendeurPaid, VendeurState, VendeurStatement } from '../lib/types';
 
 const monthOf = (d: string) => d.slice(0, 7) + '-01';
 const monthName = (m: string) => new Date(m + 'T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -71,7 +73,7 @@ export default function Vendeurs() {
   const removeVendeur = (v: Vendeur) => deleteVendeur(v, toast, refresh);
   const [q, setQ] = useState(''), [showOff, setShowOff] = useState(false);
   const [edit, setEdit] = useState<Vendeur | 'new' | null>(null), [pay, setPay] = useState<Vendeur | null>(null), [promo, setPromo] = useState<Vendeur | null>(null);
-  const [stmt, setStmt] = useState<Vendeur | null>(null), [report, setReport] = useState<string | null>(null);
+  const [stmt, setStmt] = useState<Vendeur | null>(null), [report, setReport] = useState<string | null>(null), [sale, setSale] = useState<Vendeur | 'pick' | null>(null);
   const thisMonth = monthOf(today());
   const rep = usePromoReport(thisMonth);
   const all = vend.data ?? [], ql = q.trim().toLowerCase();
@@ -83,9 +85,10 @@ export default function Vendeurs() {
   const shopName = shops.data?.find((s) => s.id === profile!.shop_id)?.name ?? '';
   return (
     <>
-      <Head t="Vendeurs" s="Resellers who take goods on credit. Give the goods at the till with On credit; take payments, give promo items and see statements here."
+      <Head t="Vendeurs" s="Resellers who take goods on credit. Sell to them with New sale, at the items' selling prices in USD; take payments, give promo items and see statements here."
         a={<><button className="btn ghost" id="promorep" onClick={() => setReport(due ? monthOf(oldest!) : thisMonth)}><Icon n="gift" /> Promo report</button>
-          <button className="btn primary" id="addvend" onClick={() => setEdit('new')}><Icon n="plus" /> Add vendeur</button></>} />
+          <button className="btn" id="addvend" onClick={() => setEdit('new')}><Icon n="plus" /> Add vendeur</button>
+          <button className="btn primary" id="newsale" onClick={() => setSale('pick')} disabled={!all.some((v) => v.active)}><Icon n="cart" /> New sale</button></>} />
       {due ? <Note i="calendar" warn style={{ marginBottom: 12 }}><b>The promo report of {monthName(monthOf(oldest!))} is ready.</b> {keptLast ? 'It was kept, not settled: its promo items are still counted.' : 'Keep it, or settle it to start the promo count again at zero.'}{' '}
         <button className="linkbtn" onClick={() => setReport(monthOf(oldest!))}>Open the report</button></Note> : null}
       <div className="kpis">
@@ -106,6 +109,7 @@ export default function Vendeurs() {
               <td><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><VendeurChips v={v} /></div></td>
               <td className="r nw">{v.promo_open ? <>{fCDF(v.promo_open)}<div className="code">{v.promo_open_n} given</div></> : '-'}</td>
               <td><div className="act">
+                <button title="New sale on credit" aria-label={`New sale to ${v.name}`} disabled={!v.active} onClick={() => setSale(v)}><Icon n="cart" /></button>
                 <button title="Take a payment" aria-label={`Take a payment from ${v.name}`} disabled={v.balance <= 0} onClick={() => setPay(v)}><Icon n="cash" /></button>
                 <button title="Give promo items" aria-label={`Give promo items to ${v.name}`} disabled={!v.active} onClick={() => setPromo(v)}><Icon n="gift" /></button>
                 <button title="Statement" aria-label={`Statement of ${v.name}`} onClick={() => setStmt(v)}><Icon n="doc" /></button>
@@ -114,9 +118,10 @@ export default function Vendeurs() {
             </tr>)}
           </tbody></table>}
       </div></div>
-      <Note i="cart" style={{ marginTop: 12 }}>To give goods on credit, open the <b>Till</b>, add the items and press <b>On credit</b>. Goods can still be given when a vendeur is overdue or over the limit: the till warns first.</Note>
+      <Note i="cart" style={{ marginTop: 12 }}>To give goods on credit, press <b>New sale</b> (or the cart on a vendeur's row), choose the vendeur and the items. The vendeur owes the items' selling prices in USD; the Francs are at the internal rate. Goods can still be given when a vendeur is overdue or over the limit: the sale warns first.</Note>
       {edit ? <VendeurForm v={edit === 'new' ? null : edit} onClose={() => setEdit(null)} /> : null}
       {pay ? <PayModal v={pay} onClose={() => setPay(null)} /> : null}
+      {sale ? <SaleModal first={sale === 'pick' ? null : sale} onClose={() => setSale(null)} /> : null}
       {promo ? <PromoModal v={promo} onClose={() => setPromo(null)} /> : null}
       {stmt ? <StatementModal v={stmt} onClose={() => setStmt(null)} /> : null}
       {report ? <PromoReportModal month={report} shopName={shopName} onClose={() => { setReport(null); void refresh('vendeurs'); }} /> : null}
@@ -171,13 +176,13 @@ function VendeurForm({ v, onClose }: { v: Vendeur | null; onClose: () => void })
   );
 }
 
-/** A vendeur's payment off what they owe in USD: dollars count one for one, Francs at the taux (the internal rate unless
- *  the Shop Admin types the one agreed). Dollars worth more than is owed get the rest back in Francs. */
+/** A vendeur's payment off what they owe in USD: dollars count one for one, Francs at the internal rate (taux interne) of
+ *  Settings. Dollars worth more than is owed get the rest back in Francs. */
 function PayModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
   const refresh = useRefresh(), toast = useToast(), a = useAction(), settings = useSettings(), shops = useShops();
   const book = bookRate(settings.data);
-  const [cdf, setCdf] = useState(''), [usd, setUsd] = useState(''), [typedRate, setRate] = useState<string | null>(null), [note, setNote] = useState(''), [print, setPrint] = useState(true);
-  const rate = typedRate ?? String(book);
+  const [cdf, setCdf] = useState(''), [usd, setUsd] = useState(''), [note, setNote] = useState(''), [print, setPrint] = useState(true);
+  const rate = String(book);
   const P = vendeurPayment(v.balance, usd, cdf, rate, book), any = P.value > 0;
   const go = () => a.run(async () => {
     if (!any) throw new Error('Enter the amount paid, in USD or CDF');
@@ -204,11 +209,7 @@ function PayModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
         {P.allUsd > 0 ? <button type="button" className={!cdf && P.usd === P.allUsd ? 'on' : ''} onClick={() => { setUsd(String(P.allUsd)); setCdf(''); }}>All in USD: ${P.allUsd}</button> : null}
         {P.allCdf > 0 ? <button type="button" className={!usd && P.cdf === P.allCdf ? 'on' : ''} onClick={() => { setCdf(String(P.allCdf)); setUsd(''); }}>All in CDF: {fCDF(P.allCdf)}</button> : null}
       </div>
-      <div className="field"><label htmlFor="vrate">Taux for the Francs: 1 USD in CDF{P.typed ? <span className="chip warn" style={{ marginLeft: 6 }}>typed by hand</span> : null}</label>
-        <input id="vrate" className="input" type="number" min="1" step="1" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} onKeyDown={enter} />
-        <span className="hint">{Number(rate) !== book
-          ? <>The internal rate is {fCDF(book)}. <button type="button" className="linkbtn" onClick={() => setRate(null)}>Use the internal rate</button></>
-          : 'The internal rate. Type the taux agreed with the vendeur if it is different. Dollars count one for one.'}</span></div>
+      <div className="note" id="vrate" style={{ marginBottom: 12 }}><Icon n="exchange" /><div>Francs count at the <b>internal rate: 1 USD = {fCDF(book)}</b> (Settings). Dollars count one for one.</div></div>
       <div id="vpaysum" className={`paychange ${!any ? '' : P.err ? 'bad' : 'ok'}`}>
         <span>{!any ? 'Paid' : P.err ? 'Check the payment' : P.change ? 'Change to give' : 'Paid'}</span>
         <b>{!any ? '-' : P.err ? '' : P.change ? fCDF(P.change) : fUSD(P.amount)}</b></div>
@@ -315,60 +316,127 @@ export function PromoReportModal({ month: m0, shopName, onClose }: { month: stri
 
 /** At the till: give the goods in the sale on credit to a vendeur, with promo items if any. Warns (but allows) when the
  *  vendeur is overdue or the goods take them over the credit limit. */
-export function CreditModal({ total, count, products, stockOf, rate, usdRate, onClose, onGive }: {
-  total: number; count: number; products: Product[]; stockOf: (id: string) => number; rate: number; usdRate: number; onClose: () => void;
-  onGive: (v: Vendeur, promo: { product_id: string; qty: number }[], note: string, day: string, ir: number) => Promise<boolean>;
-}) {
-  // the day of the sale (a credit sale given earlier can be entered on its day) and the internal rate it is owed at
-  const [day, setDay] = useState(today()), [irTyped, setIr] = useState<string | null>(null);
-  const ir = Number(irTyped ?? usdRate) || 0, irOff = ir < usdRate / 2 || ir > usdRate * 2, past = day < today();
-  const vend = useVendeurs(navigator.onLine), a = useAction();
-  const [q, setQ] = useState(''), [sel, setSel] = useState<string | null>(null), [promoOn, setPromoOn] = useState(false), [lines, setLines] = useState<Record<string, string>>({}), [note, setNote] = useState('');
-  const live = (vend.data ?? []).filter((v) => v.active), ql = q.trim().toLowerCase();
-  const list = live.filter((v) => !ql || (v.name + ' ' + v.phone).toLowerCase().includes(ql));
-  const v = live.find((x) => x.id === sel) ?? null;
-  // the goods are owed in USD at the internal rate (taux interne) of the sale
-  const totalUsd = ir > 0 ? Math.round((total / ir) * 100) / 100 : 0;
-  const warns = v ? creditWarnings(v, totalUsd) : [];
+/** A line being sold: an item, the unit it is sold by, how many. */
+type SaleRow = { pid: string; ui: number; qty: string };
+const unitKey = (u: Unit) => (u.piece ? 'piece' : u.u);
+
+/** A sale to a vendeur, on credit: the vendeur, the items and quantities. Each line is the item's selling price in USD
+ *  (set by the Admin) × the quantity, and the vendeur owes exactly the total; the Francs are those dollars at the
+ *  internal rate. The stock leaves the shop now; it is printed like a till invoice, with this shop's till numbering. */
+function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => void }) {
+  const { profile } = useAuth(), shopId = profile!.shop_id!;
+  const vend = useVendeurs(), products = useProducts(), stock = useStock(shopId), settings = useSettings(), shops = useShops();
+  const refresh = useRefresh(), toast = useToast(), a = useAction();
+  const book = bookRate(settings.data);
+  const [sel, setSel] = useState<string | null>(first?.id ?? null), [vq, setVq] = useState(''), [q, setQ] = useState('');
+  const [rows, setRows] = useState<SaleRow[]>([]), [day, setDay] = useState(today()), [irTyped, setIr] = useState<string | null>(null);
+  const [promoOn, setPromoOn] = useState(false), [promo, setPromo] = useState<Record<string, string>>({}), [note, setNote] = useState('');
+  const ir = Number(irTyped ?? book) || 0, irOff = !(ir > 0) || ir < book / 2 || ir > book * 2, past = day < today();
+  const live = (vend.data ?? []).filter((v) => v.active), v = live.find((x) => x.id === sel) ?? null;
+  const vql = vq.trim().toLowerCase(), vlist = live.filter((x) => !vql || (x.name + ' ' + x.phone).toLowerCase().includes(vql));
+  const byId = useMemo(() => new Map((products.data ?? []).map((p) => [p.id, p])), [products.data]);
+  const at = useMemo(() => new Map((stock.data ?? []).map((r) => [r.product_id, r.qty])), [stock.data]);
+  const stockOf = (id: string) => at.get(id) ?? 0;
+  // items with a selling price; what the shop has first
+  const sellable = useMemo(() => (products.data ?? []).filter((p) => p.active && unitsOf(p).some((u) => u.usd > 0)), [products.data]);
+  const ql = q.trim().toLowerCase();
+  const found = ql ? sellable.filter((p) => (p.name + ' ' + p.sku + ' ' + p.category + ' ' + (p.barcodes ?? []).join(' ')).toLowerCase().includes(ql))
+    .sort((x, y) => Number(stockOf(y.id) > 0) - Number(stockOf(x.id) > 0) || x.name.localeCompare(y.name)).slice(0, 30) : [];
+  const lines = rows.map((r) => { const p = byId.get(r.pid), u = p ? unitsOf(p).filter((x) => x.usd > 0)[r.ui] : undefined; return p && u ? { r, p, u, ...saleLine(p, u, parseInt(r.qty) || 0, ir) } : null; })
+    .filter((x): x is NonNullable<typeof x> => !!x);
+  const T = saleTotals(lines.filter((l) => l.qty > 0));
+  const warns = v ? creditWarnings(v, T.usd) : [];
   const due = v ? ld(new Date(day + 'T12:00:00').getTime() + v.credit_days * 864e5) : '';
+  const add = (p: Product, ui: number) => {
+    setRows((rs) => { const i = rs.findIndex((r) => r.pid === p.id && r.ui === ui); return i >= 0 ? rs.map((r, k) => (k === i ? { ...r, qty: String((parseInt(r.qty) || 0) + 1) } : r)) : [...rs, { pid: p.id, ui, qty: '1' }]; });
+  };
+  const setQty = (k: number, qty: string) => setRows((rs) => rs.map((r, i) => (i === k ? { ...r, qty } : r)));
+  const drop = (k: number) => setRows((rs) => rs.filter((_, i) => i !== k));
   const go = () => a.run(async () => {
     if (!v) throw new Error('Choose the vendeur');
-    const promo = promoOn ? promoLines(lines) : [];
-    const short = promo.find((l) => l.qty > stockOf(l.product_id));
-    if (short) throw new Error(`Not enough ${products.find((p) => p.id === short.product_id)?.name ?? 'stock'} in the shop for the promo`);
+    const sold = lines.filter((l) => l.qty > 0);
+    if (!sold.length) throw new Error('Add at least one item with a quantity');
     if (!day || day > today()) throw new Error('Choose the date of the sale: today or a day before');
-    if (!(ir > 0) || irOff) throw new Error(`Check the internal rate: ${fCDF(ir)} is far from the internal rate (${fCDF(usdRate)})`);
-    if (await onGive(v, promo, note, day, ir)) onClose();
+    if (irOff) throw new Error(`Check the internal rate: ${fCDF(ir)} is far from the internal rate (${fCDF(book)})`);
+    const pl = promoOn ? promoLines(promo) : [];
+    const short = pl.find((l) => l.qty > stockOf(l.product_id));
+    if (short) throw new Error(`Not enough ${byId.get(short.product_id)?.name ?? 'stock'} in the shop for the promo`);
+    if (!navigator.onLine) throw new Error('A sale to a vendeur needs the internet connection');
+    // this computer's till numbering; the number is used up only once the server has the sale
+    const dev = await deviceFor(shopId);
+    const { no, n } = await peekInvoiceNo(dev), id = crypto.randomUUID(), t = past ? new Date(day + 'T12:00:00').toISOString() : new Date().toISOString();
+    const items = sold.map((l) => ({ product_id: l.p.id, unit: unitKey(l.u), mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty }));
+    const res = await rpc<{ status: string; no: string; total: number; credit_usd: number; usd_rate: number; due_date: string; promo: { no: string; value: number } | null }>('vendeur_sale', {
+      p: { id, no, device_id: dev.id, vendeur_id: v.id, t, usd_rate: ir, items, ...(pl.length ? { promo: pl, promo_note: note } : {}) } });
+    await takeInvoiceNo(dev, n);
+    const vat = Number(settings.data?.vat ?? 0), tvat = Math.round((res.total * vat) / (100 + vat)), shop = shops.data?.find((s) => s.id === shopId);
+    const inv: Invoice = { id, no: res.no, shop_id: shopId, cashier_id: profile!.id, cashier_name: profile!.name, t, rate: res.usd_rate, vat_rate: vat, gross: res.total, disc_pct: 0, disc: 0,
+      total: res.total, vat: tvat, ht: res.total - tvat, tendered: 0, change: 0, printed: 1, customer: v.name, vendeur_id: v.id, due_date: res.due_date, usd_rate: res.usd_rate, credit_usd: res.credit_usd,
+      items: sold.map((l, i) => ({ line_no: i + 1, product_id: l.p.id, name: l.p.name, unit: unitKey(l.u), mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty, price: l.priceCdf, line: l.cdf, price_usd: l.u.usd, line_usd: l.usd })) };
+    if (shop) printHTML(saleCopies(inv, settings.data?.company ?? {}, shop, false, !!settings.data?.features?.one_copy));
+    await refresh('vendeurs', 'stock', 'invoices', 'audit', 'report');
+    toast(`Sale ${res.no} to ${v.name}: ${fUSD(res.credit_usd)} on credit, due ${ddmm(res.due_date)}.${res.promo ? ` Promo ${res.promo.no}: ${fCDF(res.promo.value)} of items, not invoiced.` : ''} Printing.`);
+    onClose();
   });
   return (
-    <Modal title="Give the goods on credit" icon="users" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button>
-      <button className={`btn ${warns.length ? 'danger' : 'primary'}`} id="creditgo" disabled={a.busy || !v} onClick={() => void go()}><Icon n="printer" /> {warns.length ? 'Give on credit anyway and print' : 'Give on credit and print'}</button></>}>
-      <p style={{ marginTop: 0 }}><b>{fUSD(totalUsd)}</b>, {count} {count === 1 ? 'item' : 'items'}: the stock leaves the shop now, nothing is paid at the till, and the vendeur owes {fUSD(totalUsd)}.</p>
-      <div className="frow" id="creddate">
-        <div className="field"><label htmlFor="credday">Date of the sale</label><input id="credday" className="input" type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value || today())} />
-          <span className="hint">{past ? 'A credit sale given earlier, entered on its day: it is due after the credit days from that date.' : 'Today. Pick an earlier day to enter a credit sale given before.'}</span></div>
-        <div className="field"><label htmlFor="credir">Internal rate (taux interne){irTyped !== null && Number(irTyped) !== usdRate ? <span className="chip warn" style={{ marginLeft: 6 }}>typed by hand</span> : null}</label>
-          <input id="credir" className="input" type="number" min="1" step="1" value={irTyped ?? String(usdRate)} onChange={(e) => setIr(e.target.value)} />
-          <span className={irOff ? 'lerr' : 'hint'}>{irOff ? `Check the rate: far from the internal rate (${fCDF(usdRate)})` : irTyped !== null && Number(irTyped) !== usdRate ? <button type="button" className="linkbtn" onClick={() => setIr(null)}>Use today's internal rate ({fCDF(usdRate)})</button> : past ? 'Type the internal rate of that day if it was different.' : "Today's internal rate, from Settings."}</span></div>
+    <Modal title={v ? `New sale to ${v.name}` : 'New sale to a vendeur'} icon="cart" xl onClose={onClose}
+      foot={<><span className="sp" id="saletot" style={{ color: 'var(--muted)' }}>{T.units ? <><b style={{ color: 'var(--text)', fontSize: 17 }}>{fUSD(T.usd)}</b> · {T.units} units · {fCDF(T.cdf)} at {fCDF(ir)}</> : 'No items yet'}</span>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className={`btn ${warns.length ? 'danger' : 'primary'}`} id="salego" disabled={a.busy || !v || !T.units} onClick={() => void go()}><Icon n="printer" /> {warns.length ? 'Give on credit anyway and print' : 'Give on credit and print'}</button></>}>
+      {/* 1. the vendeur */}
+      {v ? <div className="salev">
+          <div><b style={{ fontSize: 16 }}>{v.name}</b><div className="code">owes {fUSD(v.balance)} of {fUSD(v.credit_limit_usd)} · credit {v.credit_days} days</div></div>
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><VendeurChips v={v} /></div><span className="sp" />
+          <button type="button" className="linkbtn" onClick={() => setSel(null)}>Change vendeur</button></div>
+        : vend.isLoading ? <Empty i="refresh" t="Loading vendeurs" /> : <>
+          <div className="search" style={{ marginBottom: 8, maxWidth: 'none' }}><Icon n="search" /><input id="salevq" placeholder="Find the vendeur" value={vq} onChange={(e) => setVq(e.target.value)} autoFocus aria-label="Find the vendeur" /></div>
+          <div className="tw" style={{ maxHeight: 220, overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12, marginBottom: 12 }}><table className="t" style={{ fontSize: 13.5 }}><tbody>
+            {vlist.map((x) => <tr key={x.id} style={{ cursor: 'pointer' }} onClick={() => setSel(x.id)}>
+              <td><b>{x.name}</b><div className="code">owes {fUSD(x.balance)} of {fUSD(x.credit_limit_usd)}</div></td>
+              <td className="r"><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}><VendeurChips v={x} /></div></td></tr>)}
+            {!vlist.length ? <tr><td>No vendeur matches</td></tr> : null}</tbody></table></div></>}
+      {/* 2. the day and the internal rate */}
+      <div className="frow">
+        <div className="field"><label htmlFor="saleday">Date of the sale</label><input id="saleday" className="input" type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value || today())} />
+          <span className="hint">{past ? 'A sale given earlier, entered on its day: due after the credit days from that date.' : 'Today. Pick an earlier day to enter a sale given before.'}</span></div>
+        <div className="field"><label htmlFor="saleir">Internal rate (taux interne){irTyped !== null && Number(irTyped) !== book ? <span className="chip warn" style={{ marginLeft: 6 }}>typed by hand</span> : null}</label>
+          <input id="saleir" className="input" type="number" min="1" step="1" value={irTyped ?? String(book)} onChange={(e) => setIr(e.target.value)} />
+          <span className={irOff ? 'lerr' : 'hint'}>{irOff ? `Check the rate: far from the internal rate (${fCDF(book)})` : irTyped !== null && Number(irTyped) !== book ? <button type="button" className="linkbtn" onClick={() => setIr(null)}>Use today's internal rate ({fCDF(book)})</button> : 'For the Francs only: the vendeur owes the prices in USD.'}</span></div>
       </div>
-      {!navigator.onLine ? <Note i="wifioff" warn>Goods on credit need the internet connection, to check what the vendeur owes.</Note>
-        : vend.isLoading ? <Empty i="refresh" t="Loading vendeurs" /> : vend.error ? <Note i="alert" warn>{(vend.error as Error).message}</Note> : !live.length ? <Note i="users" warn>No vendeurs yet. Add them in the Vendeurs tab.</Note> : <>
-        <div className="search" style={{ marginBottom: 8 }}><Icon n="search" /><input id="credq" placeholder="Find the vendeur" value={q} onChange={(e) => setQ(e.target.value)} autoFocus aria-label="Find the vendeur" /></div>
-        <div className="tw" style={{ maxHeight: 220, overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}><table className="t" style={{ fontSize: 13.5 }}><tbody>
-          {list.map((x) => <tr key={x.id} className={x.id === sel ? 'sel' : ''} style={{ cursor: 'pointer', background: x.id === sel ? 'var(--blue-l)' : undefined }} onClick={() => setSel(x.id)}>
-            <td><label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer' }}><input type="radio" name="vend" checked={x.id === sel} onChange={() => setSel(x.id)} aria-label={x.name} /><span><b>{x.name}</b><div className="code">owes {fUSD(x.balance)} of {fUSD(x.credit_limit_usd)}</div></span></label></td>
-            <td className="r"><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}><VendeurChips v={x} /></div></td></tr>)}
-          {!list.length ? <tr><td>No vendeur matches</td></tr> : null}</tbody></table></div>
-        {v ? <div style={{ marginTop: 12 }}>
-          {warns.length ? <Note i="alert" warn><b>Reminder.</b> {warns.join(' ')} The goods can still be given.</Note> : null}
-          <div className="kpis" style={{ marginTop: 8 }}>
-            <Kpi i="wallet" l="Owes after this" tone={v.balance + totalUsd > v.credit_limit_usd ? 'bad' : 'ok'}><Dual2 b={fUSD(v.balance + totalUsd)} s={`credit left ${fUSD(v.available - totalUsd)}`} /></Kpi>
-            <Kpi i="calendar" l="These goods are due"><Dual2 b={ddmm(due)} s={`after ${v.credit_days} days`} /></Kpi></div>
-          <label className="switch"><input type="checkbox" id="credpromo" checked={promoOn} onChange={(e) => setPromoOn(e.target.checked)} /><span>Add promo items: free, from the stock, not on the invoice</span></label>
-          {promoOn ? <><PromoPicker products={products} stockOf={stockOf} rate={rate} lines={lines} setLines={setLines} />
-            <div className="field" style={{ marginTop: 8 }}><label htmlFor="credpnote">Promo note</label><input id="credpnote" className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" /></div></> : null}
-        </div> : null}
-      </>}
+      {/* 3. the items */}
+      <div className="salegrid">
+        <div>
+          <div className="search" style={{ maxWidth: 'none', marginBottom: 8 }}><Icon n="search" /><input id="saleq" placeholder="Find an item by name, code or barcode" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find an item" /></div>
+          <div className="salefound">
+            {!ql ? <Empty i="search" t="Type to find the items to sell" /> : !found.length ? <Empty i="box" t="No item matches" /> : found.map((p) => (
+              <div key={p.id} className="salefi">
+                <div style={{ minWidth: 0 }}><b>{p.name}</b><div className="code">{p.sku} · <span className={stockOf(p.id) > 0 ? '' : 'bad'}>{stockOf(p.id)} {p.stock_unit} in shop</span></div></div>
+                <div className="saleunits">{unitsOf(p).filter((u) => u.usd > 0).map((u, i) => <button key={i} type="button" className="btn sm" onClick={() => add(p, i)} aria-label={`Add 1 ${unitLabel(u)} of ${p.name}`}><Icon n="plus" /> {unitLabel(u)} <b>{fUSD(u.usd)}</b></button>)}</div>
+              </div>))}
+          </div>
+        </div>
+        <div className="salecart">
+          <h4 style={{ margin: '0 0 8px' }}>In this sale</h4>
+          {!lines.length ? <Empty i="cart" t="Add items from the left" /> : <div className="tw"><table className="t" id="saletable" style={{ fontSize: 13.5 }}><thead><tr><th>Item</th><th style={{ width: 86 }}>Qty</th><th className="r">Price</th><th className="r">Amount</th><th /></tr></thead><tbody>
+            {lines.map((l, k) => <tr key={l.r.pid + l.r.ui}>
+              <td><b>{l.p.name}</b><div className="code">{unitLabel(l.u)}{stockOf(l.p.id) < l.qty * (l.u.piece ? 0 : l.u.mult) ? <span className="bad"> · {stockOf(l.p.id)} in shop</span> : null}</div></td>
+              <td><input className="input" type="number" min="1" inputMode="numeric" value={l.r.qty} style={{ minHeight: 38, padding: '0 8px' }} onChange={(e) => setQty(k, e.target.value)} aria-label={`Quantity of ${l.p.name}`} /></td>
+              <td className="r nw">{fUSD(l.u.usd)}<div className="code">{fCDF(l.priceCdf)}</div></td>
+              <td className="r nw"><b>{fUSD(l.usd)}</b></td>
+              <td><button type="button" className="btn sm" onClick={() => drop(k)} title="Remove" aria-label={`Remove ${l.p.name}`}><Icon n="x" /></button></td></tr>)}
+          </tbody></table></div>}
+          {T.units ? <div className="saletotal"><span>Total owed</span><b>{fUSD(T.usd)}</b><span className="code">{fCDF(T.cdf)} at the internal rate {fCDF(ir)}</span></div> : null}
+        </div>
+      </div>
+      {v ? <>
+        {warns.length ? <Note i="alert" warn><b>Reminder.</b> {warns.join(' ')} The goods can still be given.</Note> : null}
+        <div className="kpis" style={{ marginTop: 8 }}>
+          <Kpi i="wallet" l="Owes after this" tone={v.balance + T.usd > v.credit_limit_usd ? 'bad' : 'ok'}><Dual2 b={fUSD(Math.round((v.balance + T.usd) * 100) / 100)} s={`credit left ${fUSD(Math.round((v.available - T.usd) * 100) / 100)}`} /></Kpi>
+          <Kpi i="calendar" l="Due on"><Dual2 b={ddmm(due)} s={`after ${v.credit_days} days`} /></Kpi></div>
+        <label className="switch"><input type="checkbox" id="salepromo" checked={promoOn} onChange={(e) => setPromoOn(e.target.checked)} /><span>Add promo items: free, from the stock, not on the invoice</span></label>
+        {promoOn ? <><PromoPicker products={(products.data ?? []).filter((p) => p.active)} stockOf={stockOf} rate={ir} lines={promo} setLines={setPromo} />
+          <div className="field" style={{ marginTop: 8 }}><label htmlFor="salepnote">Promo note</label><input id="salepnote" className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" /></div></> : null}
+      </> : null}
       <div className="lerr">{a.err}</div>
     </Modal>
   );

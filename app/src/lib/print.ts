@@ -1,7 +1,7 @@
 // Printed documents: customer receipt, delivery note, day end slip and sales report.
 // Layouts are those approved on the demo. Printing uses the browser; for one-tap printing at
 // the till, start Chrome with --kiosk-printing and set the receipt printer as default.
-import type { Company, Delivery, Invoice, Product, PromoData, Shop, Statement, VendeurStatement } from './types';
+import type { Company, Delivery, Invoice, InvoiceItem, Product, PromoData, Shop, Statement, VendeurStatement } from './types';
 import { mergeCurrencies } from './vouchers';
 import { ctnTxt, pcValue, stockValue, unitsOf } from './units';
 import { dt, esc, fCDF, fNum, fUSD, sum, toCDF, today } from './format';
@@ -79,6 +79,10 @@ export function receiptHTML(inv: Invoice, c: Company, shop: Shop, opt: { copy?: 
   // goods on credit are owed in USD: every amount in dollars, at the internal rate of the sale
   const cr = inv.vendeur_id ? Number(inv.usd_rate || inv.rate) || 1 : 0;
   const m0 = (n: number) => (cr ? '$' + n2(Math.round((n / cr) * 100) / 100) : n0(n)), m2 = (n: number) => (cr ? '$' + n2(Math.round((n / cr) * 100) / 100) : n2(n));
+  // a sale to a vendeur from Vendeurs is owed at the selling prices in USD: those, exactly, rather than Francs converted back
+  const usd = inv.vendeur_id && inv.credit_usd != null ? Number(inv.credit_usd) : null, vatUsd = Math.round((inv.vat / (cr || 1)) * 100) / 100;
+  const ip = (it: InvoiceItem) => (usd != null && it.price_usd != null ? '$' + n2(Number(it.price_usd)) : m0(it.price));
+  const il = (it: InvoiceItem) => (usd != null && it.line_usd != null ? '$' + n2(Number(it.line_usd)) : m0(it.line));
   return `<div class="receipt inv"><div class="c"><div class="big">${esc((c.name || shop.name).toUpperCase())}</div>${rccm ? `<div>${esc(rccm)}</div>` : ''}${c.idnat ? `<div>ID NAT: ${esc(c.idnat)}</div>` : ''}${c.nif ? `<div>N° IMPOT: ${esc(c.nif)}</div>` : ''}<div>${esc((shop.address || c.address || '').toUpperCase())}</div>${c.phone ? `<div>Tél: ${esc(c.phone)}</div>` : ''}</div>
   <div class="c"><span class="rbox">INVOICE # : ${esc(inv.no)}</span></div>
   <div class="c small">${opt.copy === 'shop' ? 'Copie magasin' : 'Copie client'}${opt.dup ? ' · DUPLICATA' : ''}${ed || inv.revised_from != null ? ' · FACTURE MODIFIÉE' : ''}</div>
@@ -86,10 +90,10 @@ export function receiptHTML(inv: Invoice, c: Company, shop: Shop, opt: { copy?: 
   ${inv.customer ? `<div class="rl"><b>Customer:</b> ${esc(inv.customer.toUpperCase())}</div>` : ''}
   <div class="rl"><b>Date:</b> ${rDate(inv.t)}&nbsp;&nbsp; <b>Time:</b> ${rTime(inv.t)}</div>
   <table class="ritems"><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">%</th><th class="r">Total</th></tr></thead>
-  <tbody>${inv.items.map((it) => `<tr><td colspan="5">${esc(it.name.toUpperCase())}</td></tr><tr><td>${esc((it.piece ? 'piece' : it.unit).toUpperCase())}</td><td class="r">${it.qty}</td><td class="r">${m0(it.price)}</td><td class="r">${Number(inv.disc_pct) || 0}</td><td class="r">${m0(it.line)}</td></tr>`).join('')}</tbody></table>
-  <table class="rsum"><tr><td class="small"><b>Total Items</b>&nbsp; ${sum(inv.items, (i) => i.qty)}</td><td>Total H.T</td><td class="r">${m2(inv.ht)}</td></tr>${tot(`TVA${inv.vat_rate ? ' ' + inv.vat_rate + '%' : ''}`, m2(inv.vat))}${tot('Remise', m2(inv.disc))}</table>
-  <div class="rttc"><b>Total T.T.C - ${cr ? 'USD' : 'CDF'}</b><span class="rbox">${m2(inv.total)}</span></div>
-  ${inv.vendeur_id ? `<div class="c" style="margin:6px 0;font-weight:700">VENTE À CRÉDIT${inv.due_date ? ` · ÉCHÉANCE ${ymdFr(inv.due_date)}` : ''}</div><div class="c small">Montant dû par le vendeur en USD, non payé à la caisse</div><div class="c small">Taux interne: 1 USD = ${n0(cr)} CDF</div>` : ''}
+  <tbody>${inv.items.map((it) => `<tr><td colspan="5">${esc(it.name.toUpperCase())}</td></tr><tr><td>${esc((it.piece ? 'piece' : it.unit).toUpperCase())}</td><td class="r">${it.qty}</td><td class="r">${ip(it)}</td><td class="r">${Number(inv.disc_pct) || 0}</td><td class="r">${il(it)}</td></tr>`).join('')}</tbody></table>
+  <table class="rsum"><tr><td class="small"><b>Total Items</b>&nbsp; ${sum(inv.items, (i) => i.qty)}</td><td>Total H.T</td><td class="r">${usd != null ? '$' + n2(Math.round((usd - vatUsd) * 100) / 100) : m2(inv.ht)}</td></tr>${tot(`TVA${inv.vat_rate ? ' ' + inv.vat_rate + '%' : ''}`, m2(inv.vat))}${tot('Remise', m2(inv.disc))}</table>
+  <div class="rttc"><b>Total T.T.C - ${cr ? 'USD' : 'CDF'}</b><span class="rbox">${usd != null ? '$' + n2(usd) : m2(inv.total)}</span></div>
+  ${inv.vendeur_id ? `<div class="c" style="margin:6px 0;font-weight:700">VENTE À CRÉDIT${inv.due_date ? ` · ÉCHÉANCE ${ymdFr(inv.due_date)}` : ''}</div><div class="c small">Montant dû par le vendeur en USD, non payé à la caisse</div><div class="c small">Taux interne: 1 USD = ${n0(cr)} CDF${usd != null ? ` · ${n2(inv.total)} CDF` : ''}</div>` : ''}
   ${inv.paid_usd ? `<table class="rsum rcash"><tr><td></td><td>Paid USD</td><td class="r">${n2(inv.paid_usd)}</td></tr><tr><td></td><td class="small">= CDF</td><td class="r small">${n2(Math.round(inv.paid_usd * (inv.usd_rate || inv.rate)))}</td></tr>${inv.paid_cdf ? `<tr><td></td><td>Paid CDF</td><td class="r">${n2(inv.paid_cdf)}</td></tr>` : ''}<tr><td></td><td class="small">Rate</td><td class="r small">1 USD = ${n0(inv.usd_rate || inv.rate)} CDF</td></tr><tr><td></td><td><b>Change</b></td><td class="r"><b>${inv.change_usd ? `$${inv.change_usd} + ${n2(inv.change_cdf ?? 0)} CDF` : n2(inv.change)}</b></td></tr></table>`
     : opt.cash || inv.tendered > inv.total ? `<table class="rsum rcash"><tr><td></td><td>Cash received</td><td class="r">${n2(inv.tendered)}</td></tr><tr><td></td><td><b>Change</b></td><td class="r"><b>${n2(inv.change)}</b></td></tr></table>` : ''}
   <div class="rl">Sales Person&nbsp;&nbsp; ${esc(inv.cashier_name)}</div>${inv.prepared_by_name ? `<div class="rl small">Prepared by&nbsp;&nbsp; ${esc(inv.prepared_by_name)}</div>` : ''}

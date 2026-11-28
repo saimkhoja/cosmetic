@@ -1569,7 +1569,7 @@ select t.ok((public.submit_invoice(jsonb_build_object('id', gen_random_uuid(), '
 select t.ok((public.vendeur_pay(jsonb_build_object('vendeur_id', t.get('v_paid'), 'amount', 5700))->'state'->>'balance')::numeric = 0, 'the second vendeur pays it all');
 select t.ok(public.delete_vendeur(t.get('v_paid')::uuid) = 'inactive', 'a vendeur with history that owes nothing is kept, made inactive');
 reset role;
--- a vendeur pays in dollars and Francs: at the internal rate, or at the taux the Shop Admin types
+-- a vendeur pays in dollars and Francs; the Francs always at the internal rate of Settings
 select t.put('br', (select coalesce(nullif(book_rate, 0), rate)::text from settings where id = 1));
 select t.put('vslip0', t.slip_today(t.get('gom')::uuid)::text);
 set role authenticated;
@@ -1577,20 +1577,19 @@ select t.as('00000000-0000-0000-0000-00000000000c');
 select t.put('v_usd', public.save_vendeur('{"name":"Dollar payer","credit_days":7,"credit_limit":100000}')::text);
 select t.ok((public.submit_invoice(jsonb_build_object('id', gen_random_uuid(), 'no', 'GOM-T2-000911', 'device_id', t.get('dev2'), 'rate', 2850, 'vat_rate', 16,
   'vendeur_id', t.get('v_usd'), 'items', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'mult', 1, 'qty', 5, 'price', 5700))))->>'status') = 'ok', 'goods on credit, 28 500 CDF');
-select t.fails(format($$select public.vendeur_pay('{"vendeur_id":"%s","paid_usd":5,"usd_rate":280}')$$, t.get('v_usd')), 'Check the exchange rate', 'a taux with a zero missing is caught');
 select t.fails(format($$select public.vendeur_pay('{"vendeur_id":"%s","paid_usd":1,"paid_cdf":28500}')$$, t.get('v_usd')), 'Francs alone pay', 'no dollars are taken when the Francs already pay it all');
 select t.fails(format($$select public.vendeur_pay('{"vendeur_id":"%s","paid_usd":0,"paid_cdf":0}')$$, t.get('v_usd')), 'Enter the amount paid', 'a payment needs an amount');
 select t.put('vu1', public.vendeur_pay(jsonb_build_object('vendeur_id', t.get('v_usd'), 'paid_usd', 5, 'paid_cdf', 1000))::text);
 select t.ok((t.get('vu1')::jsonb->>'amount')::numeric = 5.35 and (t.get('vu1')::jsonb->>'amount_cdf')::bigint = 15250 and (t.get('vu1')::jsonb->>'usd_rate')::numeric = 2850
   and (t.vstate('Dollar payer')->>'balance')::numeric = 4.65,
-  'dollars count one for one, Francs at the taux (the internal rate unless another is typed): $5 + 1 000 CDF off $10');
+  'dollars count one for one, Francs at the internal rate: $5 + 1 000 CDF off $10');
 select t.put('vbal', t.vstate('Dollar payer')->>'balance');
 select t.put('vu2', public.vendeur_pay(jsonb_build_object('vendeur_id', t.get('v_usd'), 'paid_usd', 20, 'usd_rate', 2700, 'note', 'agreed taux'))::text);
-select t.ok((t.get('vu2')::jsonb->>'amount')::numeric = 4.65 and (t.get('vu2')::jsonb->>'change_cdf')::bigint = 41400
-  and (t.get('vu2')::jsonb->>'usd_rate')::numeric = 2700 and (t.vstate('Dollar payer')->>'balance')::numeric = 0,
-  'dollars worth more than is owed get the rest back in Francs at the taux, rounded down to 50 FC ($15.35 at 2 700)');
-select t.ok(t.logged('Payment ' || (t.get('vu2')::jsonb->>'no') || ' from vendeur Dollar payer: $4.65 ($20.00, 41 400 CDF given back)%'), 'the log says what was paid and given back');
-select t.ok(exists (select 1 from jsonb_array_elements(public.vendeur_statement(t.get('v_usd')::uuid, current_date, current_date)->'lines') l where l->>'what' = 'Payment, $20.00, 41 400 CDF given back, agreed taux'),
+select t.ok((t.get('vu2')::jsonb->>'amount')::numeric = 4.65 and (t.get('vu2')::jsonb->>'change_cdf')::bigint = 43700
+  and (t.get('vu2')::jsonb->>'usd_rate')::numeric = 2850 and (t.vstate('Dollar payer')->>'balance')::numeric = 0,
+  'dollars worth more than is owed get the rest back in Francs at the internal rate, rounded down to 50 FC ($15.35 at 2 850); a taux typed is not used');
+select t.ok(t.logged('Payment ' || (t.get('vu2')::jsonb->>'no') || ' from vendeur Dollar payer: $4.65 ($20.00, 43 700 CDF given back)%'), 'the log says what was paid and given back');
+select t.ok(exists (select 1 from jsonb_array_elements(public.vendeur_statement(t.get('v_usd')::uuid, current_date, current_date)->'lines') l where l->>'what' = 'Payment, $20.00, 43 700 CDF given back, agreed taux'),
   'the statement says how the payment was made');
 reset role;
 select t.ok((select sum(l.amount) from voucher_lines l join vouchers v on v.id = l.voucher_id join accounts a on a.id = l.account_id
@@ -1598,7 +1597,7 @@ select t.ok((select sum(l.amount) from voucher_lines l join vouchers v on v.id =
       and a.code = 'CASH_SHOP_USD:' || t.get('gom') and l.side = 'Dr' and l.currency = 'USD') = 25
   and t.unbalanced() = 0, 'the dollars go into the shop''s USD cash and the books stay balanced');
 select t.ok((t.slip_today(t.get('gom')::uuid)->>'collected_usd')::numeric - (t.get('vslip0')::jsonb->>'collected_usd')::numeric = 25
-  and (t.slip_today(t.get('gom')::uuid)->>'collected')::bigint - (t.get('vslip0')::jsonb->>'collected')::bigint = 15250 + 12600
+  and (t.slip_today(t.get('gom')::uuid)->>'collected')::bigint - (t.get('vslip0')::jsonb->>'collected')::bigint = 15250 + (t.get('vu2')::jsonb->>'amount_cdf')::bigint
   and (t.slip_today(t.get('gom')::uuid)->>'collected_cdf')::bigint - (t.get('vslip0')::jsonb->>'collected_cdf')::bigint = 1000 - (t.get('vu2')::jsonb->>'change_cdf')::bigint,
   'the shift end slip counts the vendeurs'' dollars in Collected USD and only the Francs kept in Collected CDF');
 select t.ok((t.slip_today(t.get('gom')::uuid)->>'vendeur_usd')::numeric - coalesce((t.get('vslip0')::jsonb->>'vendeur_usd')::numeric, 0) = 25
@@ -1631,8 +1630,8 @@ select t.ok((select l.amount from voucher_lines l join vouchers v on v.id = l.vo
   and t.unbalanced() = 0, 'in the books the vendeur owes the same USD; the difference with the sales rate is exchange, and the books balance');
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
-select t.ok((public.vendeur_pay(jsonb_build_object('vendeur_id', t.get('v_usd'), 'paid_cdf', 5700, 'rate', 2800))->'state'->>'balance')::numeric = 0,
-  'paid back in Francs at the internal rate, the same Francs clear it');
+select t.ok((public.vendeur_pay(jsonb_build_object('vendeur_id', t.get('v_usd'), 'paid_cdf', 5850, 'rate', 2800))->'state'->>'balance')::numeric = 0,
+  'paid back in Francs at the internal rate of Settings (2 850, a taux typed is not used): 5 850 CDF clears $2.04, the rest is the rounding to 50 FC');
 -- a sale on credit entered for a past day, at that day's internal rate: due after the credit days from that date
 select public.submit_invoice(jsonb_build_object('id', gen_random_uuid(), 'no', 'GOM-T2-000913', 'device_id', t.get('dev2'), 'rate', 2850, 'usd_rate', 2750, 'vat_rate', 16,
   't', (current_date - 10)::timestamp + interval '12 hours', 'vendeur_id', t.get('v_usd'), 'items', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'mult', 1, 'qty', 1, 'price', 5700))));
@@ -1643,6 +1642,61 @@ select t.ok((select due_date = current_date - 10 + 7 and usd_rate = 2750 from in
   and t.logged('Invoice GOM-T2-000913 for Dollar payer, on credit dated % at 2750, due %'),
   'a sale on credit can be entered for a past day, with that day''s internal rate');
 update settings set rate = t.get('r0')::numeric, book_rate = t.get('b0')::numeric where id = 1;
+
+-- ===== a sale to a vendeur from Vendeurs: owed at the items' selling prices in USD; Francs at the internal rate =====
+select t.put('r1', (select rate::text from settings where id = 1)), t.put('b1', (select book_rate::text from settings where id = 1));
+update settings set rate = 2340, book_rate = 2330 where id = 1;
+insert into shop_stock (shop_id, product_id, qty) values (t.get('gom')::uuid, t.get('lotion')::uuid, 100) on conflict (shop_id, product_id) do update set qty = shop_stock.qty + 100;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('tomate', public.save_product('{"name":"Tomate Super Apollo 100","category":"Skin care","carton_cost":24,"per_carton":70,"pc":15.52}')::text);
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('v_sale', public.save_vendeur('{"name":"Sale vendeur","credit_days":10,"credit_limit_usd":50}')::text);
+select t.fails(format($$select public.vendeur_sale('{"id":"%s","no":"GOM-T2-000950","device_id":"%s","vendeur_id":"%s","items":[]}')$$, gen_random_uuid(), t.get('dev2'), t.get('v_sale')),
+  'at least one item', 'a sale needs items');
+select t.fails(format($$select public.vendeur_sale('{"id":"%s","no":"GOM-T2-000950","device_id":"%s","items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1}]}')$$, gen_random_uuid(), t.get('dev2'), t.get('tomate')),
+  'Choose the vendeur', 'a sale needs the vendeur');
+select t.fails(format($$select public.vendeur_sale('{"id":"%s","no":"GOM-T2-000950","device_id":"%s","vendeur_id":"%s","items":[{"product_id":"%s","unit":"dzn","mult":12,"qty":1}]}')$$,
+  gen_random_uuid(), t.get('dev2'), t.get('v_sale'), t.get('tomate')), 'Unit not valid', 'a unit the item is not sold by is refused');
+select t.fails(format($$select public.vendeur_sale('{"id":"%s","no":"GOM-T2-000950","device_id":"%s","vendeur_id":"%s","usd_rate":233,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1}]}')$$,
+  gen_random_uuid(), t.get('dev2'), t.get('v_sale'), t.get('tomate')), 'Check the internal rate', 'an internal rate with a digit missing is caught');
+select t.put('vsi1', gen_random_uuid()::text);
+select t.put('vs1', public.vendeur_sale(jsonb_build_object('id', t.get('vsi1'), 'no', 'GOM-T2-000950', 'device_id', t.get('dev2'), 'vendeur_id', t.get('v_sale'),
+  'items', jsonb_build_array(jsonb_build_object('product_id', t.get('tomate'), 'unit', 'pcs', 'mult', 1, 'qty', 3))))::text);
+select t.ok((t.get('vs1')::jsonb->>'credit_usd')::numeric = 46.56 and (t.get('vs1')::jsonb->>'total')::bigint = 3 * 36162 and (t.get('vs1')::jsonb->>'usd_rate')::numeric = 2330,
+  '3 x $15.52 is owed as $46.56 exactly; the Francs are those dollars at the internal rate (36 162 CDF a pc at 2 330), not the sales rate');
+select t.ok((t.vstate('Sale vendeur')->>'balance')::numeric = 46.56 and (t.vstate('Sale vendeur')->>'balance_cdf')::bigint = round(46.56 * 2330),
+  'the vendeur owes $46.56, shown in Francs at the internal rate');
+select t.ok((select rate = 2330 and usd_rate = 2330 and vendeur_id = t.get('v_sale')::uuid and due_date = current_date + 10 and customer = 'Sale vendeur' and tendered = 0
+  from invoices where id = t.get('vsi1')::uuid), 'the invoice is in the vendeur''s name, at the internal rate, due after the credit days');
+select t.ok((select price_usd = 15.52 and line_usd = 46.56 and price = 36162 and line = 108486 from invoice_items where invoice_id = t.get('vsi1')::uuid),
+  'each line keeps its selling price in USD and in Francs');
+select t.ok((public.vendeur_sale(jsonb_build_object('id', t.get('vsi1'), 'no', 'GOM-T2-000950', 'device_id', t.get('dev2'), 'vendeur_id', t.get('v_sale'),
+  'items', jsonb_build_array(jsonb_build_object('product_id', t.get('tomate'), 'unit', 'pcs', 'mult', 1, 'qty', 3))))->>'status') = 'duplicate'
+  and (t.vstate('Sale vendeur')->>'balance')::numeric = 46.56, 'sent twice, a sale is kept once');
+-- other units at their own selling prices, over the credit limit (allowed, logged), with promo items
+select t.put('vs2', public.vendeur_sale(jsonb_build_object('id', gen_random_uuid(), 'no', 'GOM-T2-000951', 'device_id', t.get('dev2'), 'vendeur_id', t.get('v_sale'),
+  'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'dzn', 'mult', 12, 'qty', 1), jsonb_build_object('product_id', t.get('lotion'), 'unit', 'carton', 'mult', 24, 'qty', 1)),
+  'promo', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 2)), 'promo_note', 'opening'))::text);
+select t.ok((t.get('vs2')::jsonb->>'credit_usd')::numeric = 46 and (t.vstate('Sale vendeur')->>'balance')::numeric = 92.56
+  and (t.get('vs2')::jsonb->'promo'->>'no') is not null, 'a dozen at $16 and a carton at $30 are owed as $46; promo items go with it');
+select t.ok(t.logged('Sale GOM-T2-000951 to vendeur Sale vendeur on credit: $46.00 (% at 2330), due %, over the credit limit of $50.00%'), 'over the limit is allowed and logged');
+select t.ok(exists (select 1 from jsonb_array_elements(public.vendeur_statement(t.get('v_sale')::uuid, current_date, current_date)->'lines') l
+    where l->>'no' = 'GOM-T2-000950' and (l->>'dr')::numeric = 46.56 and l->>'what' = 'Sale, 3 items' and (l->'items'->0->>'amount')::numeric = 46.56),
+  'the statement shows the sale at its USD, item by item');
+-- Francs paid back at the internal rate
+select t.ok((public.vendeur_pay(jsonb_build_object('vendeur_id', t.get('v_sale'), 'paid_cdf', 23300))->'state'->>'balance')::numeric = 82.56,
+  '23 300 CDF at the internal rate 2 330 takes $10.00 off');
+-- a till operator does not sell to vendeurs
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.fails(format($$select public.vendeur_sale('{"id":"%s","no":"GOM-T1-000950","device_id":"%s","vendeur_id":"%s","items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1}]}')$$,
+  gen_random_uuid(), t.get('dev2'), t.get('v_sale'), t.get('tomate')), 'permission', 'only the Shop Admin sells to vendeurs');
+reset role;
+select t.ok((select l.amount from voucher_lines l join vouchers v on v.id = l.voucher_id join accounts a on a.id = l.account_id
+    where v.source_type = 'invoice' and v.source_id = t.get('vsi1')::uuid and a.vendeur_id = t.get('v_sale')::uuid and l.side = 'Dr' and l.currency = 'USD') = 46.56
+  and t.unbalanced() = 0, 'in the books the vendeur owes $46.56 and the books balance');
+select t.fails(format($$update invoices set total = total + 50 where id = '%s'$$, t.get('vsi1')), 'cannot be changed', 'a sale to a vendeur is not changed from Invoices');
+update settings set rate = t.get('r1')::numeric, book_rate = t.get('b1')::numeric where id = 1;
 -- ===== money exchange at the counter, and expenses paid from the shop's cash =====
 select t.put('xslip0', t.slip_today(t.get('gom')::uuid)::text);
 select t.put('xbr', (select coalesce(nullif(book_rate, 0), rate)::text from settings where id = 1));
@@ -1737,7 +1791,7 @@ reset role;
 update settings set features = features - 'vendeurs' where id = 1;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
-select t.ok(jsonb_array_length(public.vendeur_list()) = 4, 'the Admin sees the vendeurs of every shop');
+select t.ok(jsonb_array_length(public.vendeur_list()) = 5, 'the Admin sees the vendeurs of every shop');
 reset role;
 
 -- ===== no central store: stock added straight into the shops, typed or from the item Excel template =====
