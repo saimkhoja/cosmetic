@@ -6,6 +6,9 @@
 \pset tuples_only on
 \pset format unaligned
 set client_min_messages = notice;
+-- the shops' day: "today" in these tests is the day in Kinshasa (Settings' time zone), so they pass at any hour,
+-- also between 23:00 and midnight UTC when Kinshasa is already on the next day
+set timezone = 'Africa/Kinshasa';
 
 create schema t;
 grant usage on schema t to anon, authenticated, service_role;
