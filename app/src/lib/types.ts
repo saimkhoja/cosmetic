@@ -115,7 +115,7 @@ export interface Supplier {
   currency: 'USD' | 'FC'; notes: string; active: boolean; account_id: string; supplier_items?: { product_id: string }[];
 }
 export interface Grn { id: string; no: string; supplier_id: string; shop_id?: string | null; ref: string; note: string; status: 'awaiting_bill' | 'billed' | 'cancelled'; bill_voucher_id: string | null; received_by_name: string; received_at: string;
-  cancel_reason?: string | null; cancelled_by_name?: string | null; edited_by_name?: string | null; edited_at?: string | null; grn_items: { product_id: string; qty: number; std_cost_usd?: number }[] }
+  cancel_reason?: string | null; cancelled_by_name?: string | null; edited_by_name?: string | null; edited_at?: string | null; grn_items: { product_id: string; qty: number; std_cost_usd?: number; in_cartons?: boolean }[] }
 /** Goods sent back to a supplier, or billed but not received. Values come separately, for the Admin only. */
 export interface SupplierReturn {
   id: string; no: string; supplier_id: string; kind: 'return' | 'short'; grn_id: string | null; reason: string; note: string; status: 'open' | 'settled' | 'cancelled';
