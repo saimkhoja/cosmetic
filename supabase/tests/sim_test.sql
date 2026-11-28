@@ -2105,4 +2105,15 @@ select public.edit_grn(jsonb_build_object('id', t.get('gu'), 'lines', jsonb_buil
 reset role;
 select t.ok(not (select in_cartons from grn_items where grn_id = t.get('gu')::uuid and product_id = t.get('lotion')::uuid), 'a quantity that is no longer whole cartons shows in pcs');
 
+-- the message at the bottom of invoices takes up to 100 characters; the other company details 80
+reset role;
+select t.put('co0', (select company::text from settings));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'book_rate', (select book_rate from settings), 'vat', (select vat from settings),
+  'company', (select company from settings) || jsonb_build_object('footer', repeat('m', 120), 'address', repeat('a', 120))));
+reset role;
+select t.ok((select length(company->>'footer') = 100 and length(company->>'address') = 80 from settings), 'the invoice message keeps 100 characters, other details 80');
+update settings set company = t.get('co0')::jsonb where id = 1;
+
 \echo ALL TESTS PASSED

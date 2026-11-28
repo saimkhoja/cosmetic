@@ -69,7 +69,6 @@ const rDate = (t: string) => { const d = new Date(t); return `${String(d.getDate
 const rTime = (t: string) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '');
 /** 2026-11-29 as 29/11/2026 */
 const ymdFr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
-const NB = 'N.B. Vérifiez vos marchandises avant de sortir du magasin. Les marchandises vendues ne sont ni reprises ni échangées.';
 
 /** Customer invoice in the layout of the shop's paper receipts: company block, boxed invoice number, item lines, boxed total. */
 export function receiptHTML(inv: Invoice, c: Company, shop: Shop, opt: { copy?: 'client' | 'shop'; dup?: boolean; cash?: boolean } = {}) {
@@ -98,7 +97,7 @@ export function receiptHTML(inv: Invoice, c: Company, shop: Shop, opt: { copy?: 
     : opt.cash || inv.tendered > inv.total ? `<table class="rsum rcash"><tr><td></td><td>Cash received</td><td class="r">${n2(inv.tendered)}</td></tr><tr><td></td><td><b>Change</b></td><td class="r"><b>${n2(inv.change)}</b></td></tr></table>` : ''}
   <div class="rl">Sales Person&nbsp;&nbsp; ${esc(inv.cashier_name)}</div>${inv.prepared_by_name ? `<div class="rl small">Prepared by&nbsp;&nbsp; ${esc(inv.prepared_by_name)}</div>` : ''}
   ${ed ? `<div class="small">Modifiée le ${dt(ed.at)} par ${esc(ed.by_name)}</div>` : ''}
-  <div class="rnb">${c.footer ? `<div class="c">${esc(c.footer)}</div>` : ''}${NB}</div></div>`;
+  ${c.footer ? `<div class="rnb"><div class="c">${esc(c.footer)}</div></div>` : ''}</div>`;
 }
 /** The copies of a new invoice: customer and shop, or only the customer's when the Admin chose one copy in Settings. */
 export const saleCopies = (inv: Invoice, c: Company, shop: Shop, cash = false, one = false) =>
