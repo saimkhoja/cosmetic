@@ -6,6 +6,9 @@
 \pset tuples_only on
 \pset format unaligned
 set client_min_messages = notice;
+-- the shops' day: "today" in these tests is the day in Kinshasa (Settings' time zone), so they pass at any hour,
+-- also between 23:00 and midnight UTC when Kinshasa is already on the next day
+set timezone = 'Africa/Kinshasa';
 
 create schema t;
 grant usage on schema t to anon, authenticated, service_role;
@@ -1952,6 +1955,11 @@ select t.as('00000000-0000-0000-0000-00000000000a');
 select public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 1))));
 select t.ok((select count(*) from stock_arrivals) = t.get('arr0')::int + 3, 'goods into the central store tell no shop');
 reset role;
+
+-- ===== the till downloads the catalogue again only when an item changed: every change stamps the item =====
+update products set updated_at = now() - interval '1 day' where id = t.get('lotion')::uuid;
+update products set reorder = reorder where id = t.get('lotion')::uuid;
+select t.ok((select updated_at > now() - interval '1 minute' from products where id = t.get('lotion')::uuid), 'any change to an item stamps it as changed');
 
 -- ===== admin sees everything; disabled users are shut out =====
 set role authenticated;

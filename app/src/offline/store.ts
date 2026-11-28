@@ -4,7 +4,9 @@ import { openDB, type IDBPDatabase } from 'idb';
 import type { Category, Invoice, Product, Rank, Settings, Shop } from '../lib/types';
 import type { CartLine, Disc } from '../lib/units';
 
-export interface Snapshot { shop: Shop; settings: Settings; products: Product[]; stock: Record<string, { qty: number; open_pieces: number }>; at: number; categories?: Category[]; ranks?: Rank[] }
+export interface Snapshot { shop: Shop; settings: Settings; products: Product[]; stock: Record<string, { qty: number; open_pieces: number }>; at: number; categories?: Category[]; ranks?: Rank[];
+  /** which catalogue the products are (how many items and the newest change), and when it was last downloaded in full */
+  pv?: string; full_at?: number }
 export interface Device { id: string; code: string; shop_id: string; shop_code: string; last_seq: number }
 export interface SalePayload {
   id: string; no: string; device_id: string; cashier_id: string; t: string; rate: number; vat_rate: number; tendered: number;
