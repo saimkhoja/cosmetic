@@ -122,11 +122,15 @@ export default function Till() {
   }, [shopId, isAdmin]);
   useEffect(() => {
     void load(); startSync(); loadOutbox();
-    const t = setInterval(() => { if (navigator.onLine) void refreshSnapshot(shopId).then(setSnap).catch(() => {}); }, 120000);
+    const fresh = () => { if (navigator.onLine) void refreshSnapshot(shopId).then(setSnap).catch(() => {}); };
+    const t = setInterval(fresh, 120000);
+    // back on the till's tab: prices and Settings (the invoice message too) as they are now
+    const seen = () => { if (document.visibilityState === 'visible') fresh(); };
+    document.addEventListener('visibilitychange', seen);
     const on = () => void load();
     const upd = () => { loadOutbox(); void orders.refetch(); };
     addEventListener('online', on); addEventListener('sim-outbox', upd);
-    return () => { clearInterval(t); removeEventListener('online', on); removeEventListener('sim-outbox', upd); };
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', seen); removeEventListener('online', on); removeEventListener('sim-outbox', upd); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load, loadOutbox, shopId]);
   // switches from Settings: walk-in sales without a name, and barcode scanning

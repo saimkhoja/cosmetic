@@ -286,7 +286,7 @@ export function SettingsPage() {
   const [edit, setEdit] = useState<Shop | null>(null);
   if (!v) return <Empty i="refresh" t="Loading" tall />;
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...v, [k]: e.target.value });
-  const fld = (k: string, l: string) => <div className="field"><label htmlFor={'s-' + k}>{l}</label><input id={'s-' + k} className="input" maxLength={80} value={v[k]} onChange={set(k)} /></div>;
+  const fld = (k: string, l: string, max = 80) => <div className="field"><label htmlFor={'s-' + k}>{l}</label><input id={'s-' + k} className="input" maxLength={max} value={v[k]} onChange={set(k)} />{k === 'footer' ? <span className="hint">{String(v[k] ?? '').length} of {max} characters. Printed at the bottom of every invoice; tills take it within a minute or two.</span> : null}</div>;
   const sw = (k: string, l: string) => <label className="switch"><input type="checkbox" id={'s-' + k} checked={!!v[k]} onChange={(e) => setF({ ...v, [k]: e.target.checked ? '1' : '' })} /><span>{l}</span></label>;
   const save = () => a.run(async () => {
     await rpc('save_settings', { p: { rate: Number(v.rate), book_rate: Number(v.book_rate), vat: Number(v.vat), features: { customer_optional: !!v.customer_optional, barcode: !!v.barcode, till_sells: !!v.till_sells, cash_change: !!v.cash_change, usd_pay: !!v.usd_pay, one_copy: !!v.one_copy, no_warehouse: !!v.no_warehouse, vendeurs: !!v.vendeurs, money_exchange: !!v.money_exchange, cash_promo: !!v.cash_promo }, fx_buy_rate: Number(v.fx_buy_rate) || null, fx_sell_rate: Number(v.fx_sell_rate) || null, company: { name: v.name, phone: v.phone, address: v.address, email: v.email, rccm: v.rccm, idnat: v.idnat, nif: v.nif, footer: v.footer } } });
@@ -317,7 +317,7 @@ export function SettingsPage() {
         <Note>Changes are saved with the Save settings button below.</Note></div>
       <div className="card"><h3><Icon n="receipt" /> Company details on invoices</h3>
         <div className="frow">{fld('name', 'Company name')}{fld('phone', 'Phone')}</div><div className="frow">{fld('address', 'Head office address')}{fld('email', 'Email')}</div>
-        <div className="frow">{fld('rccm', 'RCCM number')}{fld('idnat', 'ID NAT')}</div><div className="frow">{fld('nif', 'NIF (tax number)')}{fld('footer', 'Message at the bottom of invoices')}</div>
+        <div className="frow">{fld('rccm', 'RCCM number')}{fld('idnat', 'ID NAT')}</div><div className="frow">{fld('nif', 'NIF (tax number)')}{fld('footer', 'Message at the bottom of invoices', 100)}</div>
         <div className="lerr">{a.err}</div><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Save settings</button></div>
     </>
   );
