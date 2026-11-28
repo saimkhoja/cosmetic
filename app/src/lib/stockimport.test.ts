@@ -45,4 +45,10 @@ describe('the cost per pc column', () => {
     expect(r[0].status).toBe('bad');
     expect(r[0].msg).toMatch(/do not agree/);
   });
+  it('takes the cost per pc when the carton columns are 0 or empty: sold by the pc, the price may equal the cost', () => {
+    const r = impParse([H, ['FM transmitter', 'Diver', 0, '', 0, 5.434782608695652, 5.434782608695652], ['Adapter', 'Diver', 0, 0, '', 5, 6], ['Cable', 'Diver', '', '', '', 3.26, 3.26], ['Bare', 'Diver', '', '', '', '', 2]], [], []);
+    expect(r.map((x) => x.status)).toEqual(['ok', 'ok', 'ok', 'bad']);
+    expect(r.slice(0, 3).map((x) => [x.o.per_carton, x.o.carton_cost, isNaN(x.o.net_cost)])).toEqual([[1, 5.434782609, true], [1, 5, true], [1, 3.26, true]]);
+    expect(r[3].msg).toBe('Enter the cost per pc (or the gross carton cost)');
+  });
 });

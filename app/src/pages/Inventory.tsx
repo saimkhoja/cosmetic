@@ -200,7 +200,14 @@ function ImportModal({ products, rate, onClose }: { products: Product[]; rate: n
     } catch (e) { a.setErr((e as Error).message); } finally { setReading(false); }
   };
   const go = () => a.run(async () => {
-    const res = await rpc<{ imported: number; updated?: number; stock?: number; new_categories: number }>('import_products', { p_rows: ok.map((r) => ({ row: r.n, name: r.o.name, category: r.o.category, carton_cost: r.o.carton_cost, net_cost: hasNet(r.o.net_cost) ? r.o.net_cost : null, per_carton: r.o.per_carton, pc: r.o.pc, half: r.o.half, dzn: r.o.dzn, ctn: r.o.ctn, open_cartons: r.o.open_cartons, open_pcs: r.o.open_pcs, reorder: r.o.reorder, sku: r.sku, barcode: r.barcode })), p_file: file });
+    // a big file goes in parts of up to 1000 rows (the server takes at most 5000 at a time); each part is saved whole
+    type Res = { imported: number; updated?: number; stock?: number; new_categories: number };
+    const all = ok.map((r) => ({ row: r.n, name: r.o.name, category: r.o.category, carton_cost: r.o.carton_cost, net_cost: hasNet(r.o.net_cost) ? r.o.net_cost : null, per_carton: r.o.per_carton, pc: r.o.pc, half: r.o.half, dzn: r.o.dzn, ctn: r.o.ctn, open_cartons: r.o.open_cartons, open_pcs: r.o.open_pcs, reorder: r.o.reorder, sku: r.sku, barcode: r.barcode }));
+    const res: Res = { imported: 0, updated: 0, stock: 0, new_categories: 0 };
+    for (let i = 0; i < all.length; i += 1000) {
+      const x = await rpc<Res>('import_products', { p_rows: all.slice(i, i + 1000), p_file: file });
+      res.imported += x.imported; res.updated! += x.updated ?? 0; res.stock! += x.stock ?? 0; res.new_categories += x.new_categories;
+    }
     await refresh('products', 'costs', 'stock', 'audit', 'categories'); toast(`${res.imported} new item${res.imported === 1 ? '' : 's'}${res.updated ? `, ${res.updated} updated` : ''}${res.stock ? `, ${res.stock} pcs added to the store` : ''}${res.new_categories ? `, ${res.new_categories} new categor${res.new_categories === 1 ? 'y' : 'ies'} made` : ''}`); onClose();
   });
   return (
@@ -221,7 +228,7 @@ function ImportModal({ products, rate, onClose }: { products: Product[]; rate: n
             <td className="r nw">{fp(r.o.pc)}</td><td className="r nw">{r.o.per_carton === 6 ? <span className="code">= carton</span> : fp(r.o.half)}</td><td className="r nw">{r.o.per_carton === 12 ? <span className="code">= carton</span> : fp(r.o.dzn)}</td><td className="r nw">{fp(r.o.ctn)}</td><td className="r nw">{r.status === 'ok' ? r.qty + ' pcs' : ''}</td>
             <td>{r.status === 'ok' ? <span className="chip ok">New item</span> : r.status === 'update' ? <span className="chip">{r.msg}</span> : <span className={`chip ${r.status === 'skip' ? 'warn' : 'bad'}`}>{r.msg}</span>}</td></tr>)}
         </tbody></table></div>
-        {bad.length ? <Note i="alert" warn style={{ marginTop: 12 }}>Rows with errors stop the import. Fix them in Excel and choose the file again: items already in the catalogue are then updated, not made twice.</Note> : null}
+        {bad.length ? <Note i="alert" warn style={{ marginTop: 12 }}>Rows with errors are left out; the others are imported. Fix those rows in Excel and choose the file again: items already in the catalogue are then updated, not made twice.</Note> : null}
       </> : null}
       <div id="imperr" className="lerr">{a.err}</div>
     </Modal>
