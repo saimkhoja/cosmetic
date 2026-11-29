@@ -2236,4 +2236,15 @@ select t.ok((select count(*) from vouchers where type = 'opening') = t.get('ov0'
   and (select count(*) from audit_log) = t.get('al0')::int + 1 and t.unbalanced() = 0,
   'an import books its opening stock in one voucher at cost and writes one activity line');
 
+-- a barcode may be 1 to 32 letters or digits
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('short', public.save_product('{"name":"Pain short","category":"Skin care","carton_cost":1,"per_carton":1,"pc":1.5,"barcode":"5;s1"}')::text);
+reset role;
+select t.ok((select barcodes = '{5,s1}' and barcode = '5' from products where id = t.get('short')::uuid), 'a barcode of 1 or 2 characters is accepted');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.fails($$select public.save_product('{"name":"Pain slash","category":"Skin care","carton_cost":1,"per_carton":1,"pc":1.5,"barcode":"gel/125ml"}')$$, '1 to 32', 'a barcode with / is still refused');
+reset role;
+
 \echo ALL TESTS PASSED

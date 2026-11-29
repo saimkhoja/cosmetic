@@ -165,7 +165,7 @@ export function impParse(rows: Cell[][], existingNames: string[], existingSkus: 
     if (name && names.has(name.toLowerCase())) { row.status = 'bad'; row.msg = 'This name is in the file twice'; }
     else if (sku && skus.has(sku.toLowerCase())) { row.status = 'bad'; row.msg = 'This code is in the file twice'; }
     else if (bl.some((b) => codes.has(b))) { row.status = 'bad'; row.msg = `This barcode is in the file twice (${bl.find((b) => codes.has(b))})`; }
-    else if (bl.some((b) => !/^[A-Za-z0-9-]{3,32}$/.test(b))) { row.status = 'bad'; row.msg = 'Each barcode must be 3 to 32 letters or digits; separate several with ;'; }
+    else if (bl.some((b) => !/^[A-Za-z0-9-]{1,32}$/.test(b))) { row.status = 'bad'; row.msg = 'Each barcode must be 1 to 32 letters or digits (no / or spaces); separate several with ;'; }
     else if (bl.length > MAX_BARCODES) { row.status = 'bad'; row.msg = `At most ${MAX_BARCODES} barcodes per item`; }
     else if (isNaN(o.net_cost) && isNaN(inum(g(r, 'netCost'))) && String(g(r, 'netCost')).trim() !== '') { row.status = 'bad'; row.msg = 'Net carton cost must be a number, or left empty'; }
     else {
