@@ -100,21 +100,22 @@ function ItemModal({ p, cost, rate, barcodes, onClose, onCats }: { p: Product | 
     net: p && hasNet(cost?.net_cost_usd) ? String(cost.net_cost_usd) : '', set_price: p?.is_bundle ? String(p.price_usd) : '', pcs: String(p?.pieces_per_set || 12), piece: p?.piece_usd ? String(p.piece_usd) : '',
     qc: '0', ql: '0', reorder: String(p?.reorder ?? 20),
   });
-  // the cost per pc: typed, it makes the gross carton cost (times the pcs per carton); otherwise it shows the carton cost / pcs
+  // the cost: per pc, or per carton, whichever was typed last. Pcs in one carton is optional: empty, the item is sold by the
+  // pc (1 pc a carton). A cost per pc makes the carton cost (times the pcs), not rounded, so a price equal to it is accepted
   const [pcCost, setPcCost] = useState<string | null>(null);
   const r4 = (x: number) => String(Math.round(x * 10000) / 10000);
-  const pcCostShown = pcCost ?? (Number(f.carton_cost) > 0 && Number(f.per_carton) > 0 ? r4(Number(f.carton_cost) / Number(f.per_carton)) : '');
-  const typePcCost = (val: string) => { setPcCost(val); const n = Number(f.per_carton); setF({ ...f, carton_cost: val !== '' && n > 0 ? r4(Number(val) * n) : f.carton_cost }); };
-  const typePerCarton = (val: string) => setF({ ...f, per_carton: val, carton_cost: pcCost !== null && pcCost !== '' && Number(val) > 0 ? r4(Number(pcCost) * Number(val)) : f.carton_cost });
+  const perN = num(f.per_carton) > 0 ? num(f.per_carton) : 1, pcTyped = pcCost !== null && pcCost.trim() !== '';
+  const pcCostShown = pcCost ?? (Number(f.carton_cost) > 0 ? r4(Number(f.carton_cost) / perN) : '');
+  const cartonFromPc = !pcTyped ? NaN : perN === 1 ? num(pcCost!) : Math.round(num(pcCost!) * perN * 1e9) / 1e9;
   // barcodes (with the Barcode scanning switch on): one box each, "+ Add another barcode" adds one
   const [codes, setCodes] = useState<string[]>(() => { const l = p ? barcodesOf(p) : []; return l.length ? l : ['']; });
   const setCode = (i: number, val: string) => setCodes((c) => c.map((x, k) => (k === i ? val : x)));
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value });
-  const o: ItemInput = { name: f.name, category: f.category, is_bundle: f.is_bundle, carton_cost: num(f.carton_cost), per_carton: num(f.per_carton), pc: num(f.pc), half: num(f.half) || 0, dzn: num(f.dzn) || 0, ctn: num(f.ctn) || 0,
+  const o: ItemInput = { name: f.name, category: f.category, is_bundle: f.is_bundle, carton_cost: pcTyped ? cartonFromPc : num(f.carton_cost), per_carton: f.is_bundle ? num(f.per_carton) : f.per_carton.trim() === '' ? 1 : num(f.per_carton), pc: num(f.pc), half: num(f.half) || 0, dzn: num(f.dzn) || 0, ctn: num(f.ctn) || 0,
     set_cost: num(f.set_cost), set_price: num(f.set_price), pcs: num(f.pcs), piece: num(f.piece), net_cost: num(f.net) };
   // the cost that counts, of one carton or one set: the net cost if given, else the gross cost
   const ctnCost = costThatCounts(o.carton_cost, o.net_cost), setCost = costThatCounts(o.set_cost, o.net_cost);
-  const problem = itemProblem(o), below = !!problem && /below/.test(problem);
+  const problem0 = itemProblem(o), problem = problem0 === 'Enter the cost of one carton' ? 'Enter the cost per pc (or of one carton)' : problem0, below = !!problem && /below/.test(problem);
   const row = (u: string, price: number, c: number) => (price > 0 ? <tr key={u}><td><b>{u}</b></td><td className="r nw"><b>{fCDF(toCDF(price, rate))}</b><Rounded by={roundedBy(price, rate)} /></td><td className="r">{fUSD(price)}</td><td className="r">{c >= 0 ? fUSD(c) : '-'}</td><td className="r">{c >= 0 ? <span className={`chip ${price < c ? 'bad' : 'ok'}`}>{marginPct(price, c) ?? '-'}{c > 0 ? '%' : ''}</span> : null}</td></tr> : null);
   const cpc = ctnCost >= 0 && o.per_carton >= 1 ? ctnCost / o.per_carton : -1;
   const rows = o.is_bundle ? [row('1 set', o.set_price, setCost), row('1 piece', o.piece, setCost >= 0 && o.pcs > 1 ? setCost / o.pcs : -1)]
@@ -144,10 +145,12 @@ function ItemModal({ p, cost, rate, barcodes, onClose, onCats }: { p: Product | 
       <label className="switch"><input type="checkbox" id="ibundle" checked={f.is_bundle} onChange={set('is_bundle')} /><span>This is a mixed set sold together, for example assorted brushes or clips</span></label>
       {f.is_bundle ? null : <label className="switch"><input type="checkbox" id="ikg" checked={f.by_weight} onChange={set('by_weight')} /><span>Sold by weight (fruit, vegetables…): the pc price is the price of <b>1 kg</b>, and the till takes the weight in kg with up to 3 decimals, e.g. 0.555 kg</span></label>}
       {!f.is_bundle ? <>
-        <div className="frow"><div className="field"><label>Pcs in one carton</label><input id="ipc" className="input" type="number" min="1" step="1" value={f.per_carton} onChange={(e) => typePerCarton(e.target.value)} /></div>
-          <div className="field"><label>Cost per pc (USD)</label><input id="ipcc" className="input" type="number" min="0" step="0.0001" value={pcCostShown} placeholder="Or the carton cost" onChange={(e) => typePcCost(e.target.value)} />
-            <span className="hint">Type the cost of one pc, or of one carton: each gives the other.</span></div></div>
-        <div className="frow"><div className="field"><label>Gross cost of one carton (USD)</label><input id="icc" className="input" type="number" min="0" step="0.01" value={f.carton_cost} onChange={(e) => { setPcCost(null); setF({ ...f, carton_cost: e.target.value }); }} /></div>
+        <div className="frow"><div className="field"><label>Cost per pc (USD)</label><input id="ipcc" className="input" type="number" min="0" step="any" value={pcCostShown} placeholder="Optional" onChange={(e) => setPcCost(e.target.value)} />
+            <span className="hint">Enter the cost of one pc, or of one carton below: either is enough.</span></div>
+          <div className="field"><label>Pcs in one carton</label><input id="ipc" className="input" type="number" min="1" step="1" value={f.per_carton} placeholder="Optional (1)" onChange={set('per_carton')} />
+            <span className="hint">Leave empty for an item sold by the pc.</span></div></div>
+        <div className="frow"><div className="field"><label>Gross cost of one carton (USD)</label><input id="icc" className="input" type="number" min="0" step="any" value={pcTyped ? '' : f.carton_cost}
+            placeholder={pcTyped && cartonFromPc >= 0 ? `Optional · = ${fUSD(cartonFromPc)} from the cost per pc` : 'Optional'} onChange={(e) => { setPcCost(null); setF({ ...f, carton_cost: e.target.value }); }} /></div>
           <div className="field"><label>Net cost of one carton (USD)</label><input id="inet" className="input" type="number" min="0" step="0.01" value={f.net} placeholder="Optional" onChange={set('net')} /></div></div>
         {netHint}
         <div className="frow"><div className="field"><label>Selling price per pc (USD)</label><input id="isell" className="input" type="number" min="0" step="0.01" value={f.pc} placeholder="Optional" onChange={set('pc')} /></div>
