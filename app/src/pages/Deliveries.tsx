@@ -8,7 +8,7 @@ import { dt, fCDF, fUSD, sum, toCDF } from '../lib/format';
 import { deliveryNoteHTML, printHTML, stockCountHTML, stockValueHTML } from '../lib/print';
 import { Dual, Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
 import { QtyCell } from './Inventory';
-import { blankLine, per, StockPicker, type Line } from '../components/StockPicker';
+import { blankLine, entryPcs, per, StockPicker, type Line } from '../components/StockPicker';
 import type { Delivery, Product, Shop } from '../lib/types';
 import { useNavigate } from 'react-router-dom';
 import { impStock, readCSV, readXlsx, saveBlob, templateXlsx, type StockImportRow } from '../lib/xlsx';
@@ -254,8 +254,9 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
   const shops = useShops(), products = useProducts(), stock = useStock(), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction();
   const [sel, setSel] = useState<string[]>(sid ? [sid] : []), [lines, setLines] = useState<Record<string, Line>>({});
   const [imp, setImp] = useState<{ file: string; rows: StockImportRow[] } | null>(null), [reading, setReading] = useState(false), [impErr, setImpErr] = useState('');
-  const pcsOf = (p: Product) => { const l = lines[p.id]; if (!l) return 0; const n = Math.max(0, parseInt(l.n) || 0); return l.u === 'ctn' ? n * per(p) : n; };
-  const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
+  // an item scanned again gets entries of its own ("<id>#<n>"); what goes into the shops is all its entries together
+  const pcsOf = (p: Product) => Object.keys(lines).reduce((t, k) => (k === p.id || k.startsWith(p.id + '#') ? t + entryPcs(p, lines[k]) : t), 0);
+  const setLine = (p: Product, patch: Partial<Line>, key = p.id) => setLines((x) => ({ ...x, [key]: { ...(x[key] ?? blankLine(p)), ...patch } }));
   const stockAt = (s: string, p: string) => stock.data?.find((r) => r.shop_id === s && r.product_id === p)?.qty ?? 0;
   const all = (products.data ?? []).filter((p) => p.active), chosen = all.filter((p) => pcsOf(p) > 0), k = sel.length;
   const newRows = imp?.rows.filter((r) => r.kind === 'new') ?? [], bad = imp?.rows.filter((r) => r.kind === 'bad') ?? [], none = imp?.rows.filter((r) => r.kind === 'none') ?? [];
@@ -310,7 +311,7 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
             <td>{r.kind === 'new' ? <span className="chip ok">New item</span> : <span className="chip bad">{r.msg}</span>}</td></tr>; })}
         </tbody></table></div> : null}
       </div></div> : null}
-      <StockPicker all={all} qty={{ lines, setLine, pcsOf }} codes={!!settings.data?.features?.barcode}
+      <StockPicker all={all} qty={{ lines, setLine, pcsOf }} codes={!!settings.data?.features?.barcode} repeat
         cols={sel.map((s) => ({ th: `${shops.data?.find((x) => x.id === s)?.code} has`, td: (p: Product) => { const v = stockAt(s, p.id); return <QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} />; } }))}
         qtyHead="Add" aria={(p) => `Add ${p.name}`} sideTitle="To add" sideNote={k ? (k === 1 ? `Into ${shops.data?.find((x) => x.id === sel[0])?.name}` : `Into each of ${k} shops`) : 'No shop ticked yet'} />
       <div className={`note ${!k ? 'warn' : ''}`} style={{ marginTop: 12 }}><Icon n="store" /><div>{chosen.length + newRows.length} item{chosen.length + newRows.length === 1 ? '' : 's'}{newRows.length ? ` (${newRows.length} new)` : ''}, {units} units into {k ? (k === 1 ? shops.data?.find((x) => x.id === sel[0])?.name : `each of ${k} shops`) : <b>no shop yet</b>}. Booked at cost as opening stock.</div></div>

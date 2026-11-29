@@ -5,6 +5,8 @@ export interface Company { name?: string; address?: string; phone?: string; emai
 export interface Features { customer_optional?: boolean; barcode?: boolean; till_sells?: boolean; cash_change?: boolean; usd_pay?: boolean; one_copy?: boolean;
   /** the business has no central store: goods from a supplier go straight into a shop */
   no_warehouse?: boolean;
+  /** a till operator needs the Till passcode for a discount and to remove an item, lower a quantity or clear a sale */
+  till_passcode?: boolean;
   /** the shop admin keeps vendeurs: goods on credit, their payments, promo items and the monthly promo report */
   vendeurs?: boolean;
   /** the shop admin gives promo items free with cash sales (not invoiced); they add up in the monthly promo report */
@@ -21,7 +23,10 @@ export interface Settings {
 }
 export interface Shop { id: string; code: string; name: string; address: string; active: boolean }
 export interface Product {
-  id: string; sku: string; name: string; category: string; stock_unit: 'pcs' | 'set'; is_bundle: boolean;
+  /** stock_unit: 'kg' is shown for an item sold by weight (the server keeps 'pcs'; see asSold) */
+  id: string; sku: string; name: string; category: string; stock_unit: 'pcs' | 'set' | 'kg'; is_bundle: boolean;
+  /** sold by weight: its pc price is the price of 1 kg, and it is sold by the kg with up to 3 decimals */
+  by_weight?: boolean;
   per_carton: number; pieces_per_set: number; price_usd: number; half_dozen_usd: number; dozen_usd: number; carton_usd: number; piece_usd: number;
   reorder: number; wh_qty: number; active: boolean; archived_at?: string | null; barcode?: string | null; barcodes?: string[] | null;
 }
@@ -105,7 +110,7 @@ export interface SaleOrder {
   created_by: string; created_by_name: string; created_at: string; reviewed_by_name: string | null; reviewed_at: string | null; reason: string | null; invoice_id: string | null;
   /** the invoice the till operator printed when sending it (orders from tills with the old app have none) */
   invoice_no?: string | null; device_id?: string | null; rate?: number | null; vat_rate?: number | null; total?: number | null;
-  /** the discount (CDF) the till operator gave on that invoice, with the Discount passcode */
+  /** the discount (CDF) the till operator gave on that invoice, with the Till passcode */
   disc?: number | null;
 }
 export interface Category { id: string; name: string; seasonal: boolean; season_months: number[] }
