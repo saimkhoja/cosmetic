@@ -1,38 +1,44 @@
 // Price tickets for the shelves: pick items and copies, then print on A4, a label printer or the receipt printer's roll.
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { fCDF, toCDF } from '../lib/format';
 import { fitTickets, ticketsHTML, printHTML, type TicketLayout, type TicketUnit } from '../lib/print';
 import { unitLabel, unitsOf } from '../lib/units';
-import { barcodesOf } from '../lib/items';
+import { findByCode, searchTexts } from '../lib/items';
 import { Empty, Modal, Note } from './ui';
 import type { Product } from '../lib/types';
+
+/** Rows of the item list drawn at first; more on "Show more". */
+const ROWS = 150;
 
 export function TicketsModal({ products, rate, shopName, onClose }: { products: Product[]; rate: number; shopName: string; onClose: () => void }) {
   const [q, setQ] = useState(''), [n, setN] = useState<Record<string, string>>({}), [layout, setLayout] = useState<TicketLayout>(() => { try { return (localStorage.getItem('sim.tickets') as TicketLayout) || 'a4'; } catch { return 'a4'; } });
   const [units, setUnits] = useState<TicketUnit[]>(() => { try { const v = JSON.parse(localStorage.getItem('sim.ticketunits') ?? 'null'); return Array.isArray(v) && v.length ? v : ['pcs', 'dzn', 'carton']; } catch { return ['pcs', 'dzn', 'carton']; } });
   const toggle = (u: TicketUnit) => { const n = units.includes(u) ? units.filter((x) => x !== u) : [...units, u]; setUnits(n); try { localStorage.setItem('sim.ticketunits', JSON.stringify(n)); } catch { /* not saved */ } };
   const has = (p: Product) => unitsOf(p).some((u) => units.includes((u.u === 'set' || u.piece ? 'pcs' : u.u) as TicketUnit));
-  const ql = q.trim().toLowerCase();
+  const qd = useDeferredValue(q), ql = qd.trim().toLowerCase();
   const copies = (id: string) => Math.max(0, Math.min(200, parseInt(n[id]) || 0));
   const chosen = products.filter((p) => copies(p.id) > 0 && has(p)), skipped = products.filter((p) => copies(p.id) > 0 && !has(p));
-  // every item is listed (no cap), so "1 of each shown" can take the whole catalogue; the search narrows it
-  const matches = (p: Product) => (p.name + ' ' + p.sku + ' ' + p.category + ' ' + barcodesOf(p).join(' ')).toLowerCase().includes(ql);
-  const list = products.filter((p) => copies(p.id) > 0 || !ql || matches(p));
+  // every item matching is in the list, so "1 of each shown" can take the whole catalogue; the search narrows it. Only the
+  // first rows are drawn (thousands take seconds); "Show more" draws more
+  const tx = searchTexts(products);
+  const list = useMemo(() => products.filter((p, i) => copies(p.id) > 0 || !ql || tx[i].includes(ql)), [products, tx, n, ql]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [shown, setShown] = useState(ROWS);
+  useEffect(() => setShown(ROWS), [ql]);
   // a barcode scanned (or a code typed) into the search, then Enter: one more ticket for that item, the box cleared for the next scan
   const scanBox = useRef<HTMLInputElement>(null);
   const [scanned, setScanned] = useState<{ ok: boolean; t: string } | null>(null);
   const scan = () => {
     const c = q.trim(); if (!c) return;
-    const cl = c.toLowerCase(), hits = products.filter((p) => barcodesOf(p).includes(c) || p.sku.toLowerCase() === cl);
-    const found = products.filter(matches), p = hits.length === 1 ? hits[0] : found.length === 1 ? found[0] : null;
+    const cl = c.toLowerCase(), hit = findByCode(products, c);
+    const found = hit ? [] : products.filter((_, i) => tx[i].includes(cl)), p = hit ?? (found.length === 1 ? found[0] : null);
     // not found: the text stays selected, so the next scan replaces it
     if (!p) { setScanned({ ok: false, t: `No single item matches ${c}` }); scanBox.current?.select(); return; }
     setN((m) => ({ ...m, [p.id]: String(Math.min(200, (parseInt(m[p.id]) || 0) + 1)) })); setQ('');
     setScanned({ ok: true, t: `${p.name}: ${Math.min(200, copies(p.id) + 1)} ticket${copies(p.id) + 1 === 1 ? '' : 's'}` });
   };
   const total = chosen.reduce((s, p) => s + copies(p.id), 0);
-  const html = chosen.length ? ticketsHTML(chosen.map((p) => ({ p, copies: copies(p.id) })), rate, layout, shopName, units) : '';
+  const html = useMemo(() => (chosen.length ? ticketsHTML(chosen.map((p) => ({ p, copies: copies(p.id) })), rate, layout, shopName, units) : ''), [n, products, rate, layout, shopName, units]); // eslint-disable-line react-hooks/exhaustive-deps
   const prev = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (prev.current) fitTickets(prev.current); }, [html]);
   const pick = (l: TicketLayout) => { setLayout(l); try { localStorage.setItem('sim.tickets', l); } catch { /* not saved */ } };
@@ -47,8 +53,9 @@ export function TicketsModal({ products, rate, shopName, onClose }: { products: 
         {scanned ? <span className={`chip ${scanned.ok ? 'ok' : 'bad'}`} id="tscanned"><Icon n={scanned.ok ? 'check' : 'alert'} /> {scanned.t}</span> : null}</div>
       <div className="tw" style={{ maxHeight: '36vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>
         {list.length ? <table className="t"><thead><tr><th>Item</th><th>Prices</th><th style={{ width: 110 }}>Tickets</th></tr></thead><tbody>
-          {list.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku}</div></td><td className="code">{unitsOf(p).map((u) => `${unitLabel(u)} ${fCDF(toCDF(u.usd, rate))}`).join(' · ')}</td>
+          {list.slice(0, shown).map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku}</div></td><td className="code">{unitsOf(p).map((u) => `${unitLabel(u)} ${fCDF(toCDF(u.usd, rate))}`).join(' · ')}</td>
             <td><input className="input" type="number" min="0" max="200" placeholder="0" style={{ minHeight: 40 }} value={n[p.id] ?? ''} onChange={(e) => setN({ ...n, [p.id]: e.target.value })} aria-label={`Tickets for ${p.name}`} /></td></tr>)}
+          {list.length > shown ? <tr><td colSpan={3}><button className="btn sm" id="tmore" onClick={() => setShown((x) => x + ROWS)}>Show {Math.min(ROWS, list.length - shown)} more</button> <span className="code">{list.length - shown} more items. Scan or search to find any item.</span></td></tr> : null}
         </tbody></table> : <Empty i="search" t="No items match" />}
       </div>
       {skipped.length ? <Note i="alert" warn style={{ marginTop: 12 }}>No ticked price for: {skipped.map((p) => p.name).join(', ')}. Tick another unit to print them.</Note> : null}

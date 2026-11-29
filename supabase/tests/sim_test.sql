@@ -2221,4 +2221,19 @@ reset role;
 select t.ok((select length(company->>'footer') = 100 and length(company->>'address') = 80 from settings), 'the invoice message keeps 100 characters, other details 80');
 update settings set company = t.get('co0')::jsonb where id = 1;
 
+-- an Excel import books its opening stock as one voucher (all its rows at cost) and writes one activity line
+reset role;
+select t.put('ov0', (select count(*)::text from vouchers where type = 'opening')), t.put('al0', (select count(*)::text from audit_log));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.import_products('[{"row":2,"name":"Bulk one","category":"Skin care","carton_cost":24,"per_carton":24,"pc":1.5,"open_cartons":1},
+  {"row":3,"name":"Bulk two","category":"Skin care","carton_cost":12,"per_carton":12,"pc":1.5,"open_pcs":10},
+  {"row":4,"name":"Upd item","category":"Hair care","carton_cost":48,"per_carton":24,"pc":2.5,"ctn":55,"open_pcs":4}]', 'bulk.xlsx');
+reset role;
+select t.ok((select count(*) from vouchers where type = 'opening') = t.get('ov0')::int + 1
+  and (select sum(l.amount) from voucher_lines l join vouchers v on v.id = l.voucher_id where v.type = 'opening' and v.narration like 'Opening stock from Excel import: 3 items, 38 pcs%' and l.side = 'Dr')
+    = 24 * 1 + 10 * 1 + 4 * 2
+  and (select count(*) from audit_log) = t.get('al0')::int + 1 and t.unbalanced() = 0,
+  'an import books its opening stock in one voucher at cost and writes one activity line');
+
 \echo ALL TESTS PASSED

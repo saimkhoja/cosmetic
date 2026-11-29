@@ -53,22 +53,46 @@ export const splitBarcodes = (v: string) => [...new Set(v.split(/[,;|\n\r]+/).ma
 /** A scanned or typed code: the item with that barcode (any of its barcodes), else the item with that SIM code. */
 export const findByCode = <T extends { sku: string; barcode?: string | null; barcodes?: string[] | null }>(products: T[], code: string): T | undefined => {
   const c = code.replace(/\s+/g, ''); if (!c) return undefined;
-  return products.find((p) => barcodesOf(p).includes(c)) ?? products.find((p) => p.sku.toLowerCase() === c.toLowerCase());
+  const x = codeIndex(products);
+  return x.code.get(c) ?? x.sku.get(c.toLowerCase());
 };
+// Lookups by barcode and code, built once per list of items (the same list object is reused while it does not change), so
+// a scan finds its item at once however big the catalogue: the first item in the list wins, as a search from the top would.
+type Indexed = { code: Map<string, unknown>; sku: Map<string, unknown> };
+const codeCache = new WeakMap<object, Indexed>();
+function codeIndex<T extends { sku?: string; barcode?: string | null; barcodes?: string[] | null }>(products: T[]): { code: Map<string, T>; sku: Map<string, T> } {
+  let x = codeCache.get(products);
+  if (!x) {
+    x = { code: new Map(), sku: new Map() };
+    for (const p of products) {
+      for (const b of barcodesOf(p)) if (!x.code.has(b)) x.code.set(b, p);
+      const k = p.sku?.toLowerCase(); if (k && !x.sku.has(k)) x.sku.set(k, p);
+    }
+    codeCache.set(products, x);
+  }
+  return x as { code: Map<string, T>; sku: Map<string, T> };
+}
+/** The lowercase text each item is searched by (name, code, category, barcodes), built once per list of items. */
+const textCache = new WeakMap<object, string[]>();
+export function searchTexts<T extends { name: string; sku: string; category: string; barcode?: string | null; barcodes?: string[] | null }>(all: T[]): string[] {
+  let t = textCache.get(all);
+  if (!t) { t = all.map((p) => (p.name + ' ' + p.sku + ' ' + p.category + ' ' + barcodesOf(p).join(' ')).toLowerCase()); textCache.set(all, t); }
+  return t;
+}
 /** How a sale or order without a customer name is shown. */
 export const custName = (c?: string | null) => c || 'Walk-in';
 /** A barcode scanned into a quantity box by mistake: the item it names and the digits typed before it, or null. */
 export const scanInQty = <T extends { barcode?: string | null; barcodes?: string[] | null }>(products: T[], v: string): { qty: string; p: T } | null => {
   const s = v.replace(/\s+/g, '');
-  for (let i = 0; i + 6 <= s.length && /^\d*$/.test(s.slice(0, i)); i++) { const p = products.find((x) => barcodesOf(x).includes(s.slice(i))); if (p) return { qty: s.slice(0, i), p }; }
+  const x = codeIndex(products).code;
+  for (let i = 0; i + 6 <= s.length && /^\d*$/.test(s.slice(0, i)); i++) { const p = x.get(s.slice(i)); if (p) return { qty: s.slice(0, i), p }; }
   return null;
 };
 /** Rows of a goods in, delivery or return list in a fixed order that never changes when a quantity is typed.
  *  A search puts its matches first; the rest follow. Rows with a quantity are always kept. */
 export function pickList<T extends { id: string; name: string; sku: string; category: string; barcode?: string | null; barcodes?: string[] | null }>(all: T[], shown: (p: T) => boolean, keep: (p: T) => boolean, q: string, max = 200) {
-  const ql = q.trim().toLowerCase();
-  const hit = (p: T) => (p.name + ' ' + p.sku + ' ' + p.category + ' ' + barcodesOf(p).join(' ')).toLowerCase().includes(ql);
-  const hits = ql ? all.filter(hit).slice(0, max) : [], ids = new Set(hits.map((p) => p.id));
+  const ql = q.trim().toLowerCase(), tx = ql ? searchTexts(all) : [];
+  const hits = ql ? all.filter((_, i) => tx[i].includes(ql)).slice(0, max) : [], ids = new Set(hits.map((p) => p.id));
   let n = hits.length;
   const rest = all.filter((p) => !ids.has(p.id) && (keep(p) || (shown(p) && n++ < max)));
   return { hits, rest };

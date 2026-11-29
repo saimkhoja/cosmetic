@@ -3,7 +3,7 @@
 // With `repeat` (Add stock to shops), scanning an item that already has a quantity makes a new entry of it with its own
 // quantity, highlighted, instead of adding to the first one, so a quantity typed before is never overwritten. Its
 // entries are keyed "<item id>" and "<item id>#<n>"; the item's quantity is all its entries together.
-import { useRef, useState, type ReactNode } from 'react';
+import { memo, useDeferredValue, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../lib/icons';
 import { findByCode, pickList, scanInQty } from '../lib/items';
 import { Empty } from './ui';
@@ -19,6 +19,17 @@ export const entryItem = (key: string) => key.split('#')[0];
 /** Pcs of one entry. */
 export const entryPcs = (p: Product, l?: Line) => { if (!l) return 0; const n = Math.max(0, parseInt(l.n) || 0); return l.u === 'ctn' ? n * per(p) : n; };
 const qtyText = (p: Product, l: Line, pcs: number) => (l.u === 'ctn' && per(p) ? `${parseInt(l.n) || 0} ctn (${pcs} pcs)` : `${pcs} ${p.stock_unit}`);
+/** Rows of the item list drawn at first; more on "Show more". */
+const ROWS = 150;
+/** An item entered, in the list on the right (with its repeat entries): drawn again only when one of its entries changes. */
+type PickedProps = { p: Product; i: number; keys: string[]; ls: Line[]; total: number; on: string | null; w: string | null; go: (p: Product, k: string) => void; rm: (p: Product, k: string) => void };
+const Picked = memo(function Picked({ p, i, keys, ls, total, on, w, go, rm }: PickedProps) {
+  return <>{keys.map((k, j) => (
+    <div key={k} className={`prow ${on === k ? 'on' : ''} ${w ? 'bad' : ''} ${k !== p.id ? 'dup' : ''}`} onClick={() => go(p, k)}>
+      <span className="no">{j === 0 ? i + 1 : ''}</span><div className="pn"><b>{p.name}</b><div className="pq">{qtyText(p, ls[j], entryPcs(p, ls[j]))}</div>
+        {keys.length > 1 && j === keys.length - 1 ? <div className="pq ptot">= {total} {p.stock_unit}</div> : null}{w && j === 0 ? <div className="pw">{w}</div> : null}</div>
+      <button className="rm" onClick={(e) => { e.stopPropagation(); rm(p, k); }} title="Remove this line" aria-label={`Remove ${p.name}`}><Icon n="x" /></button></div>))}</>;
+}, (a, b) => a.p === b.p && a.i === b.i && a.total === b.total && a.on === b.on && a.w === b.w && a.keys.join() === b.keys.join() && a.ls.every((l, j) => l === b.ls[j]));
 
 export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, sideNote, warn, badge, codes, initQ = '', repeat = false }: {
   all: Product[]; base?: (p: Product) => boolean; qty: PickQty; cols: PickCol[]; qtyHead: string; aria: (p: Product) => string;
@@ -27,11 +38,21 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
   const { lines, setLine, pcsOf } = qty;
   const [q, setQ] = useState(initQ), [on, setOn] = useState<string | null>(null), [miss, setMiss] = useState('');
   const scanIn = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null), before = useRef('');
-  const { hits, rest } = pickList(all, (p) => !base || base(p), (p) => pcsOf(p) > 0, q);
-  const byId = new Map(all.map((p) => [p.id, p]));
-  // an item's entries: the first one (its id), then any made by scanning it again
-  const extras = (p: Product) => (repeat ? Object.keys(lines).filter((k) => k.startsWith(p.id + '#')) : []);
-  const picked = [...new Set(Object.keys(lines).map(entryItem))].map((id) => byId.get(id)).filter((p): p is Product => !!p && pcsOf(p) > 0);
+  // the list follows the search a moment after the keys; a barcode being scanned (digits only) does not filter it, it is
+  // found on Enter
+  const qd = useDeferredValue(q), lq = codes && /^\d+$/.test(qd.trim()) ? '' : qd;
+  const found = pickList(all, (p) => !base || base(p), (p) => pcsOf(p) > 0, lq);
+  const byId = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]);
+  // an item's entries: the first one (its id), then any made by scanning it again (worked out once per change of the lines)
+  const extraKeys = useMemo(() => { const m = new Map<string, string[]>(); if (repeat) for (const k of Object.keys(lines)) if (k.includes('#')) { const id = entryItem(k); m.set(id, [...(m.get(id) ?? []), k]); } return m; }, [lines, repeat]);
+  const extras = (p: Product) => extraKeys.get(p.id) ?? [];
+  const picked = useMemo(() => [...new Set(Object.keys(lines).map(entryItem))].map((id) => byId.get(id)).filter((p): p is Product => !!p && pcsOf(p) > 0), [lines, byId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a long list draws its first rows only (hundreds of rows with boxes make every key slow); the lines entered are all on
+  // the right, and the row being typed in is always drawn, at the top when it is further down
+  const [limit, setLimit] = useState(ROWS);
+  const rest = found.rest.slice(0, limit), more = found.rest.length - rest.length, onId = on ? entryItem(on) : null;
+  const onP = onId && !found.hits.some((p) => p.id === onId) && !rest.some((p) => p.id === onId) ? byId.get(onId) : undefined;
+  const hits = onP ? [onP, ...found.hits] : found.hits;
   // the cursor goes to the entry's quantity box; only the list scrolls to its row
   const focusQty = (p: Product, key = p.id) => {
     setOn(key);
@@ -50,7 +71,8 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
   };
   const scan = () => {
     const code = q.trim(); if (!code) return;
-    const p = findByCode(all, code) ?? hits[0];
+    // the search as typed now (the list may still be a key behind)
+    const p = findByCode(all, code) ?? pickList(all, (x) => !base || base(x), () => false, code, 1).hits[0];
     if (!p) { setMiss(/^\d{6,}$/.test(code) ? `No item has the barcode ${code}` : 'No item matches'); return; }
     setQ(''); setMiss(''); add(p);
   };
@@ -75,6 +97,15 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
   // an item's row, then the entries made by scanning it again (highlighted); an emptied one goes once left
   const row = (p: Product) => [entryRow(p, p.id, false), ...extras(p).filter((k) => on === k || entryPcs(p, lines[k]) > 0).map((k) => entryRow(p, k, true))];
   const units = picked.reduce((s, p) => s + pcsOf(p), 0);
+  // the item table is drawn again only when what it shows changes, not on every key of a barcode being scanned
+  const table = useMemo(() => (hits.length || rest.length ? <table className="t"><thead><tr><th>Item</th>{cols.map((c, i) => <th key={i} className="r">{c.th}</th>)}<th style={{ width: 190 }}>{qtyHead}</th></tr></thead><tbody>
+          {hits.map(row)}{hits.length && rest.length ? <tr className="psep"><td colSpan={cols.length + 2}>Other items</td></tr> : null}{rest.map(row)}
+          {more > 0 ? <tr className="psep"><td colSpan={cols.length + 2}><button className="btn sm" id="pmore" onClick={() => setLimit((n) => n + ROWS * 2)}>Show {Math.min(more, ROWS * 2)} more</button> <span className="code">{more} more items. Scan or search to find any item.</span></td></tr> : null}
+        </tbody></table> : <Empty i="search" t="No items match" />), [lq, lines, on, limit, all, base, cols, badge, aria, repeat]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the lines entered, on the right: each item drawn again only when its own entries change
+  const act = useRef({ focusQty, setLine, setQ }); act.current = { focusQty, setLine, setQ };
+  const goTo = useMemo(() => (p: Product, k: string) => { act.current.setQ(''); act.current.focusQty(p, k); }, []);
+  const drop = useMemo(() => (p: Product, k: string) => act.current.setLine(p, { n: '' }, k), []);
   return (
     <div className="picker">
       <div className="pleft">
@@ -83,17 +114,12 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
           onChange={(e) => { setQ(e.target.value); setMiss(''); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scan(); } }} />
           {q ? <button className="hclear" onClick={() => { setQ(''); scanIn.current?.focus(); }} aria-label="Clear the search"><Icon n="x" /></button> : null}</div>
         {miss ? <div className="lerr" role="alert">{miss}</div> : null}
-        <div className="tw plist" ref={box}>{hits.length || rest.length ? <table className="t"><thead><tr><th>Item</th>{cols.map((c, i) => <th key={i} className="r">{c.th}</th>)}<th style={{ width: 190 }}>{qtyHead}</th></tr></thead><tbody>
-          {hits.map(row)}{hits.length && rest.length ? <tr className="psep"><td colSpan={cols.length + 2}>Other items</td></tr> : null}{rest.map(row)}
-        </tbody></table> : <Empty i="search" t="No items match" />}</div>
+        <div className="tw plist" ref={box}>{table}</div>
       </div>
       <aside className="pside" id="picked" aria-label={sideTitle}>
         <div className="psh"><b>{sideTitle}</b><span className="chip">{picked.length}</span></div>
-        <div className="psl">{picked.length ? picked.map((p, i) => { const w = warn?.(p), keys = [p.id, ...extras(p)].filter((k) => entryPcs(p, lines[k]) > 0); return keys.map((k, j) => (
-          <div key={k} className={`prow ${on === k ? 'on' : ''} ${w ? 'bad' : ''} ${k !== p.id ? 'dup' : ''}`} onClick={() => { setQ(''); focusQty(p, k); }}>
-            <span className="no">{j === 0 ? i + 1 : ''}</span><div className="pn"><b>{p.name}</b><div className="pq">{qtyText(p, lines[k]!, entryPcs(p, lines[k]))}</div>
-              {keys.length > 1 && j === keys.length - 1 ? <div className="pq ptot">= {pcsOf(p)} {p.stock_unit}</div> : null}{w && j === 0 ? <div className="pw">{w}</div> : null}</div>
-            <button className="rm" onClick={(e) => { e.stopPropagation(); setLine(p, { n: '' }, k); }} title="Remove this line" aria-label={`Remove ${p.name}`}><Icon n="x" /></button></div>)); })
+        <div className="psl">{picked.length ? picked.map((p, i) => { const keys = [p.id, ...extras(p)].filter((k) => entryPcs(p, lines[k]) > 0);
+          return <Picked key={p.id} p={p} i={i} keys={keys} ls={keys.map((k) => lines[k]!)} total={pcsOf(p)} on={on && keys.includes(on) ? on : null} w={warn?.(p) ?? null} go={goTo} rm={drop} />; })
           : <Empty i="layers" t={codes ? 'Scan or find an item, then type the quantity' : 'Find an item, then type the quantity'} />}</div>
         <div className="pst"><b>{picked.length} item{picked.length === 1 ? '' : 's'}, {units} units</b>{sideNote ? <div className="code">{sideNote}</div> : null}</div>
       </aside>

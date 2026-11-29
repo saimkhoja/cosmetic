@@ -273,6 +273,13 @@ describe('several barcodes', () => {
     expect(findByCode(items, '333333')?.id).toBe('b');
     expect(barcodesOf(items[1])).toEqual(['333333']);
   });
+  it('looks codes up in an index built once per list: the first item wins, a new list is indexed again', () => {
+    const list = [P({ id: 'x', sku: 'SK-9', barcodes: ['999999'] }), P({ id: 'y', sku: 'sk-9', barcodes: ['999999'] })];
+    expect([findByCode(list, '999999')?.id, findByCode(list, 'SK-9')?.id, findByCode(list, 'sk-9')?.id]).toEqual(['x', 'x', 'x']);
+    const next = [P({ id: 'z', sku: 'SK-10', barcodes: ['999999'] })];
+    expect(findByCode(next, '999999')?.id).toBe('z');
+    expect(scanInQty(list, '3999999')).toMatchObject({ qty: '3', p: { id: 'x' } });
+  });
   it('splits barcodes typed or imported together', () => { expect(splitBarcodes('111 111; 222222,111111|333333')).toEqual(['111111', '222222', '333333']); });
   it('imports several barcodes in one cell, refuses a row reusing one and updates the item with a known one', () => {
     const rows = [['Name', 'Category', 'Carton cost USD', 'Pcs per carton', 'Price per pc USD', 'Barcode'],
