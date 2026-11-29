@@ -6,7 +6,9 @@ import { Toasts } from '../src/components/ui';
 import { setSnapshot, setDevice } from '../src/offline/store';
 import { catalogue } from './data';
 import { useQtyLines } from '../src/pages/Stores';
-import { StockPicker } from '../src/components/StockPicker';
+import { StockPicker, blankLine, entryItem, entryPcs, type Line } from '../src/components/StockPicker';
+import { useMemo, useState } from 'react';
+import type { Product } from '../src/lib/types';
 import Till from '../src/pages/Till';
 import Inventory, { QtyCell } from '../src/pages/Inventory';
 
@@ -27,10 +29,18 @@ qc.setQueryData(['stock', 'all'], products.map((p) => ({ shop_id: 'shop1', produ
 qc.setQueryData(['suppliers'], []);
 qc.setQueryData(['ranks', 'all'], ranks);
 
+// Add stock to shops keeps an item's repeat scans as entries of their own ("<id>#<n>"), as in Deliveries.tsx StockInModal
+function usePickLines() {
+  const [lines, setLines] = useState<Record<string, Line>>({});
+  const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), []);
+  const qtyBy = useMemo(() => { const m = new Map<string, number>(); for (const [k, l] of Object.entries(lines)) { const id = entryItem(k), p = byId.get(id); if (p) m.set(id, (m.get(id) ?? 0) + entryPcs(p, l)); } return m; }, [lines, byId]);
+  const setLine = (p: Product, patch: Partial<Line>, key = p.id) => setLines((x) => ({ ...x, [key]: { ...(x[key] ?? blankLine(p)), ...patch } }));
+  return { lines, setLine, pcsOf: (p: Product) => qtyBy.get(p.id) ?? 0 };
+}
 function Picker() {
-  const qty = useQtyLines();
+  const keyed = usePickLines(), plain = useQtyLines(), qty = sp.get('repeat') === '1' ? keyed : plain;
   (window as unknown as { __setLine: unknown }).__setLine = qty.setLine;
-  return <StockPicker all={products} qty={qty} codes cols={[{ th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Quantity" aria={(p) => `Quantity ${p.name}`} sideTitle="To add" />;
+  return <StockPicker all={products} qty={qty} codes repeat={sp.get('repeat') === '1'} cols={[{ th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Quantity" aria={(p) => `Quantity ${p.name}`} sideTitle="To add" />;
 }
 
 async function go() {

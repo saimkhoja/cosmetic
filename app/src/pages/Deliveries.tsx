@@ -9,7 +9,7 @@ import { dt, fCDF, fUSD, sum, toCDF } from '../lib/format';
 import { deliveryNoteHTML, printHTML, stockCountHTML, stockValueHTML } from '../lib/print';
 import { Dual, Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
 import { QtyCell } from './Inventory';
-import { blankLine, per, StockPicker, type Line } from '../components/StockPicker';
+import { blankLine, entryItem, entryPcs, per, StockPicker, type Line } from '../components/StockPicker';
 import type { Delivery, Product, Shop } from '../lib/types';
 import { useNavigate } from 'react-router-dom';
 import { impStock, readCSV, readXlsx, saveBlob, templateXlsx, type StockImportRow } from '../lib/xlsx';
@@ -266,10 +266,17 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
   const shops = useShops(), products = useProducts(), stock = useStock(), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction();
   const [sel, setSel] = useState<string[]>(sid ? [sid] : []), [lines, setLines] = useState<Record<string, Line>>({});
   const [imp, setImp] = useState<{ file: string; rows: StockImportRow[] } | null>(null), [reading, setReading] = useState(false), [impErr, setImpErr] = useState('');
-  const pcsOf = (p: Product) => { const l = lines[p.id]; if (!l) return 0; const n = Math.max(0, parseInt(l.n) || 0); return l.u === 'ctn' ? n * per(p) : n; };
-  const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
-  const stockAt = (s: string, p: string) => stock.data?.find((r) => r.shop_id === s && r.product_id === p)?.qty ?? 0;
-  const all = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]), chosen = all.filter((p) => pcsOf(p) > 0), k = sel.length;
+  const setLine = (p: Product, patch: Partial<Line>, key = p.id) => setLines((x) => ({ ...x, [key]: { ...(x[key] ?? blankLine(p)), ...patch } }));
+  // each shop's stock of each item, looked up (not searched) for every row shown
+  const stockMap = useMemo(() => new Map((stock.data ?? []).map((r) => [r.shop_id + '|' + r.product_id, r.qty])), [stock.data]);
+  const stockAt = (s: string, p: string) => stockMap.get(s + '|' + p) ?? 0;
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]), k = sel.length;
+  const allById = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]);
+  // an item scanned again gets entries of its own ("<id>#<n>"); what goes into the shops is all its entries together,
+  // added up once per change of the lines (not once per item of the catalogue)
+  const qtyBy = useMemo(() => { const m = new Map<string, number>(); for (const [key, l] of Object.entries(lines)) { const id = entryItem(key), p = allById.get(id); if (p) m.set(id, (m.get(id) ?? 0) + entryPcs(p, l)); } return m; }, [lines, allById]);
+  const pcsOf = (p: Product) => qtyBy.get(p.id) ?? 0;
+  const chosen = useMemo(() => all.filter((p) => (qtyBy.get(p.id) ?? 0) > 0), [all, qtyBy]);
   const newRows = imp?.rows.filter((r) => r.kind === 'new') ?? [], bad = imp?.rows.filter((r) => r.kind === 'bad') ?? [], none = imp?.rows.filter((r) => r.kind === 'none') ?? [];
   const units = sum(chosen, pcsOf) + sum(newRows, (r) => r.qty);
   const toggle = (s: string, on: boolean) => setSel(on ? [...new Set([...sel, s])] : sel.filter((x) => x !== s));
@@ -284,7 +291,7 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
       // items already in the catalogue: the file's quantities go into the list (in cartons when they come to whole cartons)
       const tot = new Map<string, number>();
       rows.filter((r) => r.kind === 'existing').forEach((r) => tot.set(r.product_id!, (tot.get(r.product_id!) ?? 0) + r.qty));
-      setLines((x) => { const n = { ...x }; tot.forEach((q, id) => { const p = all.find((y) => y.id === id); const c = p ? per(p) : 0; n[id] = c && q % c === 0 ? { n: String(q / c), u: 'ctn' } : { n: String(q), u: 'pcs' }; }); return n; });
+      setLines((x) => { const n = { ...x }; tot.forEach((q, id) => { const p = allById.get(id); const c = p ? per(p) : 0; n[id] = c && q % c === 0 ? { n: String(q / c), u: 'ctn' } : { n: String(q), u: 'pcs' }; }); return n; });
       setImp({ file: f.name, rows });
     } catch (e) { setImpErr((e as Error).message); } finally { setReading(false); }
   };
@@ -322,7 +329,7 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
             <td>{r.kind === 'new' ? <span className="chip ok">New item</span> : <span className="chip bad">{r.msg}</span>}</td></tr>; })}
         </tbody></table></div> : null}
       </div></div> : null}
-      <StockPicker all={all} qty={{ lines, setLine, pcsOf }} codes={!!settings.data?.features?.barcode}
+      <StockPicker all={all} qty={{ lines, setLine, pcsOf }} codes={!!settings.data?.features?.barcode} repeat
         cols={sel.map((s) => ({ th: `${shops.data?.find((x) => x.id === s)?.code} has`, td: (p: Product) => { const v = stockAt(s, p.id); return <QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} />; } }))}
         qtyHead="Add" aria={(p) => `Add ${p.name}`} sideTitle="To add" sideNote={k ? (k === 1 ? `Into ${shops.data?.find((x) => x.id === sel[0])?.name}` : `Into each of ${k} shops`) : 'No shop ticked yet'} />
       <div className={`note ${!k ? 'warn' : ''}`} style={{ marginTop: 12 }}><Icon n="store" /><div>{chosen.length + newRows.length} item{chosen.length + newRows.length === 1 ? '' : 's'}{newRows.length ? ` (${newRows.length} new)` : ''}, {units} units into {k ? (k === 1 ? shops.data?.find((x) => x.id === sel[0])?.name : `each of ${k} shops`) : <b>no shop yet</b>}. Booked at cost as opening stock.</div></div>

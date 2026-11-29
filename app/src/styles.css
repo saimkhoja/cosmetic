@@ -201,6 +201,10 @@ button.catrow:hover,button.catrow.on{background:var(--blue-l)}
 .plist thead th{position:sticky;top:0;z-index:1}
 .plist tr.on td{background:var(--blue-l)}
 .plist tr.on td:first-child{box-shadow:inset 3px 0 0 var(--blue)}
+/* an item scanned again (Add stock to shops): an entry of its own, highlighted */
+.plist tr.dup td{background:var(--warn-l)}
+.plist tr.dup td:first-child{box-shadow:inset 3px 0 0 #E8A200}
+.plist tr.dup.on td{background:#FFE6B8}
 .plist .psep td{background:var(--bg);font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:6px 12px}
 .pqty{display:flex;gap:6px;align-items:center}
 .pqty .input{min-height:42px;width:84px}
@@ -212,6 +216,9 @@ button.catrow:hover,button.catrow.on{background:var(--blue-l)}
 .prow{display:grid;grid-template-columns:24px minmax(0,1fr) 32px;gap:8px;align-items:center;padding:8px 6px;border-radius:10px;background:var(--card);margin-bottom:6px;cursor:pointer;border:1.5px solid transparent}
 .prow.on{border-color:var(--blue)}
 .prow.bad{border-color:var(--bad)}
+.prow.dup{background:var(--warn-l);border-color:#F2C46B;margin-left:14px}
+.prow.dup .no,.prow.dup.on .no{visibility:hidden}
+.prow .ptot{font-weight:800;color:var(--text)}
 .prow .no{width:24px;height:24px;border-radius:7px;background:var(--bg);color:var(--muted);display:grid;place-items:center;font-size:12px;font-weight:800}
 .prow.on .no{background:var(--btn);color:#fff}
 .pn{min-width:0}.pn b{display:block;line-height:1.2;overflow-wrap:anywhere;font-size:14px}
@@ -330,6 +337,8 @@ button.catrow:hover,button.catrow.on{background:var(--blue-l)}
 .line .qty button{width:34px;height:34px;border-radius:10px;font-size:17px;background:var(--card)}
 .line .qty b{min-width:28px;font-size:17px}
 .line .qty .qin{width:48px;height:34px;font-size:17px;border-radius:10px}
+.qty .qin.kg{width:72px}
+.line .qty .qin.kg{width:64px;font-size:15px}
 .rm{justify-self:end;width:32px;height:32px;border-radius:10px;border:0;background:var(--bad-l);color:var(--bad);display:grid;place-items:center;font-size:17px}
 /* a narrow sale panel: each line on two rows (name and amount, then qty, price and remove) */
 @container (max-width:480px){
@@ -609,3 +618,13 @@ button.uchip svg{font-size:11px}
 .saletotal b{font-size:24px;color:var(--ok);margin-left:auto}
 .saletotal .code{flex-basis:100%;text-align:right}
 @media(max-width:860px){.salegrid{grid-template-columns:1fr}}
+
+/* Esc in a window asks before closing it */
+.mconfirm{position:fixed;inset:0;z-index:61;display:grid;place-items:center;background:rgba(2,10,32,.35);padding:16px}
+.mcbox{background:var(--card);color:var(--text);border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.35);padding:20px 22px 16px;width:340px;max-width:100%;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;animation:mcIn .18s ease-out both}
+@keyframes mcIn{0%{transform:scale(.92);opacity:0}100%{transform:none;opacity:1}}
+.mcbox>svg{font-size:30px;color:var(--warn)}
+.mcbox b{font-size:17px}
+.mcbox span{color:var(--muted);font-size:13.5px}
+.mcbtns{display:flex;gap:10px;margin-top:10px;width:100%}
+.mcbtns .btn{flex:1;justify-content:center}

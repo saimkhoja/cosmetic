@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase, rows, rpc } from '../lib/supabase';
 import type { Category, Cost, Delivery, Grn, Invoice, Ledger, Product, Profile, Rank, SaleOrder, Settings, Shop, ShopReturn, PromoReport, StockArrival, StockRequest, StockRow, Supplier, SupplierReturn, SupplierReturnValue, Vendeur } from '../lib/types';
+import { asSold } from '../lib/units';
 import type { Report } from '../lib/print';
 
 /** Every row of a list, 1 000 at a time (the most the server sends at once). Pages are asked four at a time rather than
@@ -21,7 +22,7 @@ export async function all<T>(make: (from: number, to: number) => PromiseLike<{ d
 const BIG = { staleTime: 5 * 60_000, refetchOnWindowFocus: false } as const;
 export const useSettings = (enabled = true) => useQuery({ queryKey: ['settings'], enabled, queryFn: async () => rows<Settings>(await supabase.from('settings').select('*'))[0] });
 export const useShops = () => useQuery({ queryKey: ['shops'], queryFn: async () => rows<Shop>(await supabase.from('shops').select('*').order('name')) });
-export const useProducts = () => useQuery({ queryKey: ['products'], ...BIG, queryFn: () => all<Product>((a, b) => supabase.from('products').select('*').order('name').order('id').range(a, b)) });
+export const useProducts = () => useQuery({ queryKey: ['products'], ...BIG, queryFn: async () => (await all<Product>((a, b) => supabase.from('products').select('*').order('name').order('id').range(a, b))).map(asSold) });
 export const useCosts = (enabled: boolean) => useQuery({ queryKey: ['costs'], enabled, ...BIG, queryFn: () => all<Cost>((a, b) => supabase.from('product_costs').select('*').order('product_id').range(a, b)) });
 export const useStock = (shopId?: string | null) => useQuery({
   queryKey: ['stock', shopId ?? 'all'], staleTime: 60_000, refetchOnWindowFocus: false,
@@ -49,7 +50,8 @@ export type PasscodeKind = 'invoices' | 'day_end' | 'discount';
 /** Admin only: which passcodes a Shop Admin (Invoices tab, shift end report) or a till operator (discount) has and when they were set; never the passcode. */
 export const usePasscodes = (enabled: boolean) => useQuery({ queryKey: ['passcodes'], enabled, queryFn: async () => rows<{ user_id: string; kind: PasscodeKind; set_at: string }>(await supabase.from('shop_passcodes').select('user_id,kind,set_at')) });
 /** The shop's tills (T1, T2...), for the shift end report of one till. */
-export const useTills = (shopId: string | null | undefined, enabled = true) => useQuery({ queryKey: ['tills', shopId ?? ''], enabled: enabled && !!shopId, queryFn: async () => rows<{ id: string; code: string }>(await supabase.from('devices').select('id,code').eq('shop_id', shopId!).order('created_at')) });
+/** A shop's tills (devices), with the name the Admin or Shop Admin gave each (else shown as Till T1). */
+export const useTills = (shopId: string | null | undefined, enabled = true) => useQuery({ queryKey: ['tills', shopId ?? ''], enabled: enabled && !!shopId, queryFn: async () => rows<{ id: string; code: string; name: string | null }>(await supabase.from('devices').select('id,code,name').eq('shop_id', shopId!).order('created_at')) });
 /** Shift end reports already printed (the shop's, newest first), without their amounts. */
 export const useShifts = (enabled = true) => useQuery({ queryKey: ['shifts'], enabled, queryFn: async () => rows<{ id: string; device_id: string | null; day: string; shift_no: number; from_at: string; to_at: string; closed_by_name: string }>(await supabase.from('shift_closes').select('id,device_id,day,shift_no,from_at,to_at,closed_by_name').order('to_at', { ascending: false }).limit(60)) });
 export const useAudit = (enabled = true) => useQuery({ queryKey: ['audit'], enabled, queryFn: async () => rows<{ id: number; at: string; username: string; action: string }>(await supabase.from('audit_log').select('*').order('id', { ascending: false }).limit(300)) });
@@ -98,3 +100,6 @@ export function useRefresh() {
   const qc = useQueryClient();
   return (...keys: string[]) => Promise.all((keys.length ? [...keys, 'ledgers', 'books'] : ['products', 'costs', 'stock', 'deliveries', 'invoices', 'report', 'audit', 'orders', 'ledgers', 'books', 'grns', 'returns', 'ranks', 'requests', 'sreturns']).map((k) => qc.invalidateQueries({ queryKey: [k] })));
 }
+
+/** How a till is shown: its name, or "Till T1". */
+export const tillLabel = (t?: { code: string; name?: string | null } | null) => (t ? t.name || `Till ${t.code}` : '');

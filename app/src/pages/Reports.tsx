@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
-import { useCategories, useRefresh, useReport, useSettings, useShifts, useShops, useTills } from '../data/queries';
+import { tillLabel, useCategories, useRefresh, useReport, useSettings, useShifts, useShops, useTills } from '../data/queries';
 import { bookRate, dt, fCDF, fUSD, ld, shortCDF, tm, today } from '../lib/format';
 import { cashBookHTML, printHTML, reportHTML, shiftSlipHTML, type CashBook, type CategorySales, type Slip } from '../lib/print';
 import { Bars, Dual2, Empty, Head, HList, Kpi, Modal, Note, useAction } from '../components/ui';
@@ -28,7 +28,10 @@ export default function Reports() {
   // A shift already printed can be printed again as it was.
   const [ask, setAsk] = useState(false), [code, setCode] = useState(''), [till, setTill] = useState(''), [again, setAgain] = useState(''), pa = useAction(), refresh = useRefresh();
   const tills = useTills(isAdmin ? null : profile!.shop_id, ask), shifts = useShifts(ask && !isAdmin);
-  const isToday = from === today(), tillCode = (id: string | null) => tills.data?.find((t) => t.id === id)?.code ?? null;
+  const isToday = from === today(), tillName = (id: string | null) => tillLabel(tills.data?.find((t) => t.id === id));
+  // the Shop Admin (or Admin) names a till, shown on the report and the slip instead of T1
+  const [naming, setNaming] = useState<string | null>(null), na = useAction();
+  const saveName = () => na.run(async () => { await rpc('name_till', { p_id: till, p_name: naming ?? '' }); await refresh('tills', 'audit'); setNaming(null); });
   const done = (shifts.data ?? []).filter((x) => (x.device_id ?? '') === till && x.day === from);
   const last = (shifts.data ?? []).find((x) => (x.device_id ?? '') === till);
   const printSlip = () => pa.run(async () => {
@@ -39,7 +42,7 @@ export default function Reports() {
     setCode('');
     if (!res.ok || !res.slip) throw new Error(res.error ?? 'Wrong passcode');
     const shift = res.shift_no ? `${res.shift_no}, ${dt(res.from!).split(',')[0] === dt(res.to!).split(',')[0] ? tm(res.from!) : dt(res.from!)} to ${tm(res.to!)}${again ? ' (copy)' : ''}` : 'Whole day';
-    const html = shiftSlipHTML(res.slip, profile!.username, again ? ld(res.to!) : from, settings.data?.rate ?? 0, { till: res.till ?? null, shift });
+    const html = shiftSlipHTML(res.slip, profile!.username, again ? ld(res.to!) : from, settings.data?.rate ?? 0, { till: res.till ? tillLabel(tills.data?.find((t) => t.code === res.till) ?? { code: res.till }) : null, shift });
     setAsk(false); setAgain(''); if (action === 'close') void refresh('shifts');
     setDoc({ title: res.shift_no ? `Shift end report, shift ${res.shift_no}` : 'Day end report', html, slip: true }); setTimeout(() => printHTML(html), 400);
   });
@@ -109,14 +112,18 @@ export default function Reports() {
       </Modal> : null}
       {ask ? <Modal title={isToday ? 'Shift end report' : 'Day end report'} icon="lock" onClose={() => setAsk(false)} foot={<><button className="btn" onClick={() => setAsk(false)}>Cancel</button><button className="btn primary" id="slipbtn" disabled={pa.busy} onClick={() => void printSlip()}><Icon n="printer" /> {again ? 'Print again' : isToday ? 'Print and start a new shift' : 'Print day end report'}</button></>}>
         <div className="field"><label htmlFor="sliptill">Till</label><select id="sliptill" className="input" value={till} onChange={(e) => { setTill(e.target.value); setAgain(''); }}>
-          <option value="">All tills (combined)</option>{(tills.data ?? []).map((t) => <option key={t.id} value={t.id}>Till {t.code}</option>)}</select></div>
+          <option value="">All tills (combined)</option>{(tills.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name ? `${t.name} (${t.code})` : `Till ${t.code}`}</option>)}</select>
+          {till && naming === null ? <span className="hint"><button type="button" className="linkbtn" id="tillname" onClick={() => setNaming(tills.data?.find((t) => t.id === till)?.name ?? '')}>{tills.data?.find((t) => t.id === till)?.name ? 'Rename this till' : 'Name this till'}</button></span> : null}
+          {till && naming !== null ? <div style={{ display: 'flex', gap: 8, marginTop: 6 }}><input id="tillnamein" className="input" maxLength={30} placeholder="e.g. Entrance till" value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void saveName(); } }} autoFocus />
+            <button className="btn primary" disabled={na.busy} onClick={() => void saveName()}>Save</button><button className="btn" onClick={() => setNaming(null)}>Cancel</button></div> : null}
+          {na.err ? <div className="lerr">{na.err}</div> : null}</div>
         {isToday ? <>
           <div className="field"><label htmlFor="slipshift">Report</label><select id="slipshift" className="input" value={again} onChange={(e) => setAgain(e.target.value)}>
             <option value="">New: shift {done.length + 1}, sales since {last ? (last.day === from ? tm(last.to_at) : dt(last.to_at)) : 'the start of the day'}</option>
             {done.map((x) => <option key={x.id} value={x.id}>Print again: shift {x.shift_no}, {tm(x.from_at)} to {tm(x.to_at)} ({x.closed_by_name.split(' ')[0]})</option>)}</select></div>
-          {!again ? <Note i="clock">{till ? `Till ${tillCode(till)} only. ` : 'Every till together. '}After printing, a new shift starts for {till ? 'this till' : 'all tills combined'}: the next report has only the sales made after it. Sales today and the sales report keep the whole day.</Note> : null}
-        </> : <Note i="clock">The whole day, {till ? `Till ${tillCode(till)} only` : 'every till together'}. No shift is closed.</Note>}
-        <div className="field"><label htmlFor="slipcode">Passcode</label><input id="slipcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') void printSlip(); }} autoFocus /></div>
+          {!again ? <Note i="clock">{till ? `${tillName(till)} only. ` : 'Every till together. '}After printing, a new shift starts for {till ? 'this till' : 'all tills combined'}: the next report has only the sales made after it. Sales today and the sales report keep the whole day.</Note> : null}
+        </> : <Note i="clock">The whole day, {till ? `${tillName(till)} only` : 'every till together'}. No shift is closed.</Note>}
+        <div className="field"><label htmlFor="slipcode">Passcode</label><input id="slipcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') void printSlip(); }} autoFocus /></div>
         <div className="lerr">{pa.err}</div>
         <Note i="shield">It needs the connection.</Note>
       </Modal> : null}

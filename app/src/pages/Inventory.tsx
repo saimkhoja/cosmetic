@@ -92,7 +92,7 @@ function ItemModal({ p, cost, rate, barcodes, onClose, onCats }: { p: Product | 
   const refresh = useRefresh(), toast = useToast(), a = useAction(), cats = useCategories();
   const v = (x: number | undefined) => (x === undefined || x === null || (!p && x === 0) ? '' : String(x));
   const [f, setF] = useState({
-    name: p?.name ?? '', category: p?.category ?? '', is_bundle: p?.is_bundle ?? false,
+    name: p?.name ?? '', category: p?.category ?? '', is_bundle: p?.is_bundle ?? false, by_weight: !!p?.by_weight,
     carton_cost: v(p && !p.is_bundle ? cost?.carton_cost_usd : undefined), per_carton: v(p?.per_carton || undefined), pc: p && !p.is_bundle && p.price_usd > 0 ? String(p.price_usd) : '',
     half: p?.half_dozen_usd ? String(p.half_dozen_usd) : '', dzn: p?.dozen_usd ? String(p.dozen_usd) : '', ctn: v(p?.carton_usd || undefined),
     // a set's gross cost: an older database kept it only as its cost per set (it has no net cost there)
@@ -118,11 +118,13 @@ function ItemModal({ p, cost, rate, barcodes, onClose, onCats }: { p: Product | 
   const row = (u: string, price: number, c: number) => (price > 0 ? <tr key={u}><td><b>{u}</b></td><td className="r nw"><b>{fCDF(toCDF(price, rate))}</b><Rounded by={roundedBy(price, rate)} /></td><td className="r">{fUSD(price)}</td><td className="r">{c >= 0 ? fUSD(c) : '-'}</td><td className="r">{c >= 0 ? <span className={`chip ${price < c ? 'bad' : 'ok'}`}>{marginPct(price, c) ?? '-'}{c > 0 ? '%' : ''}</span> : null}</td></tr> : null);
   const cpc = ctnCost >= 0 && o.per_carton >= 1 ? ctnCost / o.per_carton : -1;
   const rows = o.is_bundle ? [row('1 set', o.set_price, setCost), row('1 piece', o.piece, setCost >= 0 && o.pcs > 1 ? setCost / o.pcs : -1)]
-    : [row('1 pc', o.pc || (o.per_carton === 1 ? o.ctn : 0), cpc), o.per_carton !== 6 ? row('half dozen (6 pcs)', o.half, cpc >= 0 ? cpc * 6 : -1) : null, o.per_carton !== 12 ? row('1 dozen (12 pcs)', o.dzn, cpc >= 0 ? cpc * 12 : -1) : null, o.per_carton !== 1 ? row(`1 carton${o.per_carton > 1 ? ` (${o.per_carton} pcs)` : ''}`, o.ctn, ctnCost >= 0 ? ctnCost : -1) : null];
+    : [row(f.by_weight ? '1 kg' : '1 pc', o.pc || (o.per_carton === 1 ? o.ctn : 0), cpc), o.per_carton !== 6 ? row('half dozen (6 pcs)', o.half, cpc >= 0 ? cpc * 6 : -1) : null, o.per_carton !== 12 ? row('1 dozen (12 pcs)', o.dzn, cpc >= 0 ? cpc * 12 : -1) : null, o.per_carton !== 1 ? row(`1 carton${o.per_carton > 1 ? ` (${o.per_carton} pcs)` : ''}`, o.ctn, ctnCost >= 0 ? ctnCost : -1) : null];
   const save = () => a.run(async () => {
     if (problem) throw new Error(problem);
-    await rpc('save_product', { p: { id: p?.id ?? null, name: f.name, category: f.category, is_bundle: f.is_bundle, carton_cost: o.carton_cost, per_carton: o.per_carton, pc: o.pc, half: o.half, dzn: o.dzn, ctn: o.ctn,
+    const id = await rpc<string>('save_product', { p: { id: p?.id ?? null, name: f.name, category: f.category, is_bundle: f.is_bundle, carton_cost: o.carton_cost, per_carton: o.per_carton, pc: o.pc, half: o.half, dzn: o.dzn, ctn: o.ctn,
       set_cost: o.set_cost, set_price: o.set_price, pcs: o.pcs, piece: o.piece, net_cost: hasNet(o.net_cost) ? o.net_cost : null, qty_cartons: f.is_bundle ? 0 : Number(f.qc) || 0, qty_loose: Number(f.ql) || 0, reorder: Number(f.reorder) || 0, barcode: codes.map((x) => x.replace(/\s+/g, '')).filter(Boolean).join(';') } });
+    // sold by weight (not a set): the pc price is the price of 1 kg
+    if ((f.by_weight && !f.is_bundle) !== !!p?.by_weight) await rpc('set_by_weight', { p_id: id ?? p?.id, p_on: f.by_weight && !f.is_bundle });
     await refresh('products', 'costs', 'stock', 'audit'); toast(p ? 'Item saved' : 'Item added'); onClose();
   });
   const netHint = <span className="hint" style={{ display: 'block', margin: '-6px 0 12px' }}>{hasNet(o.net_cost)
@@ -140,6 +142,7 @@ function ItemModal({ p, cost, rate, barcodes, onClose, onCats }: { p: Product | 
         {codes.length < MAX_BARCODES ? <button type="button" id="addbar" className="btn ghost sm" style={{ marginTop: 6 }} onClick={() => setCodes((x) => [...x, ''])}><Icon n="plus" /> Add another barcode</button> : null}
         <span className="hint" style={{ display: 'block' }}>Optional. Scanning any of them at the till adds 1 pc to the sale. One article can have up to {MAX_BARCODES} barcodes (new pack, another supplier); each barcode belongs to one item only.{codes.length > 1 ? ` ${codes.filter((x) => x.trim()).length} of ${MAX_BARCODES} used.` : ''}</span></div> : null}
       <label className="switch"><input type="checkbox" id="ibundle" checked={f.is_bundle} onChange={set('is_bundle')} /><span>This is a mixed set sold together, for example assorted brushes or clips</span></label>
+      {f.is_bundle ? null : <label className="switch"><input type="checkbox" id="ikg" checked={f.by_weight} onChange={set('by_weight')} /><span>Sold by weight (fruit, vegetables…): the pc price is the price of <b>1 kg</b>, and the till takes the weight in kg with up to 3 decimals, e.g. 0.555 kg</span></label>}
       {!f.is_bundle ? <>
         <div className="frow"><div className="field"><label>Pcs in one carton</label><input id="ipc" className="input" type="number" min="1" step="1" value={f.per_carton} onChange={(e) => typePerCarton(e.target.value)} /></div>
           <div className="field"><label>Cost per pc (USD)</label><input id="ipcc" className="input" type="number" min="0" step="0.0001" value={pcCostShown} placeholder="Or the carton cost" onChange={(e) => typePcCost(e.target.value)} />

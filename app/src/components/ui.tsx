@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../lib/icons';
 import { fCDF, fNum, fUSD } from '../lib/format';
 
@@ -27,14 +27,38 @@ export function HList({ arr }: { arr: { name: string; val: number; txt: string }
   const max = Math.max(1, ...arr.map((a) => a.val));
   return arr.length ? <>{arr.map((a, k) => <div className="hl" key={k}><span>{a.name}</span><div className="trk"><i style={{ width: `${(a.val / max) * 100}%` }} /></div><b>{a.txt}</b></div>)}</> : <Empty i="chart" t="No sales yet" />;
 }
+// the windows open, newest last: only the top one answers Esc
+const openModals: number[] = [];
+let modalSeq = 0;
+/** A window. Esc does not close it at once: it asks "Close this window?" first (Yes closes; No, Esc again or N keeps it).
+ *  Only the window on top answers; Esc already handled inside it (a quantity box putting its value back) is left alone. */
 export function Modal({ title, icon, children, foot, wide, xl, onClose }: { title: string; icon: string; children: ReactNode; foot?: ReactNode; wide?: boolean; xl?: boolean; onClose: () => void }) {
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [onClose]);
+  const [ask, setAsk] = useState(false), id = useRef(0), no = useRef<HTMLButtonElement>(null), back = useRef<Element | null>(null);
+  useEffect(() => { id.current = ++modalSeq; openModals.push(id.current); return () => { const i = openModals.indexOf(id.current); if (i >= 0) openModals.splice(i, 1); }; }, []);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (openModals[openModals.length - 1] !== id.current) return;
+      if (ask) {
+        if (e.key === 'Escape' || e.key === 'n' || e.key === 'N') { e.preventDefault(); setAsk(false); }
+        else if (e.key === 'y' || e.key === 'Y') { e.preventDefault(); onClose(); }
+        return;
+      }
+      if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); back.current = document.activeElement; setAsk(true); }
+    };
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k);
+  }, [onClose, ask]);
+  // the question takes the focus; answering No puts it back where it was
+  useEffect(() => { if (ask) no.current?.focus(); else if (back.current instanceof HTMLElement) { back.current.focus(); back.current = null; } }, [ask]);
   return (
     <div className="modal-wrap" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={`modal ${xl ? 'xl' : wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
         <header><Icon n={icon} /><span>{title}</span><button className="iconbtn dark" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Close"><Icon n="x" /></button></header>
         <div className="body">{children}</div>{foot ? <footer>{foot}</footer> : null}
       </div>
+      {ask ? <div className="mconfirm" role="alertdialog" aria-modal="true" aria-label="Close this window?" onClick={(e) => { if (e.target === e.currentTarget) setAsk(false); }}>
+        <div className="mcbox"><Icon n="alert" /><b>Close this window?</b><span>What was typed in it is not kept.</span>
+          <div className="mcbtns"><button ref={no} className="btn" id="mcno" onClick={() => setAsk(false)}>No, stay</button><button className="btn primary" id="mcyes" onClick={onClose}>Yes, close</button></div></div>
+      </div> : null}
     </div>
   );
 }
