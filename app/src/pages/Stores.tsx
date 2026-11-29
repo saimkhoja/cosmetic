@@ -39,9 +39,9 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const inShop = useMemo(() => new Map((stock.data ?? []).filter((r) => r.shop_id === sid).map((r) => [r.product_id, r.qty])), [stock.data, sid]);
   const [sup, setSup] = useState(''), [ref, setRef] = useState(''), [note, setNote] = useState('');
   const qty = useQtyLines(), { pcsOf } = qty;
-  const s = suppliers.data?.find((x) => x.id === sup), theirs = new Set((s?.supplier_items ?? []).map((i) => i.product_id));
-  // the supplier's items first, then by name: the order stays put while quantities are typed
-  const all = (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name));
+  const s = suppliers.data?.find((x) => x.id === sup), theirs = useMemo(() => new Set((s?.supplier_items ?? []).map((i) => i.product_id)), [s]);
+  // the supplier's items first, then by name: the order stays put while quantities are typed (sorted once, not per key)
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name)), [products.data, theirs]);
   const chosen = all.filter((p) => pcsOf(p) > 0), units = sum(chosen, pcsOf);
   const save = () => a.run(async () => {
     if (!sup) throw new Error('Choose the supplier first');
@@ -73,8 +73,9 @@ export function ReturnToSupplierModal({ onClose }: { onClose: () => void }) {
   const products = useProducts(), suppliers = useSuppliers(), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction();
   const [sup, setSup] = useState(''), [reason, setReason] = useState(''), [note, setNote] = useState('');
   const qty = useQtyLines(), { pcsOf } = qty;
-  const s = suppliers.data?.find((x) => x.id === sup), theirs = new Set((s?.supplier_items ?? []).map((i) => i.product_id));
-  const all = (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name)), byId = new Map(all.map((p) => [p.id, p]));
+  const s = suppliers.data?.find((x) => x.id === sup), theirs = useMemo(() => new Set((s?.supplier_items ?? []).map((i) => i.product_id)), [s]);
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name)), [products.data, theirs]);
+  const byId = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]);
   const chosen = all.filter((p) => pcsOf(p) > 0), over = chosen.filter((p) => pcsOf(p) > p.wh_qty);
   const save = () => a.run(async () => {
     if (!sup) throw new Error('Choose the supplier first');

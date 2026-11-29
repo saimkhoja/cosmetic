@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { useCosts, useDeliveries, useProducts, useRanks, useRefresh, useSettings, useShops, useStock, useStockRequests } from '../data/queries';
 import { rpc } from '../lib/supabase';
 import { ctnTxt, hotSort, pcValue, stockValue } from '../lib/units';
+import { searchTexts } from '../lib/items';
 import { dt, fCDF, fUSD, sum, toCDF } from '../lib/format';
 import { deliveryNoteHTML, printHTML, stockCountHTML, stockValueHTML } from '../lib/print';
 import { Dual, Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
@@ -147,7 +148,7 @@ export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | 
   // store stock not yet promised to deliveries waiting at a shop (this one excluded when editing)
   const avail = (p: Product) => p.wh_qty - sum((dels.data ?? []).filter((x) => x.status === 'pending' && x.id !== d?.id), (x) => sum(x.delivery_items.filter((i) => i.product_id === p.id), (i) => i.qty));
   const stockAt = (s: string, p: string) => stock.data?.find((r) => r.shop_id === s && r.product_id === p)?.qty ?? 0;
-  const all = (products.data ?? []).filter((p) => p.active), chosen = all.filter((p) => pcsOf(p) > 0), k = sel.length;
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]), chosen = all.filter((p) => pcsOf(p) > 0), k = sel.length;
   const short = chosen.filter((p) => avail(p) < pcsOf(p) * Math.max(1, k));
   const units = sum(chosen, pcsOf);
   const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
@@ -187,20 +188,30 @@ export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | 
   );
 }
 
+/** Rows of the Shop stock list drawn at first; more on "Show more". */
+const ROWS = 200;
 export function ShopStockAll() {
   const shops = useShops(), products = useProducts(), stock = useStock(), settings = useSettings(), { profile } = useAuth();
   const [q, setQ] = useState(''), [only, setOnly] = useState('all'), [send, setSend] = useState<{ pid: string; sid?: string } | null>(null), [count, setCount] = useState(false);
   const ranks = useRanks(only === 'all' ? null : only);
-  const list = hotSort((products.data ?? []).filter((p) => p.active), ranks.data).filter((p) => !q || (p.name + ' ' + p.sku + ' ' + p.category).toLowerCase().includes(q.toLowerCase()));
+  // sorted, looked up and searched once per change of the data, not on every key typed
+  const sorted = useMemo(() => hotSort((products.data ?? []).filter((p) => p.active), ranks.data), [products.data, ranks.data]);
+  const qd = useDeferredValue(q).trim().toLowerCase();
+  const list = useMemo(() => { if (!qd) return sorted; const t = searchTexts(sorted); return sorted.filter((_, i) => t[i].includes(qd)); }, [sorted, qd]);
+  const [shown, setShown] = useState(ROWS);
+  useEffect(() => setShown(ROWS), [qd, only]);
   const cols = (shops.data ?? []).filter((s) => s.active && (only === 'all' || s.id === only));
-  const at = new Map((stock.data ?? []).map((r) => [r.shop_id + '|' + r.product_id, r.qty]));
-  const dels = useDeliveries(), coming = new Map<string, number>();
-  (dels.data ?? []).filter((x) => x.status === 'pending').forEach((x) => x.delivery_items.forEach((i) => coming.set(x.shop_id + '|' + i.product_id, (coming.get(x.shop_id + '|' + i.product_id) ?? 0) + i.qty)));
+  const at = useMemo(() => new Map((stock.data ?? []).map((r) => [r.shop_id + '|' + r.product_id, r.qty])), [stock.data]);
+  const dels = useDeliveries();
+  const coming = useMemo(() => { const m = new Map<string, number>(); (dels.data ?? []).filter((x) => x.status === 'pending').forEach((x) => x.delivery_items.forEach((i) => m.set(x.shop_id + '|' + i.product_id, (m.get(x.shop_id + '|' + i.product_id) ?? 0) + i.qty))); return m; }, [dels.data]);
   // the Admin sees each outlet's stock at selling price and at cost; the warehouse sees quantities only
   const isAdmin = profile!.role === 'admin', costs = useCosts(isAdmin), rate = settings.data?.rate ?? 0;
-  const cost = new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd)])), live = (products.data ?? []).filter((p) => p.active);
+  const cost = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd)])), [costs.data]), live = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]);
   const qtyAt = (sid: string | null, p: Product) => (sid ? at.get(sid + '|' + p.id) ?? 0 : p.wh_qty);
   const worth = (sid: string | null) => { const r = live.map((p) => ({ p, qty: qtyAt(sid, p) })); return { v: stockValue(r, rate), cost: sum(r.filter((x) => x.qty > 0), (x) => (cost.get(x.p.id) ?? 0) * x.qty) }; };
+  // each outlet's stock value: worked out once per change of the stock, prices or costs, not on every key typed
+  const values = useMemo(() => isAdmin ? new Map([null, ...(shops.data ?? []).filter((s) => s.active).map((s) => s.id)].map((id) => [id, worth(id)])) : new Map(), [isAdmin, live, at, cost, rate, shops.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const worthOf = (sid: string | null) => values.get(sid) ?? worth(sid);
   const one = only !== 'all' && isAdmin ? only : null;
   // without a central store nothing is sent from it: the Admin adds stock straight into the shops (typed or from Excel)
   const noStore = useNoStore(), [stockIn, setStockIn] = useState(false);
@@ -213,14 +224,15 @@ export function ShopStockAll() {
       <div className="toolbar"><div className="search"><Icon n="search" /><input placeholder="Search by name, code or category" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <select className="input" style={{ width: 'auto' }} value={only} onChange={(e) => setOnly(e.target.value)}><option value="all">All outlets</option>{(shops.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
         <span className="chip warn">5 or fewer</span><span className="chip bad">None or sold on order</span></div>
-      {isAdmin ? <div className="kpis" id="stockvalue">{[{ id: null, name: 'Central store' }, ...cols].map((o) => { const { v, cost: c } = worth(o.id); return (
+      {isAdmin ? <div className="kpis" id="stockvalue">{[{ id: null, name: 'Central store' }, ...cols].map((o) => { const { v, cost: c } = worthOf(o.id); return (
         <Kpi key={o.id ?? 'store'} i={o.id ? 'store' : 'warehouse'} l={o.name}><Dual2 b={fCDF(v.cdf)} s={`at selling price, ${fUSD(v.usd)}`} /><div className="code">At cost {fUSD(c)} · {v.lines} items in stock</div></Kpi>); })}</div> : null}
       <div className="card p0"><div className="tw">{!list.length ? <Empty i="search" t={products.isLoading ? 'Loading' : 'No items match your search'} /> :
         <table className="t"><thead><tr><th>Item</th><th className="r">Central store</th>{cols.map((s) => <th key={s.id} className="r">{s.name}</th>)}{one ? <th className="r">Value at selling price</th> : null}<th /></tr></thead><tbody>
-          {list.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku} · {p.category}</div></td><td className="r"><QtyCell p={p} q={p.wh_qty} cls={p.wh_qty <= p.reorder ? 'bad' : ''} /></td>
+          {list.slice(0, shown).map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku} · {p.category}</div></td><td className="r"><QtyCell p={p} q={p.wh_qty} cls={p.wh_qty <= p.reorder ? 'bad' : ''} /></td>
             {cols.map((s) => { const v = at.get(s.id + '|' + p.id), c = coming.get(s.id + '|' + p.id); return <td key={s.id} className="r">{v === undefined ? <span className="code">Not stocked</span> : <QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} />}{c ? <div className="code">+{c} on the way</div> : null}</td>; })}
             {one ? (() => { const q = qtyAt(one, p), pr = toCDF(pcValue(p), rate); return <td className="r nw"><b>{q > 0 ? fCDF(pr * q) : '-'}</b><div className="code">{fCDF(pr)} per {p.is_bundle ? 'set' : 'pc'}</div></td>; })() : null}
             <td>{noStore ? null : <div className="act"><button title="Send to shops" onClick={() => setSend({ pid: p.id, sid: only !== 'all' ? only : undefined })}><Icon n="truck" /></button></div>}</td></tr>)}
+          {list.length > shown ? <tr><td colSpan={cols.length + (one ? 4 : 3)}><button className="btn sm" id="ssmore" onClick={() => setShown((n) => n + ROWS)}>Show {Math.min(ROWS, list.length - shown)} more</button> <span className="code">{list.length - shown} more items{qd ? ' match' : ''}. Search to find any item.</span></td></tr> : null}
         </tbody></table>}</div></div>
       {send ? <DeliveryModal d={null} pid={send.pid || undefined} sid={send.sid} onClose={() => setSend(null)} /> : null}
       {stockIn ? <StockInModal sid={only !== 'all' ? only : undefined} onClose={() => setStockIn(false)} /> : null}
@@ -257,7 +269,7 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
   const pcsOf = (p: Product) => { const l = lines[p.id]; if (!l) return 0; const n = Math.max(0, parseInt(l.n) || 0); return l.u === 'ctn' ? n * per(p) : n; };
   const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
   const stockAt = (s: string, p: string) => stock.data?.find((r) => r.shop_id === s && r.product_id === p)?.qty ?? 0;
-  const all = (products.data ?? []).filter((p) => p.active), chosen = all.filter((p) => pcsOf(p) > 0), k = sel.length;
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]), chosen = all.filter((p) => pcsOf(p) > 0), k = sel.length;
   const newRows = imp?.rows.filter((r) => r.kind === 'new') ?? [], bad = imp?.rows.filter((r) => r.kind === 'bad') ?? [], none = imp?.rows.filter((r) => r.kind === 'none') ?? [];
   const units = sum(chosen, pcsOf) + sum(newRows, (r) => r.qty);
   const toggle = (s: string, on: boolean) => setSel(on ? [...new Set([...sel, s])] : sel.filter((x) => x !== s));

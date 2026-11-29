@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Icon } from '../lib/icons';
@@ -20,6 +20,18 @@ import { PromoPicker, promoLines } from './Vendeurs';
 import { registerOnce } from '../offline/device';
 import { all } from '../data/queries';
 
+/** Tiles drawn at first on the till; more on "Show more". */
+const TILES = 60;
+/** One item's tile on the till; drawn again only when its stock left, price or Hot mark changes. */
+const Tile = memo(function Tile({ p, rate, hot, left: lf, onAdd }: { p: Product; rate: number; hot: boolean; left: number; onAdd: (pid: string) => void }) {
+  const us = unitsOf(p);
+  return (
+    <button className="ptile" onClick={() => onAdd(p.id)}><span className="ptop"><span className="ico"><Icon n={p.is_bundle ? 'gift' : catIcon(p.category)} /></span>
+      <span className="tchips">{hot ? <span className="chip hot">Hot</span> : null}{p.is_bundle ? <span className="chip">set + piece</span> : us.length > 1 ? <span className="chip">{us.map((x) => SHORT[x.u] ?? x.u).join(' · ')}</span> : null}</span></span>
+      <span className="nm">{p.name}</span><span className="pr">{us.length ? <>{fCDF(toCDF(us[0].usd, rate))}<small> / {us[0].u === 'pcs' ? p.stock_unit : unitLabel(us[0])}</small></> : <small>no price</small>}</span>
+      <span className={`st ${lf <= 0 ? 'neg' : ''}`}>{lf > 0 ? lf + ' in shop' : lf === 0 ? 'None left, sells on order' : Math.abs(lf) + ' on order'}</span></button>
+  );
+});
 const SHORT: Record<string, string> = { 'half dzn': '½ dz', dzn: 'dz', carton: 'ctn', 'half ctn': '½ ctn', 'quarter ctn': '¼ ctn' };
 /** A line of the sale: one item in one unit. */
 const keyOf = (l: { pid: string; ui: number }) => l.pid + ':' + l.ui;
@@ -145,12 +157,24 @@ export default function Till() {
   const rate = snap?.settings.rate ?? 0, vat = snap?.settings.vat ?? 0;
   const priced = useMemo(() => cartPriced(cart.filter((l) => byId.has(l.pid)), byId, rate), [cart, byId, rate]);
   const T = totals(priced, dp, vat);
-  const cartBase = (pid: string) => priced.filter((l) => l.pid === pid).reduce((s, l) => s + (l.u.piece ? 0 : l.u.mult * l.qty), 0);
-  const left = (p: Product) => (snap?.stock[p.id]?.qty ?? 0) - cartBase(p.id);
-  const used = new Set((snap?.products ?? []).map((p) => p.category));
-  const cats = ['All', ...(snap?.categories?.length ? snap.categories.map((c) => c.name).filter((c) => used.has(c)) : [...used].sort())];
-  const ql = q.trim().toLowerCase(), hot = hotSet(snap?.ranks);
-  const list = hotSort(snap?.products ?? [], snap?.ranks).filter((p) => (cat === 'All' || p.category === cat) && (!ql || p.name.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql)));
+  // what the sale already takes of each item (pcs), worked out once per change of the sale, not once per tile
+  const inCart = useMemo(() => { const m = new Map<string, number>(); for (const l of priced) if (!l.u.piece) m.set(l.pid, (m.get(l.pid) ?? 0) + l.u.mult * l.qty); return m; }, [priced]);
+  const left = (p: Product) => (snap?.stock[p.id]?.qty ?? 0) - (inCart.get(p.id) ?? 0);
+  // the catalogue in its order (best sellers first), its categories and the "Hot" items: once per catalogue, not per key typed
+  const sorted = useMemo(() => hotSort(snap?.products ?? [], snap?.ranks), [snap?.products, snap?.ranks]);
+  const hot = useMemo(() => hotSet(snap?.ranks), [snap?.ranks]);
+  const cats = useMemo(() => {
+    const used = new Set((snap?.products ?? []).map((p) => p.category));
+    return ['All', ...(snap?.categories?.length ? snap.categories.map((c) => c.name).filter((c) => used.has(c)) : [...used].sort())];
+  }, [snap?.products, snap?.categories]);
+  const names = useMemo(() => sorted.map((p) => (p.name + ' ' + p.category).toLowerCase()), [sorted]);
+  // the tiles follow the search a moment after the keys (typing never waits for them); a barcode being scanned (digits
+  // only) does not filter them at all, it goes straight into the sale on Enter
+  const qd = useDeferredValue(q), ql = codes && /^\d+$/.test(qd.trim()) ? '' : qd.trim().toLowerCase();
+  const list = useMemo(() => sorted.filter((p, i) => (cat === 'All' || p.category === cat) && (!ql || names[i].includes(ql))), [sorted, names, cat, ql]);
+  // only the first tiles are drawn (a big catalogue would take seconds); "Show more" draws more, a search finds any item
+  const [shown, setShown] = useState(TILES);
+  useEffect(() => setShown(TILES), [cat, ql]);
   const failed = outbox.filter((e) => e.error);
   // orders already approved on this till but not yet sent are hidden from the review list
   const approvedHere = new Set(outbox.flatMap((e) => (e.kind !== 'order' && e.payload.order_id ? [e.payload.order_id] : [])));
@@ -179,6 +203,8 @@ export default function Till() {
     hi(keyOf({ pid, ui: i }));
     if (!us[i].piece && left(p) - us[i].mult < 0) toast(`${p.name}: selling on order, the shop is ${Math.abs(left(p) - us[i].mult)} short`, 'warn');
   };
+  const addRef = useRef(add); addRef.current = add;
+  const tap = useCallback((pid: string) => addRef.current(pid), []);
   // a USB scanner types the barcode and presses Enter: the item goes into the sale as 1 pc (or 1 set)
   const scanned = () => {
     const code = q.trim(); if (!codes || !code) return;
@@ -357,11 +383,8 @@ export default function Till() {
           <button className="btn primary sm"><Icon n="check" /> Start</button></form>
       )}
       <div className="cats">{cats.map((c) => <button key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}><Icon n={c === 'All' ? 'grid' : catIcon(c)} /><span>{c}</span></button>)}</div>
-      <div className="pgrid">{list.length ? list.map((p) => { const us = unitsOf(p), lf = left(p); return (
-        <button key={p.id} className="ptile" onClick={() => add(p.id)}><span className="ptop"><span className="ico"><Icon n={p.is_bundle ? 'gift' : catIcon(p.category)} /></span>
-          <span className="tchips">{hot.has(p.id) ? <span className="chip hot">Hot</span> : null}{p.is_bundle ? <span className="chip">set + piece</span> : us.length > 1 ? <span className="chip">{us.map((x) => SHORT[x.u] ?? x.u).join(' · ')}</span> : null}</span></span>
-          <span className="nm">{p.name}</span><span className="pr">{us.length ? <>{fCDF(toCDF(us[0].usd, rate))}<small> / {us[0].u === 'pcs' ? p.stock_unit : unitLabel(us[0])}</small></> : <small>no price</small>}</span>
-          <span className={`st ${lf <= 0 ? 'neg' : ''}`}>{lf > 0 ? lf + ' in shop' : lf === 0 ? 'None left, sells on order' : Math.abs(lf) + ' on order'}</span></button>); })
+      <div className="pgrid">{list.length ? <>{list.slice(0, shown).map((p) => <Tile key={p.id} p={p} rate={rate} hot={hot.has(p.id)} left={left(p)} onAdd={tap} />)}
+          {list.length > shown ? <button id="tmore" className="ptile more" onClick={() => setShown((n) => n + TILES * 2)}><Icon n="plus" /><span className="nm">Show {Math.min(TILES * 2, list.length - shown)} more</span><span className="st">{list.length - shown} more items{ql ? ' match' : ''}. Type to find one.</span></button> : null}</>
         : <Empty i="search" t={snap.products.length ? 'No items found. Try another word or another category.' : 'No items yet. The Admin adds them in Inventory.'} />}</div>
     </section>
     <section className="cart" id="cart">
@@ -370,7 +393,7 @@ export default function Till() {
         {sells && last ? <button className="btn sm" onClick={() => setView(last)} title={`Last sale ${last.no}, ${fCDF(last.total)}`} aria-label="Last sale"><Icon n="receipt" /><span className="lbl">Last sale</span></button> : null}
         {cart.length || customer ? <button className="iconbtn dark" onClick={resetSale} title="Clear" aria-label="Clear sale"><Icon n="trash" /></button> : null}</div>
       {priced.length ? <div className="lhead" aria-hidden="true"><span>#</span><span>Item</span><span className="c">Qty</span><span className="r">Price</span><span className="r">Amount</span><span /></div> : null}
-      <div className="lines">{priced.length ? priced.map((l, i) => { const k = keyOf(l), on = sel?.k === k, short = !l.u.piece && st(l.p).qty - cartBase(l.pid) < 0, many = unitsOf(l.p).length > 1; return (
+      <div className="lines">{priced.length ? priced.map((l, i) => { const k = keyOf(l), on = sel?.k === k, short = !l.u.piece && st(l.p).qty - (inCart.get(l.pid) ?? 0) < 0, many = unitsOf(l.p).length > 1; return (
         <div key={k} id={'ln-' + k} className={`line ${on ? 'on' : ''} ${on && flash ? 'flash' : ''}`} onClick={() => { if (!on) setSel({ k, n: (sel?.n ?? 0) + 1 }); }}>
           <span className="no">{i + 1}</span>
           <div className="li"><div className="ln">{l.p.name}</div>{many || short || l.u.u !== 'pcs' ? <div className="lp">{many ? <button className="uchip" onClick={() => setPick({ pid: l.pid, k })} title="Change unit">{unitLabel(l.u)} <Icon n="edit" /></button> : l.u.u !== 'pcs' ? <span className="uchip">{unitLabel(l.u)}</span> : null}{short ? <span className="chip warn">on order</span> : null}</div> : null}</div>

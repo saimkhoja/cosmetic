@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { useCategories, useCosts, useProducts, useRanks, useRefresh, useSettings, useStock } from '../data/queries';
 import { rpc } from '../lib/supabase';
 import { ctnTxt, hotSet, hotSort, marginPct, pcValue, unitLabel, unitsOf } from '../lib/units';
-import { barcodesOf, costThatCounts, hasNet, itemProblem, MAX_BARCODES, MONTHS, type ItemInput } from '../lib/items';
+import { barcodesOf, costThatCounts, searchTexts, hasNet, itemProblem, MAX_BARCODES, MONTHS, type ItemInput } from '../lib/items';
 import { ReceiveGoodsModal, useNoStore } from './Stores';
 import { bookRate, fCDF, fUSD, roundedBy, toCDF } from '../lib/format';
 import { Dual, Empty, Head, Modal, Note, num, Rounded, useAction, useToast } from '../components/ui';
@@ -16,6 +16,8 @@ export const QtyCell = ({ p, q, cls = '' }: { p: Product; q: number; cls?: strin
   <><span className={`chip ${cls}`}>{q} {p.stock_unit}</span>{ctnTxt(p, q) ? <div className="code">{ctnTxt(p, q)}</div> : null}</>
 );
 
+/** Rows of the item list drawn at first; more on "Show more". */
+const ROWS = 200;
 export default function Inventory() {
   const { profile } = useAuth();
   const isAdmin = profile!.role === 'admin';
@@ -29,11 +31,18 @@ export default function Inventory() {
   const qtyOf = (p: Product) => (noStore ? inShops.get(p.id) ?? 0 : p.wh_qty);
   const rate = settings.data?.rate ?? 1, book = bookRate(settings.data), [rateEdit, setRateEdit] = useState(false);
   const costOf = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, c])), [costs.data]);
-  const live = (products.data ?? []).filter((p) => p.active), gone = (products.data ?? []).filter((p) => !p.active);
-  const hot = hotSet(ranks.data);
-  // items in store first (best sellers first), then the ones with none left, A to Z
-  const sorted = hotSort(archived ? gone : live, ranks.data);
-  const list = [...sorted.filter((p) => qtyOf(p) > 0), ...sorted.filter((p) => qtyOf(p) <= 0).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))].filter((p) => !q || (p.name + ' ' + p.sku + ' ' + p.category + ' ' + barcodesOf(p).join(' ')).toLowerCase().includes(q.toLowerCase()));
+  const live = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]), gone = useMemo(() => (products.data ?? []).filter((p) => !p.active), [products.data]);
+  const hot = useMemo(() => hotSet(ranks.data), [ranks.data]);
+  // items in store first (best sellers first), then the ones with none left, A to Z: sorted once, not on every key typed
+  const order = useMemo(() => {
+    const sorted = hotSort(archived ? gone : live, ranks.data);
+    return [...sorted.filter((p) => qtyOf(p) > 0), ...sorted.filter((p) => qtyOf(p) <= 0).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))];
+  }, [archived, gone, live, ranks.data, noStore, inShops]); // eslint-disable-line react-hooks/exhaustive-deps
+  const qd = useDeferredValue(q).trim().toLowerCase();
+  const list = useMemo(() => { if (!qd) return order; const t = searchTexts(order); return order.filter((_, i) => t[i].includes(qd)); }, [order, qd]);
+  // the first rows only are drawn (thousands of rows take seconds); "Show more" draws more, the search finds any item
+  const [shown, setShown] = useState(ROWS);
+  useEffect(() => setShown(ROWS), [qd, archived]);
   const del = async (p: Product) => {
     if (!confirm(`Delete ${p.name}? An item that was ever received, sent or sold is archived instead, so its history stays.`)) return;
     try { const r = await rpc<string>('delete_product', { p_id: p.id }); await refresh('products', 'costs', 'stock', 'audit'); toast(r === 'deleted' ? `${p.name} deleted` : `${p.name} archived. Find it under Archived items.`, 'warn'); }
@@ -54,7 +63,7 @@ export default function Inventory() {
       <div className="card p0"><div className="tw">
         {products.isLoading ? <Empty i="refresh" t="Loading items" /> : !list.length ? <Empty i="search" t={products.data?.length ? 'No items match your search' : 'No items yet. Add one or import from Excel.'} /> :
           <table className="t"><thead><tr><th>Item</th><th>Category</th><th className="r">{noStore ? 'In shops' : 'In store'}</th>{isAdmin ? <th>Cost</th> : null}<th>Selling prices</th>{isAdmin ? <th className="r" title="Mark-up on cost: cost + margin % = selling price">Margin on cost</th> : null}<th /></tr></thead><tbody>
-            {list.map((p) => { const c = costOf.get(p.id); return (
+            {list.slice(0, shown).map((p) => { const c = costOf.get(p.id); return (
               <tr key={p.id}>
                 <td><b>{p.name}</b>{hot.has(p.id) ? <> <span className="chip hot">Hot</span></> : null}<div className="code">{p.sku}{barcodesOf(p).length ? ` · ${barcodesOf(p).join(', ')}` : ''}{p.is_bundle ? ` · mixed set of ${p.pieces_per_set}` : p.per_carton > 1 ? ` · ${p.per_carton} pcs per carton` : ''}</div></td><td>{p.category}</td>
                 <td className="r"><QtyCell p={p} q={qtyOf(p)} cls={qtyOf(p) <= p.reorder ? 'bad' : 'ok'} /></td>
@@ -66,6 +75,7 @@ export default function Inventory() {
                   : isAdmin ? <><button title="Edit item and prices" onClick={() => setEdit(p)}><Icon n="edit" /></button>{noStore ? null : <button title="Stock count: correct the store quantity" onClick={() => setCount(p)}><Icon n="layers" /></button>}<button title="Delete item" onClick={() => void del(p)}><Icon n="trash" /></button></>
                   : <button title="Receive from supplier" onClick={() => setRecv(p)}><Icon n="plus" /></button>}</div></td>
               </tr>); })}
+            {list.length > shown ? <tr><td colSpan={isAdmin ? 7 : 5}><button className="btn sm" id="invmore" onClick={() => setShown((n) => n + ROWS)}>Show {Math.min(ROWS, list.length - shown)} more</button> <span className="code">{list.length - shown} more items{qd ? ' match' : ''}. Search to find any item.</span></td></tr> : null}
           </tbody></table>}
       </div></div>
       {edit ? <ItemModal p={edit === 'new' ? null : edit} cost={edit === 'new' ? undefined : costOf.get(edit.id)} rate={rate} barcodes={!!settings.data?.features?.barcode} onClose={() => setEdit(null)} onCats={() => setCats(true)} /> : null}
