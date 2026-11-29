@@ -11,10 +11,12 @@ import { useMemo, useState } from 'react';
 import type { Product } from '../src/lib/types';
 import Till from '../src/pages/Till';
 import Inventory, { QtyCell } from '../src/pages/Inventory';
+import Reports from '../src/pages/Reports';
+import Vendeurs from '../src/pages/Vendeurs';
 
 const sp = new URLSearchParams(location.search), n = Number(sp.get('n') ?? 6000), view = sp.get('view') ?? 'till';
 const products = catalogue(n);
-const settings = { rate: 2800, book_rate: 2800, vat: 16, tz: 'Africa/Kinshasa', company: { name: 'Bench' }, features: { customer_optional: true, barcode: true, till_sells: true } };
+const settings = { rate: 2800, book_rate: 2800, vat: 16, tz: 'Africa/Kinshasa', company: { name: 'Bench' }, features: { customer_optional: true, barcode: true, till_sells: true, vendeurs: true, stock_only: sp.get('only') === '1' } };
 const shop = { id: 'shop1', code: 'SMG', name: 'Super mart', address: '', active: true };
 const stock: Record<string, { qty: number; open_pieces: number }> = {};
 products.forEach((p, i) => { stock[p.id] = { qty: i % 300, open_pieces: 0 }; });
@@ -48,7 +50,7 @@ async function go() {
     await setSnapshot({ shop, settings: settings as never, products, stock, at: Date.now(), categories: [], ranks, pv: 'x', full_at: Date.now() });
     await setDevice({ id: 'd1', code: 'T1', shop_id: 'shop1', shop_code: 'SMG', last_seq: 0 });
   }
-  const el = view === 'till' ? <Till /> : view === 'picker' ? <Picker /> : <Inventory />;
+  const el = view === 'till' ? <Till /> : view === 'picker' ? <Picker /> : view === 'reports' ? <Reports /> : view === 'vendeurs' ? <Vendeurs /> : <Inventory />;
   createRoot(document.getElementById('r')!).render(<QueryClientProvider client={qc}><MemoryRouter><Toasts>{el}</Toasts></MemoryRouter></QueryClientProvider>);
   (window as unknown as { __products: unknown }).__products = products;
 }

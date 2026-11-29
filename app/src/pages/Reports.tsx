@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { tillLabel, useCategories, useRefresh, useReport, useSettings, useShifts, useShops, useTills } from '../data/queries';
-import { bookRate, dt, fCDF, fUSD, ld, shortCDF, tm, today } from '../lib/format';
+import { bookRate, dt, fCDF, fUSD, ld, tm, today } from '../lib/format';
 import { cashBookHTML, printHTML, reportHTML, shiftSlipHTML, type CashBook, type CategorySales, type Slip } from '../lib/print';
 import { Bars, Dual2, Empty, Head, HList, Kpi, Modal, Note, useAction } from '../components/ui';
 import { rpc } from '../lib/supabase';
@@ -21,6 +21,11 @@ export default function Reports() {
   const sid = isAdmin ? (shop === 'all' ? null : shop) : profile!.shop_id;
   const rep = useReport(from <= to ? from : to, from <= to ? to : from, sid);
   const r = rep.data, single = from === to;
+  // Francs of the period in USD, at the period's own rate (its sales in USD over its sales in Francs)
+  const toUsd = (v: number) => (r && r.total ? (v * r.total_usd) / r.total : v / (settings.data?.rate || 1));
+  const shortUSD = (v: number) => (v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v >= 1e4 ? '$' + Math.round(v / 1e3) + 'k' : '$' + Math.round(v));
+  // with Vendeurs on, Sales opens its breakdown: cash sales and credit sales
+  const splitOn = !!settings.data?.features?.vendeurs && !!r?.credit, [split, setSplit] = useState(false);
   const shopName = (id: string) => shops.data?.find((s) => s.id === id)?.name ?? '';
   const setRange = (k: string) => { const n = Date.now(), D = 864e5; setTo(today()); setFrom(k === 'today' ? today() : k === '7' ? ld(n - 6 * D) : k === '30' ? ld(n - 29 * D) : today().slice(0, 8) + '01'); };
   // the Shop Admin prints the shift end report with the passcode the Admin gave, for every till (combined) or one till.
@@ -81,33 +86,47 @@ export default function Reports() {
         <div className="seg">{[['today', 'Today'], ['7', '7 days'], ['30', '30 days'], ['month', 'This month']].map(([k, l]) => <button key={k} onClick={() => setRange(k)}>{l}</button>)}</div>
       </div></div>
       {cb.err ? <Note warn i="alert">{cb.err}</Note> : null}
+      {split && r?.credit ? <Modal title="Sales: cash and credit" icon="receipt" wide onClose={() => setSplit(false)} foot={<button className="btn" onClick={() => setSplit(false)}>Close</button>}>
+        <p className="code">{r.from === r.to ? r.from : `${r.from} to ${r.to}`}{sid ? `, ${shopName(sid)}` : ', all shops'}</p>
+        <div className="kpis" id="splitkpis">
+          <Kpi i="cash" l="Cash sales" tone="ok"><Dual2 b={fUSD(r.cash?.usd ?? 0)} s={`${fCDF(r.cash?.total ?? 0)} · ${r.cash?.n ?? 0} invoices`} /></Kpi>
+          <Kpi i="wallet" l="Credit sales to vendeurs" tone="warn"><Dual2 b={fUSD(r.credit.usd)} s={`${fCDF(r.credit.total)} at the internal rate · ${r.credit.n} invoices`} /></Kpi>
+          <Kpi i="receipt" l="All sales"><Dual2 b={fUSD((r.cash?.usd ?? 0) + r.credit.usd)} s={`${r.n} invoices`} /></Kpi>
+        </div>
+        {(r.by_vendeur ?? []).length ? <div className="tw"><table className="t" id="splitvend"><thead><tr><th>Vendeur</th><th className="r">Invoices</th><th className="r">On credit</th><th className="r">Share</th></tr></thead><tbody>
+          {r.by_vendeur!.map((v) => <tr key={v.name}><td><b>{v.name}</b></td><td className="r">{v.n}</td><td className="r nw"><b>{fUSD(v.usd)}</b><div className="code">{fCDF(v.total)}</div></td><td className="r">{r.credit!.usd ? Math.round((v.usd * 1000) / r.credit!.usd) / 10 : 0}%</td></tr>)}
+        </tbody></table></div> : <Empty i="wallet" t="No credit sales in these dates" />}
+        <Note i="wallet" style={{ marginTop: 12 }}>A credit sale counts at what the vendeur owes in USD; cash sales at the rate the till took dollars. What vendeurs paid back is in the shift end report and on Vendeurs.</Note>
+      </Modal> : null}
       {promo ? <PromoReportModal month={today().slice(0, 8) + '01'} shopName={shopName(profile!.shop_id ?? '')} onClose={() => setPromo(false)} /> : null}
       {!r ? <div className="card"><Empty i={rep.error ? 'alert' : 'refresh'} t={rep.error ? (rep.error as Error).message : 'Loading the report'} /></div> : <>
         <div className="kpis">
-          <Kpi i="receipt" l="Sales, VAT included" tone="ok"><Dual2 b={fCDF(r.total)} s={`${r.n} invoices${isAdmin ? ', ' + fUSD(r.total_usd) : ''}${r.capped ? ' · up to the shop limit' : ''}`} /></Kpi>
-          <Kpi i="cart" l="Items sold"><Dual2 b={r.items} s={`${r.n ? fCDF(r.total / r.n) : fCDF(0)} average sale`} /></Kpi>
-          <Kpi i="tag" l="Discounts given" tone="warn"><Dual2 b={fCDF(r.disc)} s={`VAT in the period ${fCDF(r.vat)}`} /></Kpi>
-          {isAdmin ? <Kpi i="chart" l="Gross profit, after VAT on the margin"><Dual2 b={fUSD(r.profit_usd ?? 0)} s={fCDF((r.profit_usd ?? 0) * bookRate(settings.data))} /></Kpi> : <Kpi i="cash" l="Cash taken"><Dual2 b={fCDF(r.total)} s="all sales are cash" /></Kpi>}
+          {/* with Vendeurs on, the sales open their breakdown: cash sales and credit sales */}
+          {(() => { const k = <Kpi i="receipt" l={splitOn ? 'Sales, VAT included · cash and credit ›' : 'Sales, VAT included'} tone="ok"><Dual2 b={fUSD(r.total_usd)} s={`${fCDF(r.total)} · ${r.n} invoices${r.capped ? ' · up to the shop limit' : ''}`} /></Kpi>;
+            return splitOn ? <button type="button" className="kpibtn" id="salesplit" onClick={() => setSplit(true)} title="Cash sales and credit sales">{k}</button> : k; })()}
+          <Kpi i="cart" l="Items sold"><Dual2 b={r.items} s={`${fUSD(r.n ? toUsd(r.total) / r.n : 0)} average sale (${fCDF(r.n ? r.total / r.n : 0)})`} /></Kpi>
+          <Kpi i="tag" l="Discounts given" tone="warn"><Dual2 b={fUSD(toUsd(r.disc))} s={`${fCDF(r.disc)} · VAT ${fUSD(toUsd(r.vat))}`} /></Kpi>
+          {isAdmin ? <Kpi i="chart" l="Gross profit, after VAT on the margin"><Dual2 b={fUSD(r.profit_usd ?? 0)} s={fCDF((r.profit_usd ?? 0) * bookRate(settings.data))} /></Kpi> : <Kpi i="cash" l="Cash taken"><Dual2 b={fUSD(r.cash ? r.cash.usd : r.total_usd)} s={`${fCDF(r.cash ? r.cash.total : r.total)}${r.credit?.n ? ' · cash sales only' : ' · all sales are cash'}`} /></Kpi>}
         </div>
         {r.capped ? <Note i="lock" warn>These figures stop at the shop's limit for each day: the sales made after it are not counted here. Print the shift end report, with its passcode, for the real sales.</Note> : null}
         <div className="card"><h3><Icon n="chart" /> Sales by category</h3>
           {r.by_category ? <CategoryChart cats={r.by_category} names={(cats.data ?? []).map((c) => c.name)} onOpen={setCat} />
             : <Empty i="alert" t="Sales by category need the latest database update (migration 21 in the deploy guide)" />}</div>
         <div className="cols">
-          <div className="card"><h3><Icon n="chart" /> Sales by day (CDF)</h3>{r.by_day.length ? <Bars arr={r.by_day.slice(-14).map((d) => ({ label: d.day.slice(8) + '/' + d.day.slice(5, 7), val: d.v, txt: shortCDF(d.v) }))} /> : <Empty i="chart" t="No sales in these dates" />}</div>
-          <div className="card"><h3><Icon n="box" /> Best sellers</h3><HList arr={r.top.slice(0, 8).map((x) => ({ name: x.name, val: x.val, txt: fCDF(x.val) }))} /></div>
-          <div className="card"><h3><Icon n="users" /> By cashier</h3><HList arr={r.by_cashier.map((x) => ({ name: x.name, val: x.v, txt: fCDF(x.v) }))} /></div>
+          <div className="card"><h3><Icon n="chart" /> Sales by day (USD)</h3>{r.by_day.length ? <Bars arr={r.by_day.slice(-14).map((d) => ({ label: d.day.slice(8) + '/' + d.day.slice(5, 7), val: d.v, txt: shortUSD(toUsd(d.v)) }))} /> : <Empty i="chart" t="No sales in these dates" />}</div>
+          <div className="card"><h3><Icon n="box" /> Best sellers</h3><HList arr={r.top.slice(0, 8).map((x) => ({ name: x.name, val: x.val, txt: fUSD(toUsd(x.val)) }))} /></div>
+          <div className="card"><h3><Icon n="users" /> By cashier</h3><HList arr={r.by_cashier.map((x) => ({ name: x.name, val: x.v, txt: fUSD(toUsd(x.v)) }))} /></div>
         </div>
         <div className="card p0"><div style={{ padding: '16px 16px 0' }}><h3><Icon n="receipt" /> Invoices in this period</h3></div>{r.invoices.length ? <div className="tw"><table className="t"><thead><tr><th>Invoice</th><th>Date</th>{!sid ? <th>Shop</th> : null}<th>Customer</th><th>Cashier</th><th className="r">Items</th><th className="r">Discount</th><th className="r">Total</th></tr></thead><tbody>
           {r.invoices.slice(0, 150).map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.edited ? <> <span className="chip warn">Edited</span></> : null}</td><td>{dt(i.t)}</td>{!sid ? <td>{shopName(i.shop_id)}</td> : null}<td>{i.customer || '-'}</td><td>{i.cashier_name}</td><td className="r">{i.items}</td><td className="r">{i.disc ? fCDF(i.disc) : '-'}</td><td className="r"><b>{fCDF(i.total)}</b></td></tr>)}
         </tbody></table></div> : <Empty i="receipt" t="No invoices in these dates" />}</div>
       </>}
       {cat && r ? <Modal title={`${cat.category}: items sold`} icon="box" wide onClose={() => setCat(null)} foot={<button className="btn" onClick={() => setCat(null)}>Close</button>}>
-        <p><b>{fCDF(cat.val)}</b>, {r.total ? Math.round((cat.val * 1000) / r.total) / 10 : 0}% of the sales from {r.from} to {r.to}{sid ? `, ${shopName(sid)}` : ''}. {cat.items.length} item{cat.items.length === 1 ? '' : 's'}, {cat.pcs} pcs. Amounts are after the invoice discounts, VAT included.</p>
+        <p><b>{fUSD(toUsd(cat.val))}</b> ({fCDF(cat.val)}), {r.total ? Math.round((cat.val * 1000) / r.total) / 10 : 0}% of the sales from {r.from} to {r.to}{sid ? `, ${shopName(sid)}` : ''}. {cat.items.length} item{cat.items.length === 1 ? '' : 's'}, {cat.pcs} pcs. Amounts are after the invoice discounts, VAT included.</p>
         <div className="tw"><table className="t" id="catitems"><thead><tr><th>#</th><th>Item</th><th>Sold</th><th className="r">Pcs</th><th className="r">Amount</th><th className="r">Share</th></tr></thead><tbody>
           {cat.items.map((it, k) => <tr key={it.product_id}><td>{k + 1}</td><td><b>{it.name}</b></td><td>{unitsText(it.units)}</td>
             <td className="r">{it.pcs}{it.pieces ? <div className="code">+ {it.pieces} piece{it.pieces > 1 ? 's' : ''}</div> : null}</td>
-            <td className="r nw"><b>{fCDF(it.val)}</b></td><td className="r">{cat.val ? Math.round((it.val * 1000) / cat.val) / 10 : 0}%</td></tr>)}
+            <td className="r nw"><b>{fUSD(toUsd(it.val))}</b><div className="code">{fCDF(it.val)}</div></td><td className="r">{cat.val ? Math.round((it.val * 1000) / cat.val) / 10 : 0}%</td></tr>)}
         </tbody></table></div>
       </Modal> : null}
       {ask ? <Modal title={isToday ? 'Shift end report' : 'Day end report'} icon="lock" onClose={() => setAsk(false)} foot={<><button className="btn" onClick={() => setAsk(false)}>Cancel</button><button className="btn primary" id="slipbtn" disabled={pa.busy} onClick={() => void printSlip()}><Icon n="printer" /> {again ? 'Print again' : isToday ? 'Print and start a new shift' : 'Print day end report'}</button></>}>
