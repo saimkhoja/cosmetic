@@ -31,9 +31,11 @@ const Picked = memo(function Picked({ p, i, keys, ls, total, on, w, go, rm }: Pi
       <button className="rm" onClick={(e) => { e.stopPropagation(); rm(p, k); }} title="Remove this line" aria-label={`Remove ${p.name}`}><Icon n="x" /></button></div>))}</>;
 }, (a, b) => a.p === b.p && a.i === b.i && a.total === b.total && a.on === b.on && a.w === b.w && a.keys.join() === b.keys.join() && a.ls.every((l, j) => l === b.ls[j]));
 
-export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, sideNote, warn, badge, codes, initQ = '', repeat = false }: {
+export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, sideNote, warn, badge, codes, initQ = '', repeat = false, after = [] }: {
   all: Product[]; base?: (p: Product) => boolean; qty: PickQty; cols: PickCol[]; qtyHead: string; aria: (p: Product) => string;
   sideTitle: string; sideNote?: ReactNode; warn?: (p: Product) => string | null; badge?: (p: Product) => ReactNode; codes: boolean; initQ?: string; repeat?: boolean;
+  /** columns after the quantity (Receive goods: the Admin's unit price and amount) */
+  after?: PickCol[];
 }) {
   const { lines, setLine, pcsOf } = qty;
   const [q, setQ] = useState(initQ), [on, setOn] = useState<string | null>(null), [miss, setMiss] = useState('');
@@ -93,15 +95,16 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
       {cols.map((c, i) => <td key={i} className="r">{dup ? null : c.td(p)}</td>)}
       <td><div className="pqty"><input id={'pq-' + key} className="input" type="number" min="0" inputMode="numeric" placeholder="0" value={l.n} aria-label={aria(p)}
         onFocus={(e) => { before.current = e.target.value; setOn(key); }} onChange={(e) => setLine(p, { n: e.target.value }, key)} onKeyDown={qtyKey(p, key)} />
-        {per(p) ? <select className="input" value={l.u} onChange={(e) => setLine(p, { u: e.target.value as Line['u'] }, key)} aria-label={`Unit ${p.name}`}><option value="ctn">ctn</option><option value="pcs">pcs</option></select> : <span className="code">{p.stock_unit}</span>}</div></td></tr>); };
+        {per(p) ? <select className="input" value={l.u} onChange={(e) => setLine(p, { u: e.target.value as Line['u'] }, key)} aria-label={`Unit ${p.name}`}><option value="ctn">ctn</option><option value="pcs">pcs</option></select> : <span className="code">{p.stock_unit}</span>}</div></td>
+      {after.map((c, i) => <td key={'a' + i} className="r">{dup ? null : c.td(p)}</td>)}</tr>); };
   // an item's row, then the entries made by scanning it again (highlighted); an emptied one goes once left
   const row = (p: Product) => [entryRow(p, p.id, false), ...extras(p).filter((k) => on === k || entryPcs(p, lines[k]) > 0).map((k) => entryRow(p, k, true))];
   const units = picked.reduce((s, p) => s + pcsOf(p), 0);
   // the item table is drawn again only when what it shows changes, not on every key of a barcode being scanned
-  const table = useMemo(() => (hits.length || rest.length ? <table className="t"><thead><tr><th>Item</th>{cols.map((c, i) => <th key={i} className="r">{c.th}</th>)}<th style={{ width: 190 }}>{qtyHead}</th></tr></thead><tbody>
-          {hits.map(row)}{hits.length && rest.length ? <tr className="psep"><td colSpan={cols.length + 2}>Other items</td></tr> : null}{rest.map(row)}
-          {more > 0 ? <tr className="psep"><td colSpan={cols.length + 2}><button className="btn sm" id="pmore" onClick={() => setLimit((n) => n + ROWS * 2)}>Show {Math.min(more, ROWS * 2)} more</button> <span className="code">{more} more items. Scan or search to find any item.</span></td></tr> : null}
-        </tbody></table> : <Empty i="search" t="No items match" />), [lq, lines, on, limit, all, base, cols, badge, aria, repeat]); // eslint-disable-line react-hooks/exhaustive-deps
+  const table = useMemo(() => (hits.length || rest.length ? <table className="t"><thead><tr><th>Item</th>{cols.map((c, i) => <th key={i} className="r">{c.th}</th>)}<th style={{ width: 190 }}>{qtyHead}</th>{after.map((c, i) => <th key={'a' + i} className="r">{c.th}</th>)}</tr></thead><tbody>
+          {hits.map(row)}{hits.length && rest.length ? <tr className="psep"><td colSpan={cols.length + after.length + 2}>Other items</td></tr> : null}{rest.map(row)}
+          {more > 0 ? <tr className="psep"><td colSpan={cols.length + after.length + 2}><button className="btn sm" id="pmore" onClick={() => setLimit((n) => n + ROWS * 2)}>Show {Math.min(more, ROWS * 2)} more</button> <span className="code">{more} more items. Scan or search to find any item.</span></td></tr> : null}
+        </tbody></table> : <Empty i="search" t="No items match" />), [lq, lines, on, limit, all, base, cols, after, badge, aria, repeat]); // eslint-disable-line react-hooks/exhaustive-deps
   // the lines entered, on the right: each item drawn again only when its own entries change
   const act = useRef({ focusQty, setLine, setQ }); act.current = { focusQty, setLine, setQ };
   const goTo = useMemo(() => (p: Product, k: string) => { act.current.setQ(''); act.current.focusQty(p, k); }, []);

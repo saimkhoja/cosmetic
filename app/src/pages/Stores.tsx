@@ -9,7 +9,7 @@ import { useCosts, useGrns, useLedgers, useProducts, useRefresh, useReturns, use
 export const useNoStore = () => !!useSettings().data?.features?.no_warehouse;
 import { rpc, supabase } from '../lib/supabase';
 import { ctnTxt } from '../lib/units';
-import { dt, fUSD, sum } from '../lib/format';
+import { dt, fUSD, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
 import { blankLine, per, StockPicker, type Line } from '../components/StockPicker';
@@ -45,12 +45,41 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   // the supplier's items first, then by name: the order stays put while quantities are typed (sorted once, not per key)
   const all = useMemo(() => (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name)), [products.data, theirs]);
   const chosen = all.filter((p) => pcsOf(p) > 0), units = sum(chosen, pcsOf);
+  // with "Enter the bill when goods are received" on, the Admin types the supplier's unit price (USD, per carton or pc as
+  // received) on each line: the amount is the price × the quantity, and the bill for the total is entered with the goods.
+  // No prices typed: the bill window opens after the goods are in, as before. With the switch off: no prices here.
+  const isAdmin = billNow, costs = useCosts(isAdmin), [price, setPrice] = useState<Record<string, string>>({});
+  const costOf = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd) || 0])), [costs.data]);
+  const nOf = (p: Product) => Math.max(0, parseInt(qty.lines[p.id]?.n ?? '') || 0), ctnLine = (p: Product) => qty.lines[p.id]?.u === 'ctn' && per(p) > 1;
+  const unitCost = (p: Product) => (costOf.get(p.id) ?? 0) * (ctnLine(p) ? per(p) : 1);
+  const up = (p: Product) => { const v = price[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
+  const amountOf = (p: Product) => { const u = up(p); return u === null || isNaN(u) ? null : Math.round(u * nOf(p) * 100) / 100; };
+  const pricedN = chosen.filter((p) => up(p) !== null).length, billTotal = Math.round(sum(chosen, (p) => amountOf(p) ?? 0) * 100) / 100;
+  const priceCols = isAdmin ? [
+    { th: 'Unit price (USD)', td: (p: Product) => <input className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={price[p.id] ?? ''}
+        placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}`} /> },
+    { th: 'Amount', td: (p: Product) => { const v = amountOf(p); return nOf(p) && v !== null ? <b className="nw">{fUSD(v)}</b> : <span className="code">-</span>; } },
+  ] : [];
   const save = () => a.run(async () => {
     if (!sup) throw new Error('Choose the supplier first');
     if (noStore && !sid) throw new Error('Choose the shop the goods go into');
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
+    if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without), or leave all prices empty to enter the bill later`);
+    if (pricedN && chosen.some((p) => (up(p) ?? 0) < 0 || isNaN(up(p) ?? 0))) throw new Error('A unit price cannot be negative');
+    if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices, or leave them all empty');
     const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })) } });
     const where = noStore ? open.find((x) => x.id === sid)?.name ?? 'the shop' : 'the store';
+    // the prices typed: the supplier's bill for the total, entered now (its number: the supplier's, or the receipt's)
+    if (pricedN) {
+      try {
+        await rpc('enter_bill', { p: { grn_id: r.id, supplier_id: sup, bill_no: ref.trim() || r.no, bill_date: today(), amount: billTotal, vat: 0, currency: 'USD', narration: '' } });
+        await refresh('products', 'stock', 'grns', 'suppliers', 'audit');
+        toast(`${r.no} saved: ${units} units added to ${where}; bill ${ref.trim() || r.no} of ${fUSD(billTotal)} entered for ${s?.name}.`); onClose(); return;
+      } catch (e) {
+        await refresh('products', 'stock', 'grns', 'audit');
+        toast(`${r.no} saved: ${units} units added to ${where}, but the bill was not entered (${(e as Error).message}). Enter it from Goods in.`, 'warn'); onClose(); return;
+      }
+    }
     await refresh('products', 'stock', 'grns', 'audit');
     // with "Enter the bill when goods are received" on, the Admin enters the supplier's bill now
     if (billNow) {
@@ -61,16 +90,19 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   });
   if (billFor) return <BillModal grn={billFor} onClose={onClose} />;
   return (
-    <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}</button></>}>
+    <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
       <div className="frow"><div className="field"><label>Supplier</label><select id="gsup" className="input" value={sup} onChange={(e) => setSup(e.target.value)}><option value="">Choose the supplier</option>{(suppliers.data ?? []).filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         {suppliers.data && !suppliers.data.length ? <span className="hint">No suppliers yet. The Admin adds them under Accounts, Suppliers.</span> : null}</div>
         <div className="field"><label>Supplier's delivery note or invoice no. (optional)</label><input id="gref" className="input" maxLength={60} value={ref} onChange={(e) => setRef(e.target.value)} /></div>
         {noStore ? <div className="field"><label htmlFor="gshop">Shop the goods go into</label><select id="gshop" className="input" value={sid} onChange={(e) => setShop(e.target.value)}><option value="">Choose the shop</option>{open.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div> : null}</div>
       <StockPicker all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={qty} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
-        cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Received" aria={(p) => `Quantity ${p.name}`}
+        cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Received" aria={(p) => `Quantity ${p.name}`} after={priceCols}
         badge={(p) => (theirs.has(p.id) ? <> <span className="chip ok">from this supplier</span></> : null)} sideTitle="To receive" sideNote={s ? `From ${s.name}${ref ? `, ${ref}` : ''}` : 'Choose the supplier'} />
       <div className="field" style={{ marginTop: 12 }}><label>Note (optional)</label><input className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. 2 cartons damaged, refused" /></div>
-      <Note>No prices here: the Admin enters the supplier's bill and its amounts.</Note>
+      {isAdmin ? (pricedN
+          ? <div className="note" id="gbill" style={{ alignItems: 'center' }}><Icon n="receipt" /><div style={{ flex: 1 }}>Supplier's bill, entered with the goods: <b>{pricedN} of {chosen.length}</b> item{chosen.length === 1 ? '' : 's'} priced. Bill no. {ref.trim() || 'the goods receipt number'}, today, in USD.</div><b style={{ fontSize: 20 }}>{fUSD(billTotal)}</b></div>
+          : <Note>Type the supplier's <b>unit price</b> (per carton or pc, as received) on each line: the amount shows, and the supplier's bill for the total is entered with the goods. Leave the prices empty to enter the bill later.</Note>)
+        : <Note>No prices here: the Admin enters the supplier's bill and its amounts.</Note>}
       <div className="lerr">{a.err}</div>
     </Modal>
   );
