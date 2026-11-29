@@ -45,9 +45,10 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   // the supplier's items first, then by name: the order stays put while quantities are typed (sorted once, not per key)
   const all = useMemo(() => (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name)), [products.data, theirs]);
   const chosen = all.filter((p) => pcsOf(p) > 0), units = sum(chosen, pcsOf);
-  // the Admin types the supplier's unit price (USD, per carton or pc as received) on each line: the amount is the price ×
-  // the quantity, and the supplier's bill for the total is entered with the goods. No prices: the bill is entered later.
-  const isAdmin = profile?.role === 'admin', costs = useCosts(isAdmin), [price, setPrice] = useState<Record<string, string>>({});
+  // with "Enter the bill when goods are received" on, the Admin types the supplier's unit price (USD, per carton or pc as
+  // received) on each line: the amount is the price × the quantity, and the bill for the total is entered with the goods.
+  // No prices typed: the bill window opens after the goods are in, as before. With the switch off: no prices here.
+  const isAdmin = billNow, costs = useCosts(isAdmin), [price, setPrice] = useState<Record<string, string>>({});
   const costOf = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd) || 0])), [costs.data]);
   const nOf = (p: Product) => Math.max(0, parseInt(qty.lines[p.id]?.n ?? '') || 0), ctnLine = (p: Product) => qty.lines[p.id]?.u === 'ctn' && per(p) > 1;
   const unitCost = (p: Product) => (costOf.get(p.id) ?? 0) * (ctnLine(p) ? per(p) : 1);
