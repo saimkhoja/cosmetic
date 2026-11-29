@@ -10,7 +10,7 @@ import { Empty } from './ui';
 import type { Product } from '../lib/types';
 
 export type Line = { n: string; u: 'ctn' | 'pcs' };
-export const per = (p: Product) => (!p.is_bundle && p.per_carton > 1 ? p.per_carton : 0);
+export const per = (p: Product) => (!p.is_bundle && !p.by_weight && p.per_carton > 1 ? p.per_carton : 0);
 export const blankLine = (p: Product): Line => ({ n: '', u: per(p) ? 'ctn' : 'pcs' });
 export interface PickCol { th: ReactNode; td: (p: Product) => ReactNode }
 export interface PickQty { lines: Record<string, Line>; setLine: (p: Product, patch: Partial<Line>, key?: string) => void; pcsOf: (p: Product) => number }

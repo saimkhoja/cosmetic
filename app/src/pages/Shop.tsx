@@ -5,7 +5,7 @@ import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { useArrivals, useDeliveries, useInvoices, useOrders, useProducts, useRanks, useRefresh, useReport, useSettings, useShops, useStock, useStockRequests } from '../data/queries';
 import { rpc } from '../lib/supabase';
-import { ctnTxt, hotSet, hotSort, pcValue, stockValue, totals, unitLabel, unitsOf, type Disc } from '../lib/units';
+import { ctnTxt, hotSet, hotSort, kgOf, lineAmount, pcValue, stockValue, totals, unitLabel, unitsOf, type Disc } from '../lib/units';
 import { TicketsModal } from '../components/Tickets';
 import { ArrivalsModal } from '../components/StockArrivals';
 import { dt, fCDF, ld, sum, tm, toCDF, today } from '../lib/format';
@@ -196,7 +196,7 @@ function EditInvoice({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
   const opts = (p: Product | undefined) => (p ? unitsOf(p) : []);
   const line = (k: number) => {
     const it = inv.items[k], p = byId.get(it.product_id), u = ui[k] >= 0 ? opts(p)[ui[k]] : undefined;
-    const price = u ? toCDF(u.usd, inv.rate) : it.price, q = Math.max(0, parseInt(qty[k]) || 0);
+    const price = u ? toCDF(u.usd, inv.rate) : it.price, q = p?.by_weight || it.unit === 'kg' ? (kgOf(qty[k]) ?? 0) : Math.max(0, parseInt(qty[k]) || 0);
     return { ...it, unit: u ? (u.piece ? 'piece' : u.u) : it.unit, mult: u ? (u.piece ? 0 : u.mult) : it.mult, piece: u ? !!u.piece : it.piece, price, qty: q, changed: !!u && ((u.piece ? 'piece' : u.u) !== (it.piece ? 'piece' : it.unit) || (u.piece ? 0 : u.mult) !== it.mult) };
   };
   const lines = inv.items.map((_, k) => line(k)).filter((l) => l.qty > 0);
@@ -216,7 +216,7 @@ function EditInvoice({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
           <td>{os.length ? <select className="input" data-eu={k} style={{ minHeight: 42 }} value={ui[k]} onChange={(e) => setUi(ui.map((x, j) => (j === k ? Number(e.target.value) : x)))} aria-label={`Unit for ${it.name}`}>
             <option value={-1}>{it.piece ? '1 piece' : it.unit} (as sold)</option>{os.map((u, j) => <option key={j} value={j}>{unitLabel(u)}{u.mult > 1 ? ` (${u.mult})` : ''}</option>)}</select> : <span className="uchip">{it.piece ? '1 piece' : it.unit}</span>}</td>
           <td className="r">{fCDF(l.price)}{l.changed ? <div className="code">was {fCDF(it.price)} per {it.unit}</div> : null}</td>
-          <td><input className="input" data-eq={k} type="number" min="0" value={qty[k]} style={{ minHeight: 42 }} onChange={(e) => setQty(qty.map((x, j) => (j === k ? e.target.value : x)))} /></td><td className="r"><b>{fCDF(l.price * l.qty)}</b></td></tr>; })}
+          <td><input className="input" data-eq={k} type="number" min="0" step={it.unit === 'kg' ? 0.001 : 1} inputMode={it.unit === 'kg' ? 'decimal' : 'numeric'} value={qty[k]} style={{ minHeight: 42 }} onChange={(e) => setQty(qty.map((x, j) => (j === k ? e.target.value : x)))} aria-label={it.unit === 'kg' ? `Weight in kg of ${it.name}` : `Quantity of ${it.name}`} />{it.unit === 'kg' ? <div className="code">kg</div> : null}</td><td className="r"><b>{fCDF(lineAmount(l.price, l.qty))}</b></td></tr>; })}
       </tbody></table></div>
       <DiscFields id="edp" gross={T.gross} value={dp} onChange={setDp} />
       <div className="field"><label>Reason for the change</label><input id="ereason" className="input" maxLength={80} placeholder="e.g. Customer took a dozen instead of 12 pcs" value={reason} onChange={(e) => setReason(e.target.value)} /></div>

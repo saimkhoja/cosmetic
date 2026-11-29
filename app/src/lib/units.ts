@@ -8,6 +8,8 @@ export const CARTON_PARTS = ['half ctn', 'quarter ctn'];
 /** Selling units for an item. The parts of a carton come last so the units of a sale kept on the till stay the same,
  *  and only when they are a different number of pcs from the units the item already sells (a half carton of 24 is a dozen). */
 export function unitsOf(p: Product): Unit[] {
+  // sold by weight: by the kg only, at its pc price (the price of 1 kg)
+  if (p.by_weight) return [{ u: 'kg', mult: 1, usd: p.price_usd }];
   if (p.is_bundle) return [{ u: 'set', mult: 1, usd: p.price_usd }, { u: 'piece', mult: 0, piece: true, usd: p.piece_usd }];
   const u: Unit[] = p.price_usd > 0 ? [{ u: 'pcs', mult: 1, usd: p.price_usd }] : [];
   if (p.half_dozen_usd > 0 && p.per_carton !== 6) u.push({ u: 'half dzn', mult: 6, usd: p.half_dozen_usd });
@@ -36,14 +38,18 @@ export function unitNote(p: Product, u: Unit) {
   return u.piece ? `single piece from an open ${p.stock_unit}` : u.mult > 1 ? `${u.mult} ${p.stock_unit}` : `single ${p.stock_unit}`;
 }
 /** "3 ctn + 4 pcs" for carton items, '' otherwise. */
-export function ctnTxt(p: Pick<Product, 'is_bundle' | 'per_carton'>, q: number) {
+export function ctnTxt(p: Pick<Product, 'is_bundle' | 'per_carton'> & { by_weight?: boolean }, q: number) {
   const per = p.per_carton || 0, a = Math.abs(q || 0);
-  if (p.is_bundle || per < 2 || a < per) return '';
+  if (p.is_bundle || p.by_weight || per < 2 || a < per) return '';
   const c = Math.floor(a / per), r = a % per;
   return `${q < 0 ? '-' : ''}${c} ctn${r ? ` + ${r} pcs` : ''}`;
 }
 
 export interface CartLine { pid: string; ui: number; qty: number }
+/** A line's amount: the price × the quantity, rounded to the Franc (a weight in kg can have 3 decimals). Mirrors the server. */
+export const lineAmount = (price: number, qty: number) => Math.round(price * qty);
+/** A weight as typed: kg above 0 with at most 3 decimals, else null. */
+export const kgOf = (t: string) => { const s = t.trim().replace(',', '.'); if (!/^\d{1,7}(\.\d{1,3})?$/.test(s)) return null; const n = Number(s); return n > 0 ? Math.round(n * 1000) / 1000 : null; };
 /** A discount on an invoice: a percentage, or an amount in CDF whose percentage follows from the total. */
 export type Disc = number | { amount: number };
 export const MAX_DISC = 30;
@@ -51,10 +57,10 @@ export const MAX_DISC = 30;
 export const pctOf = (amount: number, gross: number) => (gross > 0 ? Math.round((amount * 10000) / gross) / 100 : 0);
 /** Totals of a sale: a percentage discount rounded to 10 CDF (or the amount given), VAT included in the price. */
 export function totals(lines: { price: number; qty: number }[], d: Disc, vatRate: number) {
-  const gross = lines.reduce((s, l) => s + l.price * l.qty, 0);
+  const gross = lines.reduce((s, l) => s + lineAmount(l.price, l.qty), 0);
   const disc = typeof d === 'number' ? Math.round((gross * (d || 0)) / 1000) * 10 : Math.min(gross, Math.max(0, Math.round(d.amount)));
   const total = gross - disc, vat = Math.round((total * vatRate) / (100 + vatRate));
-  return { gross, disc, total, vat, ht: total - vat, count: lines.reduce((s, l) => s + l.qty, 0), pct: typeof d === 'number' ? d || 0 : pctOf(disc, gross) };
+  return { gross, disc, total, vat, ht: total - vat, count: lines.reduce((s, l) => s + (Number.isInteger(l.qty) ? l.qty : 1), 0), pct: typeof d === 'number' ? d || 0 : pctOf(disc, gross) };
 }
 /** The discount is over the 30% limit (an amount can be after lines are removed). */
 export const overLimit = (t: { gross: number; disc: number }) => t.disc * 100 > t.gross * MAX_DISC;
@@ -103,3 +109,5 @@ export function payment(total: number, rate: number, usd: number | string, cdf: 
 export const usdNotes = (due: number) => { const up = [1, 5, 10, 20, 50, 100].filter((n) => n >= due).slice(0, 3); return up.length ? up : [100]; };
 /** Margin as a mark-up on cost: cost + margin % = selling price (cost 0.90, price 1.28 -> 42%). Null when there is no cost. */
 export const marginPct = (price: number, cost: number) => (cost > 0 ? Math.round(((price - cost) / cost) * 100) : null);
+/** An item as the shop sees it: one sold by weight counts its stock in kg. */
+export const asSold = <T extends Pick<Product, 'by_weight' | 'stock_unit'>>(p: T): T => (p.by_weight ? { ...p, stock_unit: 'kg' } : p);

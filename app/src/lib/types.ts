@@ -23,7 +23,10 @@ export interface Settings {
 }
 export interface Shop { id: string; code: string; name: string; address: string; active: boolean }
 export interface Product {
-  id: string; sku: string; name: string; category: string; stock_unit: 'pcs' | 'set'; is_bundle: boolean;
+  /** stock_unit: 'kg' is shown for an item sold by weight (the server keeps 'pcs'; see asSold) */
+  id: string; sku: string; name: string; category: string; stock_unit: 'pcs' | 'set' | 'kg'; is_bundle: boolean;
+  /** sold by weight: its pc price is the price of 1 kg, and it is sold by the kg with up to 3 decimals */
+  by_weight?: boolean;
   per_carton: number; pieces_per_set: number; price_usd: number; half_dozen_usd: number; dozen_usd: number; carton_usd: number; piece_usd: number;
   reorder: number; wh_qty: number; active: boolean; archived_at?: string | null; barcode?: string | null; barcodes?: string[] | null;
 }

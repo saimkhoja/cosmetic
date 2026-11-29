@@ -335,6 +335,8 @@ button.catrow:hover,button.catrow.on{background:var(--blue-l)}
 .line .qty button{width:34px;height:34px;border-radius:10px;font-size:17px;background:var(--card)}
 .line .qty b{min-width:28px;font-size:17px}
 .line .qty .qin{width:48px;height:34px;font-size:17px;border-radius:10px}
+.qty .qin.kg{width:72px}
+.line .qty .qin.kg{width:64px;font-size:15px}
 .rm{justify-self:end;width:32px;height:32px;border-radius:10px;border:0;background:var(--bad-l);color:var(--bad);display:grid;place-items:center;font-size:17px}
 /* a narrow sale panel: each line on two rows (name and amount, then qty, price and remove) */
 @container (max-width:480px){

@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase, rows, rpc } from '../lib/supabase';
 import type { Category, Cost, Delivery, Grn, Invoice, Ledger, Product, Profile, Rank, SaleOrder, Settings, Shop, ShopReturn, PromoReport, StockArrival, StockRequest, StockRow, Supplier, SupplierReturn, SupplierReturnValue, Vendeur } from '../lib/types';
+import { asSold } from '../lib/units';
 import type { Report } from '../lib/print';
 
 /** Every row of a list, 1 000 at a time (the most the server sends at once). Pages are asked four at a time rather than
@@ -21,7 +22,7 @@ export async function all<T>(make: (from: number, to: number) => PromiseLike<{ d
 const BIG = { staleTime: 5 * 60_000, refetchOnWindowFocus: false } as const;
 export const useSettings = (enabled = true) => useQuery({ queryKey: ['settings'], enabled, queryFn: async () => rows<Settings>(await supabase.from('settings').select('*'))[0] });
 export const useShops = () => useQuery({ queryKey: ['shops'], queryFn: async () => rows<Shop>(await supabase.from('shops').select('*').order('name')) });
-export const useProducts = () => useQuery({ queryKey: ['products'], ...BIG, queryFn: () => all<Product>((a, b) => supabase.from('products').select('*').order('name').order('id').range(a, b)) });
+export const useProducts = () => useQuery({ queryKey: ['products'], ...BIG, queryFn: async () => (await all<Product>((a, b) => supabase.from('products').select('*').order('name').order('id').range(a, b))).map(asSold) });
 export const useCosts = (enabled: boolean) => useQuery({ queryKey: ['costs'], enabled, ...BIG, queryFn: () => all<Cost>((a, b) => supabase.from('product_costs').select('*').order('product_id').range(a, b)) });
 export const useStock = (shopId?: string | null) => useQuery({
   queryKey: ['stock', shopId ?? 'all'], staleTime: 60_000, refetchOnWindowFocus: false,

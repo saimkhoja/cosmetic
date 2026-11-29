@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { rpc, rows, supabase } from '../lib/supabase';
-import { CARTON_PARTS, cartPriced, cashNotes, hotSet, hotSort, overLimit, payment, takeLocal, totals, unitLabel, unitNote, unitsOf, usdNotes, type CartLine, type Disc, type PayIn } from '../lib/units';
+import { asSold, CARTON_PARTS, cartPriced, lineAmount, cashNotes, hotSet, hotSort, overLimit, payment, takeLocal, totals, unitLabel, unitNote, unitsOf, usdNotes, type CartLine, type Disc, type PayIn } from '../lib/units';
 import { catIcon, custName, findByCode } from '../lib/items';
 import { bookRate, dt, fCDF, fNum, fUSD, ld, roundedBy, tm, toCDF, today } from '../lib/format';
 import { orderRef, printHTML, receiptHTML, saleCopies } from '../lib/print';
@@ -53,7 +53,7 @@ export async function refreshSnapshot(shopId: string): Promise<Snapshot> {
   const keep = !!prev && prev.pv === pv && prev.products.length > 0 && Date.now() - (prev.full_at ?? 0) < 30 * 60_000;
   const [st, sh, pr, cats, ranks, stockRows] = await Promise.all([
     supabase.from('settings').select('*'), supabase.from('shops').select('*').eq('id', shopId),
-    keep ? Promise.resolve(prev!.products) : all<Product>((a, b) => supabase.from('products').select('*').eq('active', true).order('name').order('id').range(a, b)),
+    keep ? Promise.resolve(prev!.products) : all<Product>((a, b) => supabase.from('products').select('*').eq('active', true).order('name').order('id').range(a, b)).then((l) => l.map(asSold)),
     supabase.from('categories').select('id,name,seasonal,season_months').order('name'),
     rpc<Rank[]>('item_ranks', { p_shop: shopId }).catch(() => [] as Rank[]),
     all<Pick<StockRow, 'product_id' | 'qty' | 'open_pieces'>>((a, b) => supabase.from('shop_stock').select('product_id,qty,open_pieces').eq('shop_id', shopId).order('product_id').range(a, b)),
@@ -180,9 +180,11 @@ export default function Till() {
     if (!us.length) { toast(`${p.name} has no price yet`, 'warn'); return; }
     if (ui === undefined && us.length > 1) { setPick({ pid, k: null }); return; }
     const i = ui ?? 0;
-    // a new line goes at the bottom, as on the receipt; scanning it again adds 1 to its line
-    setCart((c) => { const l = c.find((x) => x.pid === pid && x.ui === i); return l ? c.map((x) => (x === l ? { ...x, qty: x.qty + 1 } : x)) : [...c, { pid, ui: i, qty: 1 }]; });
+    // a new line goes at the bottom, as on the receipt; scanning it again adds 1 to its line. An item sold by weight
+    // comes in at 1 kg and its weight box takes the cursor, to type the weight (scanning it again goes back to that box)
+    setCart((c) => { const l = c.find((x) => x.pid === pid && x.ui === i); return l ? (p.by_weight ? c : c.map((x) => (x === l ? { ...x, qty: x.qty + 1 } : x))) : [...c, { pid, ui: i, qty: 1 }]; });
     hi(keyOf({ pid, ui: i }));
+    if (p.by_weight) setTimeout(() => { const el = document.getElementById('q-' + keyOf({ pid, ui: i })) as HTMLInputElement | null; el?.focus(); el?.select(); }, 60);
     if (!us[i].piece && left(p) - us[i].mult < 0) toast(`${p.name}: selling on order, the shop is ${Math.abs(left(p) - us[i].mult)} short`, 'warn');
   };
   // a USB scanner types the barcode and presses Enter: the item goes into the sale as 1 pc (or 1 set)
@@ -250,7 +252,7 @@ export default function Till() {
     busy.current = true;
     try {
       const id = crypto.randomUUID(), t = new Date().toISOString(), no = await nextInvoiceNo(dev);
-      const items = priced.map((l) => ({ product_id: l.pid, name: l.p.name, unit: l.u.piece ? 'piece' : l.u.u, mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty, price: l.price, line: l.price * l.qty }));
+      const items = priced.map((l) => ({ product_id: l.pid, name: l.p.name, unit: l.u.piece ? 'piece' : l.u.u, mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty, price: l.price, line: lineAmount(l.price, l.qty) }));
       const inv: Invoice = { id, no, shop_id: shopId, cashier_id: profile!.id, cashier_name: profile!.name, t, rate, vat_rate: vat, gross: T.gross, disc_pct: T.pct, disc: T.disc, total: T.total, vat: T.vat, ht: T.ht,
         tendered: T.total, change: 0, copies: oneCopy ? 1 : 2, printed: oneCopy ? 1 : 2, items, edits: [], synced: false, customer, order_id: id, prepared_by_name: null };
       await outboxPut({ kind: 'order', id, t, shop_id: shopId, tries: 0, total: T.total, created_by: profile!.id,
@@ -278,7 +280,7 @@ export default function Till() {
       const tend = pay?.tendered ?? S.total, usd = pay && pay.paid_usd > 0 ? pay : null;
       if (tend < S.total) { toast(`Cash received is less than the total, ${fCDF(S.total)}`, 'warn'); return false; }
       const no = tillInv ? tillInv.invoice_no! : await nextInvoiceNo(dev), id = tillInv ? tillInv.id : crypto.randomUUID(), t = new Date().toISOString();
-      const items = pr.map((l) => ({ product_id: l.pid, name: l.p.name, unit: l.u.piece ? 'piece' : l.u.u, mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty, price: l.price, line: l.price * l.qty }));
+      const items = pr.map((l) => ({ product_id: l.pid, name: l.p.name, unit: l.u.piece ? 'piece' : l.u.u, mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty, price: l.price, line: lineAmount(l.price, l.qty) }));
       const inv: Invoice = { id, no, shop_id: shopId, cashier_id: profile!.id, cashier_name: profile!.name, t, rate, vat_rate: vat, gross: S.gross, disc_pct: S.pct, disc: S.disc, total: S.total, vat: S.vat, ht: S.ht, tendered: tend, change: tend - S.total, paid_usd: usd?.paid_usd ?? 0, paid_cdf: usd ? usd.paid_cdf : tend, change_usd: usd?.change_usd ?? 0, change_cdf: tend - S.total - Math.round((usd?.change_usd ?? 0) * (usd?.usd_rate ?? rate)), usd_rate: usd ? usd.usd_rate : null, copies: oneCopy ? 1 : 2, printed: oneCopy ? 1 : 2, items, edits: [], synced: false,
         customer: cust, order_id: order?.id ?? null, prepared_by_name: order?.created_by_name ?? null, revised_from: revised ? tillInv!.total ?? null : null };
       await outboxPut({ id, t, shop_id: shopId, tries: 0, invoice: inv, payload: { id, no, device_id: tillInv ? tillInv.device_id! : dev.id, cashier_id: profile!.id, t, rate, vat_rate: vat, ...(isAdmin ? (typeof disc === 'number' ? { disc_pct: disc } : { disc: S.disc }) : tillDisc(disc, S.disc)), tendered: tend, ...(usd ? { paid_usd: usd.paid_usd, paid_cdf: usd.paid_cdf, change_usd: usd.change_usd, usd_rate: usd.usd_rate } : {}), customer: cust, order_id: order?.id ?? null, items: items.map(({ product_id, unit, mult, piece, qty, price }) => ({ product_id, unit, mult, piece, qty, price })) } });
@@ -384,9 +386,9 @@ export default function Till() {
         <div key={k} id={'ln-' + k} className={`line ${on ? 'on' : ''} ${on && flash ? 'flash' : ''}`} onClick={() => { if (!on) setSel({ k, n: (sel?.n ?? 0) + 1 }); }}>
           <span className="no">{i + 1}</span>
           <div className="li"><div className="ln">{l.p.name}</div>{many || short || l.u.u !== 'pcs' ? <div className="lp">{many ? <button className="uchip" onClick={() => setPick({ pid: l.pid, k })} title="Change unit">{unitLabel(l.u)} <Icon n="edit" /></button> : l.u.u !== 'pcs' ? <span className="uchip">{unitLabel(l.u)}</span> : null}{short ? <span className="chip warn">on order</span> : null}</div> : null}</div>
-          <div className="qty"><button onClick={() => step(k, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox qty={l.qty} label={`Quantity of ${l.p.name}`} onSet={(n) => setQty(k, n)} onDone={() => scan.current?.focus()} /><button onClick={() => step(k, 1)} aria-label="One more"><Icon n="plus" /></button></div>
+          <div className="qty"><button onClick={() => step(k, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox id={'q-' + k} kg={!!l.p.by_weight} qty={l.qty} label={l.p.by_weight ? `Weight in kg of ${l.p.name}` : `Quantity of ${l.p.name}`} onSet={(n) => setQty(k, n)} onDone={() => scan.current?.focus()} /><button onClick={() => step(k, 1)} aria-label="One more"><Icon n="plus" /></button></div>
           <span className="lpr"><small>× </small>{fNum(l.price)}</span>
-          <b className="lt">{fNum(l.price * l.qty)}</b>
+          <b className="lt">{fNum(lineAmount(l.price, l.qty))}</b>
           <button className="rm" onClick={(e) => { e.stopPropagation(); guarded(`removed ${lineText(k)} from the sale`, () => remove(k)); }} title="Remove from the sale" aria-label="Remove item"><Icon n="x" /></button></div>); })
         : <Empty i={ready ? 'cart' : 'user'} t={ready ? (codes ? 'Scan or tap an item to add it' : 'Tap an item to add it') : 'Start with the customer name'} tall />}</div>
       <div className="totals">
@@ -614,7 +616,7 @@ function OrderEditor({ o, init, byId, snap, onClose, onReject, onApprove }: { o:
       <div className="tw"><table className="t"><thead><tr><th>Item</th><th>Unit</th><th className="r">Price</th><th style={{ width: 150 }}>Qty</th><th className="r">Line</th></tr></thead><tbody>
         {priced.map((l, i) => <tr key={l.pid + ':' + l.ui}><td><b>{l.p.name}</b><div className="code">{snap.stock[l.pid]?.qty ?? 0} in shop</div></td>
           <td><select className="input" style={{ minHeight: 40 }} value={l.ui} onChange={(e) => unit(i, Number(e.target.value))} aria-label="Unit">{unitsOf(l.p).map((u, k) => <option key={k} value={k}>{unitLabel(u)}</option>)}</select></td>
-          <td className="r">{fCDF(l.price)}</td><td><div className="qty"><button onClick={() => chg(i, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox qty={l.qty} label={`Quantity of ${l.p.name}`} onSet={(n) => setLines((c) => c.map((x, j) => (j === i ? { ...x, qty: n } : x)))} /><button onClick={() => chg(i, 1)} aria-label="One more"><Icon n="plus" /></button></div></td><td className="r"><b>{fCDF(l.price * l.qty)}</b></td></tr>)}
+          <td className="r">{fCDF(l.price)}</td><td><div className="qty"><button onClick={() => chg(i, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox kg={!!l.p.by_weight} qty={l.qty} label={l.p.by_weight ? `Weight in kg of ${l.p.name}` : `Quantity of ${l.p.name}`} onSet={(n) => setLines((c) => c.map((x, j) => (j === i ? { ...x, qty: n } : x)))} /><button onClick={() => chg(i, 1)} aria-label="One more"><Icon n="plus" /></button></div></td><td className="r"><b>{fCDF(lineAmount(l.price, l.qty))}</b></td></tr>)}
       </tbody></table></div>
       <div className="search" style={{ maxWidth: 'none', margin: '12px 0 6px' }}><Icon n="search" /><input placeholder="Add an item" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       {found.length ? <div className="mchips">{found.map((p) => <button key={p.id} className="chip" onClick={() => add(p)}>+ {p.name}</button>)}</div> : null}
