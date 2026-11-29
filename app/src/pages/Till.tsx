@@ -35,7 +35,7 @@ const quotedPrices = (lines: Priced[], o: SaleOrder | null | undefined) => {
   const q = new Map((o?.items ?? []).filter((i) => i.price).map((i) => [unitKey(i), i.price!]));
   return q.size ? lines.map((l) => { const p = q.get(unitKey(asItem(l))); return p ? { ...l, price: p } : l; }) : lines;
 };
-/** The discount the till operator gave on the invoice printed for an order (with the Discount passcode). */
+/** The discount the till operator gave on the invoice printed for an order (with the Till passcode). */
 const orderDisc = (o: SaleOrder): Disc => (o.disc ? { amount: o.disc } : 0);
 /** The shop admin changed the invoice printed at the till: other items, quantities, units or prices, or another discount. */
 const changedFrom = (o: SaleOrder, lines: Priced[], disc: number) => {
@@ -82,6 +82,8 @@ export default function Till() {
   const [cart, setCart] = useState<CartLine[]>([]), [dp, setDp] = useState<Disc>(0), [cat, setCat] = useState('All'), [q, setQ] = useState('');
   const [customer, setCustomer] = useState(''), [custDraft, setCustDraft] = useState(''), [editing, setEditing] = useState<SaleOrder | null>(null), [tickets, setTickets] = useState(false);
   const [pick, setPick] = useState<{ pid: string; k: string | null } | null>(null), [check, setCheck] = useState(false), [disc, setDisc] = useState(false), [tok, setTok] = useState<string | null>(null), [askCode, setAskCode] = useState(false), [reject, setReject] = useState<SaleOrder | null>(null);
+  // with the Till passcode switch on, a till operator's removing an item, lowering a quantity or clearing the sale waits for the passcode
+  const [guard, setGuard] = useState<{ what: string; go: () => void } | null>(null);
   const [last, setLast] = useState<Invoice | null>(null), [view, setView] = useState<Invoice | null>(null), [outbox, setOutbox] = useState<OutboxEntry[]>([]), [flash, setFlash] = useState(false);
   // promo items given free with this cash sale (Shop Admin, with the switch on): sent just after the sale, not invoiced
   const [promoLn, setPromoLn] = useState<Record<string, string>>({}), [promoPick, setPromoPick] = useState(false);
@@ -145,6 +147,10 @@ export default function Till() {
   const rate = snap?.settings.rate ?? 0, vat = snap?.settings.vat ?? 0;
   const priced = useMemo(() => cartPriced(cart.filter((l) => byId.has(l.pid)), byId, rate), [cart, byId, rate]);
   const T = totals(priced, dp, vat);
+  // the Till passcode (Settings): a till operator needs it for a discount and to take anything off a sale
+  const locked = !isAdmin && !!snap?.settings.features?.till_passcode;
+  const guarded = (what: string, go: () => void) => { if (locked) setGuard({ what, go }); else go(); };
+  const lineText = (k: string, n?: number) => { const l = priced.find((x) => keyOf(x) === k); return l ? `${n ?? l.qty} ${unitLabel(l.u)} ${l.p.name}` : 'an item'; };
   const cartBase = (pid: string) => priced.filter((l) => l.pid === pid).reduce((s, l) => s + (l.u.piece ? 0 : l.u.mult * l.qty), 0);
   const left = (p: Product) => (snap?.stock[p.id]?.qty ?? 0) - cartBase(p.id);
   const used = new Set((snap?.products ?? []).map((p) => p.category));
@@ -194,11 +200,15 @@ export default function Till() {
   };
   const step = (k: string, d: number) => {
     const l = cart.find((x) => keyOf(x) === k); if (!l) return;
-    if (l.qty + d <= 0) { remove(k); return; }
-    setCart((c) => c.map((x) => (keyOf(x) === k ? { ...x, qty: x.qty + d } : x))); hi(k);
+    if (l.qty + d <= 0) { guarded(`removed ${lineText(k)} from the sale`, () => remove(k)); return; }
+    const go = () => { setCart((c) => c.map((x) => (keyOf(x) === k ? { ...x, qty: x.qty + d } : x))); hi(k); };
+    if (d < 0) guarded(`lowered ${lineText(k)} to ${l.qty + d}`, go); else go();
   };
   // a quantity typed in the line's box, for an item bought many at a time
-  const setQty = (k: string, n: number) => { setCart((c) => c.map((x) => (keyOf(x) === k ? { ...x, qty: n } : x))); hi(k); };
+  const setQty = (k: string, n: number) => {
+    const l = cart.find((x) => keyOf(x) === k), go = () => { setCart((c) => c.map((x) => (keyOf(x) === k ? { ...x, qty: n } : x))); hi(k); };
+    if (l && n < l.qty) guarded(`lowered ${lineText(k)} to ${n}`, go); else go();
+  };
   const setUnit = (k: string, ui: number) => {
     const l = cart.find((x) => keyOf(x) === k); if (!l || l.ui === ui) return;
     const nk = keyOf({ pid: l.pid, ui });
@@ -229,7 +239,7 @@ export default function Till() {
   const cashPromoOn = isAdmin && !!snap?.settings.features?.cash_promo;
   // a dollar at the till is worth the internal rate, not the sales rate the goods are priced at
   const usdRate = snap ? bookRate(snap.settings) : 0;
-  // a till operator's discount goes with the token of their Discount passcode entry; no discount, nothing is sent
+  // a till operator's discount goes with the token of their Till passcode entry; no discount, nothing is sent
   const tillDisc = (d: Disc, amount: number) => (amount > 0 ? { ...(typeof d === 'number' ? { disc_pct: d } : { disc: amount }), discount_token: tok ?? undefined } : {});
   // till operator: the invoice prints here (customer and shop copies) and goes to the shop admin with the order;
   // nothing is sold and no stock moves until the shop admin approves it, which prints nothing unless it is changed
@@ -325,7 +335,7 @@ export default function Till() {
     toast(`Sale for ${custName(x.customer)} back on the till${swap ? `; the sale for ${custName(customer)} is parked` : ''}`);
     setTimeout(() => scan.current?.focus(), 50);
   };
-  const unpark = (x: Parked) => { if (confirm(`Delete the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}? Nothing was sold.`)) saveParked(parked.filter((y) => y.id !== x.id)); };
+  const unpark = (x: Parked) => { if (confirm(`Delete the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}? Nothing was sold.`)) guarded(`deleted the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}`, () => saveParked(parked.filter((y) => y.id !== x.id))); };
   const approve = async (o: SaleOrder) => {
     const { lines, missing } = orderLines(o);
     if (missing.length) { toast(`Open the order with Edit: ${missing.join(', ')} can no longer be sold this way`, 'warn'); setEditing(o); return; }
@@ -368,7 +378,7 @@ export default function Till() {
       <div className="cart-h"><b><Icon n="cart" /> {sells ? 'Current sale' : 'New order'}</b><span className="chip">{T.count} {T.count === 1 ? 'item' : 'items'}</span>
         {parked.length ? <button id="parked" className="btn sm ghost" onClick={() => setShowParked(true)} title="Sales put aside on this till"><Icon n="pause" /><span className="lbl">Parked</span><em className="badge">{parked.length}</em></button> : null}
         {sells && last ? <button className="btn sm" onClick={() => setView(last)} title={`Last sale ${last.no}, ${fCDF(last.total)}`} aria-label="Last sale"><Icon n="receipt" /><span className="lbl">Last sale</span></button> : null}
-        {cart.length || customer ? <button className="iconbtn dark" onClick={resetSale} title="Clear" aria-label="Clear sale"><Icon n="trash" /></button> : null}</div>
+        {cart.length || customer ? <button className="iconbtn dark" onClick={() => (cart.length ? guarded(`cleared the sale for ${custName(customer)}: ${T.count} ${T.count === 1 ? 'item' : 'items'}, ${fCDF(T.total)}`, resetSale) : resetSale())} title="Clear" aria-label="Clear sale"><Icon n="trash" /></button> : null}</div>
       {priced.length ? <div className="lhead" aria-hidden="true"><span>#</span><span>Item</span><span className="c">Qty</span><span className="r">Price</span><span className="r">Amount</span><span /></div> : null}
       <div className="lines">{priced.length ? priced.map((l, i) => { const k = keyOf(l), on = sel?.k === k, short = !l.u.piece && st(l.p).qty - cartBase(l.pid) < 0, many = unitsOf(l.p).length > 1; return (
         <div key={k} id={'ln-' + k} className={`line ${on ? 'on' : ''} ${on && flash ? 'flash' : ''}`} onClick={() => { if (!on) setSel({ k, n: (sel?.n ?? 0) + 1 }); }}>
@@ -377,7 +387,7 @@ export default function Till() {
           <div className="qty"><button onClick={() => step(k, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox qty={l.qty} label={`Quantity of ${l.p.name}`} onSet={(n) => setQty(k, n)} onDone={() => scan.current?.focus()} /><button onClick={() => step(k, 1)} aria-label="One more"><Icon n="plus" /></button></div>
           <span className="lpr"><small>× </small>{fNum(l.price)}</span>
           <b className="lt">{fNum(l.price * l.qty)}</b>
-          <button className="rm" onClick={(e) => { e.stopPropagation(); remove(k); }} title="Remove from the sale" aria-label="Remove item"><Icon n="x" /></button></div>); })
+          <button className="rm" onClick={(e) => { e.stopPropagation(); guarded(`removed ${lineText(k)} from the sale`, () => remove(k)); }} title="Remove from the sale" aria-label="Remove item"><Icon n="x" /></button></div>); })
         : <Empty i={ready ? 'cart' : 'user'} t={ready ? (codes ? 'Scan or tap an item to add it' : 'Tap an item to add it') : 'Start with the customer name'} tall />}</div>
       <div className="totals">
         <div className="tsum"><div className="sumrows"><div className="row"><span>Subtotal</span><span>{fCDF(T.gross)}</span></div>
@@ -387,8 +397,8 @@ export default function Till() {
         {cashPromoOn && sells ? <button type="button" id="promobtn" className={`btn sm full ${promoLines(promoLn).length ? 'primary' : 'ghost'}`} style={{ marginBottom: 8 }} onClick={() => setPromoPick(true)} disabled={!priced.length}>
           <Icon n="gift" /> {promoLines(promoLn).length ? `Promo items: ${promoLines(promoLn).reduce((a, l) => a + l.qty, 0)} pcs, free with this sale` : 'Add promo items, free with this sale'}</button> : null}
         <div className="cact three">
-          {/* the till operator's Discount button is locked: it opens with the Discount passcode from the Admin, once per invoice */}
-          {<button id="discbtn" className={`btn ${T.disc ? 'primary' : ''}`} onClick={() => (isAdmin || tok ? setDisc(true) : setAskCode(true))} disabled={!cart.length} title={isAdmin || tok ? 'Discount on this invoice, as a percentage or an amount' : 'Discount on this invoice: locked, it opens with the Discount passcode'} aria-label="Discount on this invoice"><Icon n={isAdmin || tok ? 'tag' : 'lock'} /><span>{T.disc ? (typeof dp === 'number' ? `${dp}%` : fNum(T.disc)) : 'Discount'}</span></button>}
+          {/* with the Till passcode switch on, the till operator's Discount button is locked: it opens with the Till passcode from the Admin, once per invoice */}
+          {<button id="discbtn" className={`btn ${T.disc ? 'primary' : ''}`} onClick={() => (!locked || tok ? setDisc(true) : setAskCode(true))} disabled={!cart.length} title={!locked || tok ? 'Discount on this invoice, as a percentage or an amount' : 'Discount on this invoice: locked, it opens with the Till passcode'} aria-label="Discount on this invoice"><Icon n={!locked || tok ? 'tag' : 'lock'} /><span>{T.disc ? (typeof dp === 'number' ? `${dp}%` : fNum(T.disc)) : 'Discount'}</span></button>}
           <button id="park" className="btn" onClick={park} disabled={!priced.length} title="Put this sale aside and serve the next customer"><Icon n="pause" /><span>Park sale</span></button>
           {sells
             ? <button id="paybtn" className="paybtn cash" onClick={pay} disabled={!priced.length || !ready}><Icon n="cash" /> {cashStep ? 'Take payment' : 'Take cash and print'}</button>
@@ -440,6 +450,7 @@ export default function Till() {
           {p.is_bundle ? <Note i="tag">The piece price is the last price set by the Admin. It cannot be changed at the shop.</Note> : null}
         </Modal>); })() : null}
       {check ? <PriceCheck products={snap.products} stock={snap.stock} rate={rate} onClose={() => setCheck(false)} /> : null}
+      {guard ? <TillPassModal what={guard.what} onOk={() => { const g = guard; setGuard(null); g.go(); scan.current?.focus(); }} onClose={() => setGuard(null)} /> : null}
       {askCode ? <DiscCodeModal onOpen={(t) => { setTok(t); setAskCode(false); setDisc(true); }} onClose={() => setAskCode(false)} /> : null}
       {disc ? <DiscModal v={dp} gross={T.gross} onApply={(v) => { setDp(v); setDisc(false); }} onClose={() => setDisc(false)} /> : null}
       {reject ? <RejectModal o={reject} onClose={() => setReject(null)} onDone={() => { if (editing?.id === reject.id) setEditing(null); setReject(null); void orders.refetch(); }} /> : null}
@@ -531,7 +542,30 @@ function ParkedModal({ list, onResume, onDelete, onClose }: { list: Parked[]; on
 }
 /** The change as given: Francs, or whole dollars plus Francs. */
 const changeText = (inv: Invoice) => (inv.change_usd ? `$${inv.change_usd} + ${fCDF(inv.change_cdf ?? 0)}` : fCDF(inv.change));
-/** The till operator types the Discount passcode the Admin gave; a right one unlocks the discount for this invoice. */
+/** With the Till passcode switch on, a till operator types or scans the Till passcode the Admin gave them to take
+ *  something off a sale (remove a line, lower a quantity, clear the sale, delete a parked sale); the server checks it
+ *  and writes what was done in the activity log. It needs the connection. */
+function TillPassModal({ what, onOk, onClose }: { what: string; onOk: () => void; onClose: () => void }) {
+  const a = useAction(), [code, setCode] = useState('');
+  const go = () => a.run(async () => {
+    if (!code.trim()) throw new Error('Type or scan the Till passcode');
+    if (!navigator.onLine) throw new Error('No internet: the passcode cannot be checked. Ask the Shop Admin, or try again when the connection is back');
+    const r = await rpc<{ ok: boolean; error?: string }>('till_passcode', { p_code: code, p_what: what });
+    setCode('');
+    if (!r.ok) throw new Error(r.error ?? 'Wrong passcode');
+    onOk();
+  });
+  return (
+    <Modal title="Till passcode" icon="lock" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="tpassbtn" disabled={a.busy} onClick={() => void go()}><Icon n="unlock" /> Confirm</button></>}>
+      <p style={{ marginTop: 0 }}>To go on, type or scan your Till passcode: <b>{what.charAt(0).toUpperCase() + what.slice(1)}</b>.</p>
+      <div className="field"><label htmlFor="tpass">Till passcode</label><input id="tpass" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code}
+        onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void go(); } }} autoFocus /></div>
+      <div className="lerr">{a.err}</div>
+      <Note i="shield">It goes in the activity log. A barcode scanner can scan a passcode printed as a barcode.</Note>
+    </Modal>
+  );
+}
+/** The till operator types the Till passcode the Admin gave; a right one unlocks the discount for this invoice. */
 function DiscCodeModal({ onOpen, onClose }: { onOpen: (token: string) => void; onClose: () => void }) {
   const a = useAction(), [code, setCode] = useState('');
   const go = () => a.run(async () => {
@@ -543,7 +577,7 @@ function DiscCodeModal({ onOpen, onClose }: { onOpen: (token: string) => void; o
   });
   return (
     <Modal title="Discount is locked" icon="lock" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="dcodebtn" disabled={a.busy} onClick={() => void go()}><Icon n="unlock" /> Open discount</button></>}>
-      <div className="field"><label htmlFor="dcode">Discount passcode</label><input id="dcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') void go(); }} autoFocus /></div>
+      <div className="field"><label htmlFor="dcode">Till passcode</label><input id="dcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') void go(); }} autoFocus /></div>
       <div className="lerr">{a.err}</div>
       <Note i="shield">One passcode entry covers this invoice. It needs the connection.</Note>
     </Modal>
@@ -574,7 +608,7 @@ function OrderEditor({ o, init, byId, snap, onClose, onReject, onApprove }: { o:
     <Modal title={`${ref} for ${custName(o.customer)}`} icon="receipt" wide onClose={onClose} foot={<><button className="btn danger" onClick={onReject}><Icon n="x" /> Reject</button><span className="sp" /><button className="btn" onClick={onClose}>Close</button>
       <button className="btn primary" id="oapprove" disabled={!priced.length || busy || !!problem} onClick={() => { setBusy(true); void onApprove(lines, dp).finally(() => setBusy(false)); }}><Icon n={prints ? 'printer' : 'check'} /> {prints ? 'Approve and print' : 'Approve'} {fCDF(T.total)}</button></>}>
       <p>{o.invoice_no
-        ? <>Invoice {o.invoice_no}, printed at the till by {o.created_by_name} at {tm(o.created_at)}. Approved as it is, the sale is complete and nothing prints. {o.disc ? <b>The till operator gave a discount of {fCDF(o.disc)} with the Discount passcode. </b> : null}If you change quantities or units, add or remove items or change the discount, the corrected invoice prints here with the same number and the copy printed at the till is void. The stock goes down on approval.</>
+        ? <>Invoice {o.invoice_no}, printed at the till by {o.created_by_name} at {tm(o.created_at)}. Approved as it is, the sale is complete and nothing prints. {o.disc ? <b>The till operator gave a discount of {fCDF(o.disc)} with the Till passcode. </b> : null}If you change quantities or units, add or remove items or change the discount, the corrected invoice prints here with the same number and the copy printed at the till is void. The stock goes down on approval.</>
         : <>Order {orderRef(o.id)}, prepared by {o.created_by_name} at {tm(o.created_at)}. Change quantities or units, add or remove items, then approve: the invoice prints here and the stock goes down.</>}</p>
       {init.missing.length ? <Note i="alert" warn>Not added: {init.missing.join(', ')}. The unit or item is no longer sold.</Note> : null}
       <div className="tw"><table className="t"><thead><tr><th>Item</th><th>Unit</th><th className="r">Price</th><th style={{ width: 150 }}>Qty</th><th className="r">Line</th></tr></thead><tbody>

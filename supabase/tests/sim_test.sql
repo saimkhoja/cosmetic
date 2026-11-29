@@ -549,7 +549,7 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
 reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000d');
@@ -568,11 +568,11 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings)));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false}'::jsonb,
   'saving settings without the switches leaves them as they were, so an older app cannot turn one off');
 -- sending a switch as off does turn it off
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":false,"barcode":false}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false}'::jsonb,
   'and sending it as off does turn it off');
 reset role;
 
@@ -584,7 +584,7 @@ select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"GOM-T1-00
 reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
-select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"till_sells":true}'::jsonb));
+select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"till_sells":true,"till_passcode":true}'::jsonb));
 reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000d');
@@ -593,7 +593,7 @@ select t.put('inv10', gen_random_uuid()::text);
 select t.ok((public.submit_invoice(jsonb_build_object('id', t.get('inv10'), 'no', 'GOM-T1-000060', 'device_id', t.get('dev1'), 'rate', 2850, 'vat_rate', 16, 'customer', 'Maman Rose',
   'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'mult', 1, 'qty', 1, 'price', t.get('lot_price')::bigint))))->>'status') = 'ok', 'the till operator sells directly when the switch is on');
 select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"GOM-T1-000061","device_id":"%s","customer":"A","disc_pct":10,"rate":2850,"vat_rate":16,"items":[{"product_id":"%s","mult":1,"qty":1,"price":%s}]}')$$, gen_random_uuid(), t.get('dev1'), t.get('lotion'), t.get('lot_price')),
-  'discount', 'a till operator gives no discount');
+  'discount', 'a till operator gives no discount (with the Till passcode switch on, none without the passcode)');
 select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"GOM-T1-000062","device_id":"%s","customer":"A","order_id":"%s","rate":2850,"vat_rate":16,"items":[{"product_id":"%s","mult":1,"qty":1,"price":%s}]}')$$, gen_random_uuid(), t.get('dev1'), t.get('ord2'), t.get('lotion'), t.get('lot_price')),
   'approves orders', 'a till operator does not approve orders');
 reset role;
@@ -986,7 +986,7 @@ select t.fails($$select public.set_passcode('00000000-0000-0000-0000-00000000000
 select t.ok((public.open_invoices('1234')->>'error') ilike '%Ask the Admin%', 'with no passcode set the Invoices tab stays locked');
 select t.ok((public.day_end_report(current_date, '1234')->>'error') ilike '%Ask the Admin%', 'and so does the shift end report');
 select t.as('00000000-0000-0000-0000-00000000000a');
-select t.fails($$select public.set_passcode('00000000-0000-0000-0000-00000000000c', 'invoices', '12a')$$, '4 to 12 digits', 'a passcode is 4 to 12 digits');
+select t.fails($$select public.set_passcode('00000000-0000-0000-0000-00000000000c', 'invoices', '12a')$$, '4 to 15 digits', 'a passcode is 4 to 15 digits');
 select t.fails($$select public.set_passcode('00000000-0000-0000-0000-00000000000d', 'invoices', '1234')$$, 'Shop Admin', 'passcodes are for Shop Admin logins');
 select public.set_passcode('00000000-0000-0000-0000-00000000000c', 'invoices', '4821'), public.set_passcode('00000000-0000-0000-0000-00000000000c', 'day_end', '7735');
 select t.ok((select count(*) from shop_passcodes where user_id = '00000000-0000-0000-0000-00000000000c') = 2, 'the Admin sees which passcodes are set');
@@ -1043,6 +1043,8 @@ select t.ok((public.day_end_report(current_date, '990011')->>'error') ilike '%As
 reset role;
 
 -- ===== a till operator gives a discount with the Discount passcode from the Admin =====
+-- (with the Till passcode switch on, as on installations that use it)
+update settings set features = features || '{"till_passcode": true}' where id = 1;
 select t.put('dno1', (select 'GOM-' || code || '-' || lpad((last_seq + 1)::text, 6, '0') from devices where id = t.get('dev1')::uuid));
 select t.put('dno2', (select 'GOM-' || code || '-' || lpad((last_seq + 2)::text, 6, '0') from devices where id = t.get('dev1')::uuid));
 select t.put('dno3', (select 'GOM-' || code || '-' || lpad((last_seq + 3)::text, 6, '0') from devices where id = t.get('dev1')::uuid));
@@ -1059,8 +1061,8 @@ select t.fails($$select public.set_passcode('00000000-0000-0000-0000-00000000000
 select t.fails($$select public.set_passcode('00000000-0000-0000-0000-00000000000d', 'invoices', '1234')$$, 'Shop Admin', 'the other passcodes stay for Shop Admins');
 select t.as('00000000-0000-0000-0000-00000000000d');
 select t.ok((public.open_discount('5566')->>'error') ilike '%Ask the Admin%', 'with no Discount passcode set the discount stays locked');
-select t.fails(format($$select public.submit_order(t.dord('%s', '%s', '{"disc_pct": 10}'))$$, t.get('dord1'), t.get('dno1')), 'Discount passcode', 'a till operator cannot discount an order without the passcode');
-select t.fails(format($$select public.submit_order(t.dord('%s', '%s', '{"disc_pct": 10, "discount_token": "11111111-1111-1111-1111-111111111111"}'))$$, t.get('dord1'), t.get('dno1')), 'Discount passcode', 'nor with a made up token');
+select t.fails(format($$select public.submit_order(t.dord('%s', '%s', '{"disc_pct": 10}'))$$, t.get('dord1'), t.get('dno1')), 'Till passcode', 'a till operator cannot discount an order without the passcode');
+select t.fails(format($$select public.submit_order(t.dord('%s', '%s', '{"disc_pct": 10, "discount_token": "11111111-1111-1111-1111-111111111111"}'))$$, t.get('dord1'), t.get('dno1')), 'Till passcode', 'nor with a made up token');
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.set_passcode('00000000-0000-0000-0000-00000000000d', 'discount', '5566');
 select t.as('00000000-0000-0000-0000-00000000000d');
@@ -1071,7 +1073,7 @@ select t.fails(format($$select public.submit_order(t.dord('%s', '%s', '{"disc_pc
 select public.submit_order(t.dord(t.get('dord1'), t.get('dno1'), jsonb_build_object('disc_pct', 10, 'discount_token', t.get('dtok'))));
 select t.ok((select disc || '/' || total from sale_orders where id = t.get('dord1')::uuid) = '5130/46170', 'the order keeps the discount printed at the till: 10% of 51 300');
 select t.ok((public.submit_order(t.dord(t.get('dord1'), t.get('dno1'), jsonb_build_object('disc_pct', 10, 'discount_token', t.get('dtok'))))->>'status') = 'duplicate', 'an order sent twice is saved once');
-select t.fails(format($$select public.submit_order(t.dord('%s', '%s', '{"disc": 5000, "discount_token": "%s"}'))$$, t.get('dord2'), t.get('dno2'), t.get('dtok')), 'Discount passcode', 'one passcode entry covers one invoice');
+select t.fails(format($$select public.submit_order(t.dord('%s', '%s', '{"disc": 5000, "discount_token": "%s"}'))$$, t.get('dord2'), t.get('dno2'), t.get('dtok')), 'Till passcode', 'one passcode entry covers one invoice');
 select t.put('dtok2', public.open_discount('5566')->>'token');
 select public.submit_order(t.dord(t.get('dord2'), t.get('dno2'), jsonb_build_object('disc', 5000, 'discount_token', t.get('dtok2'))));
 select t.ok((select disc || '/' || total from sale_orders where id = t.get('dord2')::uuid) = '5000/46300', 'a discount as an amount in CDF');
@@ -1086,8 +1088,8 @@ reset role;
 update settings set features = features || '{"till_sells": true}' where id = 1;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000d');
-select t.fails(format($$select public.submit_invoice(t.dord('%s', '%s', '{"disc_pct": 5}'))$$, t.get('dinv'), t.get('dno3')), 'Discount passcode', 'a till operator selling directly cannot discount without the passcode');
-select t.fails(format($$select public.submit_invoice(t.dord('%s', '%s', '{"disc_pct": 5, "discount_token": "%s"}'))$$, t.get('dinv'), t.get('dno3'), t.get('dtok')), 'Discount passcode', 'nor with a token already used');
+select t.fails(format($$select public.submit_invoice(t.dord('%s', '%s', '{"disc_pct": 5}'))$$, t.get('dinv'), t.get('dno3')), 'Till passcode', 'a till operator selling directly cannot discount without the passcode');
+select t.fails(format($$select public.submit_invoice(t.dord('%s', '%s', '{"disc_pct": 5, "discount_token": "%s"}'))$$, t.get('dinv'), t.get('dno3'), t.get('dtok')), 'Till passcode', 'nor with a token already used');
 select t.ok((public.submit_invoice(t.dord(gen_random_uuid()::text, t.get('dno3'), '{}'))->>'status') = 'ok', 'without a discount the till operator sells as before');
 select t.put('dtok3', public.open_discount('5566')->>'token');
 select t.ok((public.submit_invoice(t.dord(t.get('dinv'), t.get('dno4'), jsonb_build_object('disc_pct', 5, 'discount_token', t.get('dtok3'))))->>'total')::bigint = 51300 - 2570, 'with the passcode the till operator sells with a discount: 5% of 51 300, rounded to 10');
@@ -1095,10 +1097,46 @@ select t.ok((public.submit_invoice(t.dord(t.get('dinv'), t.get('dno4'), jsonb_bu
 select t.as('00000000-0000-0000-0000-00000000000c');
 select t.fails($$select public.open_discount('5566')$$, 'permission', 'the Discount passcode is the till operator''s');
 select t.as('00000000-0000-0000-0000-00000000000a');
-select t.ok(exists (select 1 from audit_log where action like '%discount%with the passcode%') and exists (select 1 from audit_log where action = 'Discount passcode set for till.gombe'), 'discounts given with the passcode are in the activity log');
+select t.ok(exists (select 1 from audit_log where action like '%discount%with the passcode%') and exists (select 1 from audit_log where action = 'Till passcode set for till.gombe'), 'discounts given with the passcode are in the activity log');
 reset role;
 update settings set features = features - 'till_sells' where id = 1;
 select t.ok(t.unbalanced() = 0, 'the books still balance');
+
+-- ===== the Till passcode also guards removing items; the switch off, till operators discount and remove freely =====
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.ok((public.till_passcode('0000', 'removed 1 pcs Shampoo')->>'error') = 'Wrong passcode', 'with the switch on, removing an item needs the right Till passcode');
+select t.ok((public.till_passcode('5566', 'removed 1 pcs Shampoo from the sale')->>'ok')::boolean, 'the right Till passcode lets the till operator remove it');
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails($$select public.till_passcode('5566', 'x')$$, 'permission', 'the Till passcode check is for till operators');
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.ok(exists (select 1 from audit_log where action = 'At the till, with the Till passcode: removed 1 pcs Shampoo from the sale'), 'what was removed is in the activity log');
+select public.set_passcode('00000000-0000-0000-0000-00000000000d', 'discount', '123456789012345');
+select t.fails($$select public.set_passcode('00000000-0000-0000-0000-00000000000d', 'discount', '1234567890123456')$$, '4 to 15 digits', 'a passcode is 15 digits at most');
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.ok((public.till_passcode('123456789012345', 'cleared the sale')->>'ok')::boolean, 'a passcode of 15 digits works, as when it is scanned from a barcode');
+reset role;
+update settings set features = features || '{"till_passcode": false}' where id = 1;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.ok((public.till_passcode('', 'removed 1 pcs Shampoo')->>'ok')::boolean, 'with the switch off, no passcode is asked');
+select t.ok((public.submit_order(t.dord(gen_random_uuid()::text, (select 'GOM-' || code || '-' || lpad((last_seq + 1)::text, 6, '0') from devices where id = t.get('dev1')::uuid), '{"disc_pct": 10}'))->>'status') = 'ok',
+  'with the switch off, a till operator gives a discount without the passcode');
+-- tills with names
+select t.as('00000000-0000-0000-0000-00000000000c');
+select public.name_till(t.get('dev1')::uuid, '  Entrance till ');
+select t.ok((select name from devices where id = t.get('dev1')::uuid) = 'Entrance till', 'the Shop Admin names a till of their shop');
+select t.fails(format($$select public.name_till('%s', '%s')$$, t.get('dev1'), repeat('x', 31)), '30 characters', 'a till name is 30 characters at most');
+select t.as('00000000-0000-0000-0000-00000000000e');
+select t.fails(format($$select public.name_till('%s', 'Mine')$$, t.get('dev1')), 'Till not found', 'a Shop Admin names only the tills of their own shop');
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.fails(format($$select public.name_till('%s', 'Mine')$$, t.get('dev1')), 'permission', 'a till operator does not name tills');
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.name_till(t.get('dev1')::uuid, '');
+select t.ok((select name from devices where id = t.get('dev1')::uuid) is null and exists (select 1 from audit_log where action like 'Till % of SIM Gombe named "Entrance till"'),
+  'the Admin can take a name away; naming is in the activity log');
+reset role;
+update settings set features = features - 'till_passcode' where id = 1;
 
 -- ===== shift end reports: a printed shift closes, the next one starts fresh; combined or per till =====
 set role authenticated;

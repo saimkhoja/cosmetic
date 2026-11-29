@@ -5,6 +5,8 @@ export interface Company { name?: string; address?: string; phone?: string; emai
 export interface Features { customer_optional?: boolean; barcode?: boolean; till_sells?: boolean; cash_change?: boolean; usd_pay?: boolean; one_copy?: boolean;
   /** the business has no central store: goods from a supplier go straight into a shop */
   no_warehouse?: boolean;
+  /** a till operator needs the Till passcode for a discount and to remove an item, lower a quantity or clear a sale */
+  till_passcode?: boolean;
   /** the shop admin keeps vendeurs: goods on credit, their payments, promo items and the monthly promo report */
   vendeurs?: boolean;
   /** the shop admin gives promo items free with cash sales (not invoiced); they add up in the monthly promo report */
@@ -105,7 +107,7 @@ export interface SaleOrder {
   created_by: string; created_by_name: string; created_at: string; reviewed_by_name: string | null; reviewed_at: string | null; reason: string | null; invoice_id: string | null;
   /** the invoice the till operator printed when sending it (orders from tills with the old app have none) */
   invoice_no?: string | null; device_id?: string | null; rate?: number | null; vat_rate?: number | null; total?: number | null;
-  /** the discount (CDF) the till operator gave on that invoice, with the Discount passcode */
+  /** the discount (CDF) the till operator gave on that invoice, with the Till passcode */
   disc?: number | null;
 }
 export interface Category { id: string; name: string; seasonal: boolean; season_months: number[] }

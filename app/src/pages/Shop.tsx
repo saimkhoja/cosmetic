@@ -106,7 +106,7 @@ export function Invoices() {
       <div className="card" id="invlock" style={{ maxWidth: 460 }}>
         <h3><Icon n="lock" /> Invoices are locked</h3>
         <form onSubmit={(e) => { e.preventDefault(); void go(); }}>
-          <div className="field"><label htmlFor="pcode">Passcode</label><input id="pcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} autoFocus /></div>
+          <div className="field"><label htmlFor="pcode">Passcode</label><input id="pcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} autoFocus /></div>
           <div className="lerr">{a.err}</div>
           <button className="btn primary" id="pcodebtn" disabled={a.busy}><Icon n="unlock" /> Open invoices</button>
         </form>
