@@ -178,6 +178,9 @@ export interface Report {
   invoices: { id: string; no: string; t: string; shop_id: string; cashier_name: string; customer?: string; items: number; disc: number; total: number; edited: boolean }[];
   /** true when sales were left out to keep the figures under the shop's daily limit (the Shop Admin only) */
   capped?: boolean;
+  /** cash sales and credit sales to vendeurs apart (credit in USD as the vendeurs owe it), and each vendeur's */
+  cash?: { n: number; total: number; usd: number }; credit?: { n: number; total: number; usd: number };
+  by_vendeur?: { name: string; n: number; total: number; usd: number }[];
   /** sales of each category, biggest first, with its items (missing before migration 21) */
   by_category?: CategorySales[];
 }

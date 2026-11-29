@@ -549,7 +549,7 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
 reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000d');
@@ -568,11 +568,11 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings)));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false}'::jsonb,
   'saving settings without the switches leaves them as they were, so an older app cannot turn one off');
 -- sending a switch as off does turn it off
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":false,"barcode":false}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false}'::jsonb,
   'and sending it as off does turn it off');
 reset role;
 
@@ -1737,6 +1737,32 @@ select t.ok((select l.amount from voucher_lines l join vouchers v on v.id = l.vo
     where v.source_type = 'invoice' and v.source_id = t.get('vsi1')::uuid and a.vendeur_id = t.get('v_sale')::uuid and l.side = 'Dr' and l.currency = 'USD') = 46.56
   and t.unbalanced() = 0, 'in the books the vendeur owes $46.56 and the books balance');
 select t.fails(format($$update invoices set total = total + 50 where id = '%s'$$, t.get('vsi1')), 'cannot be changed', 'a sale to a vendeur is not changed from Invoices');
+-- the Shop Admin edits a credit sale from Vendeurs: 3 pcs to 2, at the same USD price; owed, stock and books follow
+select t.put('vsq0', (select qty::text from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('tomate')::uuid));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.ok((select count(*) from invoices where id = t.get('vsi1')::uuid) = 1, 'the Shop Admin sees a credit sale without the Invoices passcode');
+select t.fails(format($$select public.edit_vendeur_sale('%s', '[{"line_no":1,"qty":2}]', 'x')$$, t.get('vsi1')), 'short reason', 'an edit needs a reason');
+select t.fails(format($$select public.edit_vendeur_sale('%s', '[{"line_no":1,"qty":0}]', 'took it all back')$$, t.get('vsi1')), 'Keep at least one line', 'an edit keeps a line; deleting is for all of it');
+select t.put('ve1', public.edit_vendeur_sale(t.get('vsi1')::uuid, '[{"line_no":1,"qty":2}]', 'Vendeur returned one')::text);
+reset role;
+select t.ok((t.get('ve1')::jsonb->>'to_usd')::numeric = 31.04 and (t.vstate('Sale vendeur')->>'balance')::numeric = 82.56 - 15.52
+  and (select credit_usd = 31.04 and total = 2 * 36162 from invoices where id = t.get('vsi1')::uuid)
+  and (select line_usd = 31.04 and qty = 2 from invoice_items where invoice_id = t.get('vsi1')::uuid)
+  and (select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('tomate')::uuid) = t.get('vsq0')::int + 1
+  and (select l.amount from voucher_lines l join vouchers v on v.id = l.voucher_id join accounts a on a.id = l.account_id
+    where v.source_type = 'invoice' and v.source_id = t.get('vsi1')::uuid and a.vendeur_id = t.get('v_sale')::uuid and l.side = 'Dr' and l.currency = 'USD') = 31.04
+  and exists (select 1 from invoice_edits where invoice_id = t.get('vsi1')::uuid) and t.unbalanced() = 0,
+  'an edited credit sale: the vendeur owes $31.04, one pc is back in the shop and the books follow');
+-- the sales report gives cash sales and credit sales apart
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('srep', public.sales_report(current_date, current_date, t.get('gom')::uuid)::text);
+reset role;
+select t.ok((t.get('srep')::jsonb->'credit'->>'n')::int >= 2 and (t.get('srep')::jsonb->'credit'->>'usd')::numeric >= 31.04 + 46
+  and (t.get('srep')::jsonb->'cash'->>'n')::int + (t.get('srep')::jsonb->'credit'->>'n')::int = (t.get('srep')::jsonb->>'n')::int
+  and exists (select 1 from jsonb_array_elements(t.get('srep')::jsonb->'by_vendeur') x where x->>'name' = 'Sale vendeur' and (x->>'usd')::numeric = 31.04 + 46),
+  'the sales report splits cash and credit sales, and each vendeur''s credit');
 update settings set rate = t.get('r1')::numeric, book_rate = t.get('b1')::numeric where id = 1;
 -- ===== money exchange at the counter, and expenses paid from the shop's cash =====
 select t.put('xslip0', t.slip_today(t.get('gom')::uuid)::text);

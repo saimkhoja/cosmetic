@@ -7,7 +7,7 @@ import { useCosts, useGrns, useLedgers, useProducts, useRefresh, useReturns, use
 
 /** With no central store, goods from a supplier go straight into a shop. */
 export const useNoStore = () => !!useSettings().data?.features?.no_warehouse;
-import { rpc } from '../lib/supabase';
+import { rpc, supabase } from '../lib/supabase';
 import { ctnTxt } from '../lib/units';
 import { dt, fUSD, sum } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
@@ -39,6 +39,8 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const inShop = useMemo(() => new Map((stock.data ?? []).filter((r) => r.shop_id === sid).map((r) => [r.product_id, r.qty])), [stock.data, sid]);
   const [sup, setSup] = useState(''), [ref, setRef] = useState(''), [note, setNote] = useState('');
   const qty = useQtyLines(), { pcsOf } = qty;
+  // the Admin, with "Enter the bill when goods are received" on: the bill window opens once the goods are in
+  const { profile } = useAuth(), billNow = profile?.role === 'admin' && !!settings.data?.features?.bill_on_receive, [billFor, setBillFor] = useState<Grn | null>(null);
   const s = suppliers.data?.find((x) => x.id === sup), theirs = useMemo(() => new Set((s?.supplier_items ?? []).map((i) => i.product_id)), [s]);
   // the supplier's items first, then by name: the order stays put while quantities are typed (sorted once, not per key)
   const all = useMemo(() => (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name)), [products.data, theirs]);
@@ -47,10 +49,17 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     if (!sup) throw new Error('Choose the supplier first');
     if (noStore && !sid) throw new Error('Choose the shop the goods go into');
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
-    const r = await rpc<{ no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })) } });
+    const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })) } });
     const where = noStore ? open.find((x) => x.id === sid)?.name ?? 'the shop' : 'the store';
-    await refresh('products', 'stock', 'grns', 'audit'); toast(`${r.no} saved: ${units} units added to ${where}. The Admin enters the bill.`); onClose();
+    await refresh('products', 'stock', 'grns', 'audit');
+    // with "Enter the bill when goods are received" on, the Admin enters the supplier's bill now
+    if (billNow) {
+      const g = await supabase.from('grns').select('*, grn_items(product_id,qty,std_cost_usd,in_cartons)').eq('id', r.id).single();
+      if (!g.error && g.data) { toast(`${r.no} saved: ${units} units added to ${where}. Enter the supplier's bill.`); setBillFor(g.data as Grn); return; }
+    }
+    toast(`${r.no} saved: ${units} units added to ${where}. The Admin enters the bill.`); onClose();
   });
+  if (billFor) return <BillModal grn={billFor} onClose={onClose} />;
   return (
     <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}</button></>}>
       <div className="frow"><div className="field"><label>Supplier</label><select id="gsup" className="input" value={sup} onChange={(e) => setSup(e.target.value)}><option value="">Choose the supplier</option>{(suppliers.data ?? []).filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>

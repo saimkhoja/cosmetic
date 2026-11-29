@@ -8,7 +8,7 @@ import { rpc } from '../lib/supabase';
 import { ctnTxt, hotSet, hotSort, kgOf, lineAmount, pcValue, stockValue, totals, unitLabel, unitsOf, type Disc } from '../lib/units';
 import { TicketsModal } from '../components/Tickets';
 import { ArrivalsModal } from '../components/StockArrivals';
-import { dt, fCDF, ld, sum, tm, toCDF, today } from '../lib/format';
+import { dt, fCDF, fUSD, ld, sum, tm, toCDF, today } from '../lib/format';
 import { printHTML, receiptHTML, stockCountHTML } from '../lib/print';
 import { Dual2, Empty, Head, Kpi, Modal, Note, Tile, useAction, useToast } from '../components/ui';
 import { DiscFields, discProblem } from '../components/Discount';
@@ -24,6 +24,8 @@ export function ShopHome() {
   // with vendeurs, goods on credit are sales but not cash, and the vendeurs' payments are cash: the day slip has both
   const vendeursOn = !!useSettings().data?.features?.vendeurs, slip = r?.slips?.[0];
   const cash = vendeursOn && slip ? Number(slip.collected) - Number(slip.returned) : r?.total ?? 0, onCredit = Number(slip?.on_credit ?? 0);
+  // Francs of the day in USD, at the day's own rate (its sales in USD over its sales in Francs)
+  const rate0 = useSettings().data?.rate || 1, usdOf = (v: number) => (r && r.total ? (v * r.total_usd) / r.total : v / rate0);
   const byId = new Map((products.data ?? []).map((p) => [p.id, p]));
   const low = (stock.data ?? []).filter((x) => x.qty <= 5 && byId.has(x.product_id)).sort((a, b) => a.qty - b.qty);
   const lastDel = dels.data?.find((d) => d.status === 'received');
@@ -33,8 +35,8 @@ export function ShopHome() {
     <>
       <Head t={`Good ${new Date().getHours() < 12 ? 'morning' : 'afternoon'}, ${profile!.name.split(' ')[0]}`} s={`${shop?.name ?? ''}, ${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}`} />
       <div className="kpis">
-        <Kpi i="chart" l="Sales today" tone="ok"><Dual2 b={fCDF(r?.total ?? 0)} s={`${r?.n ?? 0} invoices${r?.capped ? ' · up to the shop limit' : ''}`} /></Kpi>
-        <Kpi i="cash" l="Cash taken"><Dual2 b={fCDF(cash)} s={`cash only${vendeursOn && onCredit ? ` · ${fCDF(onCredit)} on credit` : ''}${r?.capped ? ' · up to the shop limit' : ''}`} /></Kpi>
+        <Kpi i="chart" l="Sales today" tone="ok"><Dual2 b={fUSD(r?.total_usd ?? 0)} s={`${fCDF(r?.total ?? 0)} · ${r?.n ?? 0} invoices${r?.capped ? ' · up to the shop limit' : ''}`} /></Kpi>
+        <Kpi i="cash" l="Cash taken"><Dual2 b={fUSD(usdOf(cash))} s={`${fCDF(cash)} · cash only${vendeursOn && onCredit ? ` · ${fUSD(r?.credit?.usd ?? usdOf(onCredit))} on credit` : ''}${r?.capped ? ' · up to the shop limit' : ''}`} /></Kpi>
         <Kpi i="edit" l="Invoices edited today" tone={r?.edited ? 'warn' : ''}><Dual2 b={r?.edited ?? 0} s="by the shop admin" /></Kpi>
         <Kpi i="alert" l="Items running low" tone={low.length ? 'bad' : ''}><Dual2 b={low.length} s="5 or fewer left" /></Kpi>
       </div>
@@ -58,18 +60,18 @@ export function ShopStock() {
   const v = stockValue(live.map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })), rate), low = live.filter((p) => at.has(p.id) && at.get(p.id)!.qty <= 5).length;
   return (
     <>
-      <Head t="Shop stock" s="Prices come from the Admin and are locked. Items can still be sold when stock reaches zero; the shortage shows here in red. Best sellers of the last 30 days come first."
+      <Head t="Shop stock" s={`Prices come from the Admin and are locked. ${settings.data?.features?.stock_only ? 'Items with none left cannot be sold (Settings: sell only what is in stock).' : 'Items can still be sold when stock reaches zero; the shortage shows here in red.'} Best sellers of the last 30 days come first.`}
         a={<><button className="btn ghost" onClick={() => printHTML(stockCountHTML(settings.data?.company ?? {}, shops.data?.find((x) => x.id === sid)?.name ?? 'Shop', profile!.name, [...live].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)).map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 }))))}><Icon n="printer" /> Print stock count sheet</button>
           {arrivals.data?.length ? <button className="btn" id="stockrecv" onClick={() => setReceived(true)}><Icon n="download" /> Stock received</button> : null}
           <button className="btn primary" onClick={() => setTickets(true)}><Icon n="tag" /> Price tickets</button></>} />
-      <div className="kpis" id="stockvalue"><Kpi i="tag" l="Stock at selling price" tone="ok"><Dual2 b={fCDF(v.cdf)} s={`${v.lines} items, ${v.units} units in the shop`} /></Kpi>
+      <div className="kpis" id="stockvalue"><Kpi i="tag" l="Stock at selling price" tone="ok"><Dual2 b={fUSD(v.usd)} s={`${fCDF(v.cdf)} · ${v.lines} items, ${v.units} units in the shop`} /></Kpi>
         <Kpi i="alert" l="Items running low" tone={low ? 'bad' : ''}><Dual2 b={low} s="5 or fewer left" /></Kpi></div>
       <div className="toolbar"><div className="search"><Icon n="search" /><input placeholder="Search by name, code or category" value={q0} onChange={(e) => setQ(e.target.value)} /></div></div>
       <div className="card p0"><div className="tw">{list.length ? <table className="t"><thead><tr><th>Item</th><th>Category</th><th>Sold as</th><th className="r">In shop</th><th className="r">Value</th><th>Prices</th></tr></thead><tbody>
         {list.map((p) => { const s = at.get(p.id), q = s?.qty ?? 0; return <tr key={p.id}><td><b>{p.name}</b>{hot.has(p.id) ? <> <span className="chip hot">Hot</span></> : null}<div className="code">{p.sku}{p.is_bundle ? `, set of ${p.pieces_per_set}${s?.open_pieces ? `, ${s.open_pieces} pieces already sold from an open set` : ''}` : ''}</div></td><td>{p.category}</td>
           <td>{unitsOf(p).map((u, k) => <span key={k}><span className="uchip">{unitLabel(u)}</span> </span>)}</td>
           <td className="r"><span className={`chip ${q < 0 ? 'bad' : q <= 5 ? 'warn' : 'ok'}`}>{q < 0 ? Math.abs(q) + ' on order' : q}</span>{q > 0 && ctnTxt(p, q) ? <div className="code">{ctnTxt(p, q)}</div> : null}</td>
-          <td className="r nw"><b>{q > 0 ? fCDF(toCDF(pcValue(p), rate) * q) : '-'}</b></td>
+          <td className="r nw">{q > 0 ? <><b>{fUSD(pcValue(p) * q)}</b><div className="code">{fCDF(toCDF(pcValue(p), rate) * q)}</div></> : <b>-</b>}</td>
           <td>{unitsOf(p).map((u, k) => <div key={k} style={{ whiteSpace: 'nowrap' }}><Icon n="lock" /> <b>{fCDF(toCDF(u.usd, rate))}</b> <span className="code">per {unitLabel(u)}</span></div>)}</td></tr>; })}
       </tbody></table> : <Empty i="box" t={products.isLoading ? 'Loading' : 'No items found'} />}</div></div>
       {received ? <ArrivalsModal list={arrivals.data ?? []} onClose={() => setReceived(false)} /> : null}
@@ -136,6 +138,8 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
     return [...waiting.filter((w) => !ids.has(w.id) && (f === 'all' || ld(w.t) >= ld(since!))), ...server].filter((i) => !q || i.no.toLowerCase().includes(q) || i.cashier_name.toLowerCase().includes(q) || (i.customer ?? '').toLowerCase().includes(q));
   }, [inv.data, waiting, q, f, since]);
   const pending = list.filter((i) => !i.synced).length, edited = list.filter((i) => i.edits?.length).length;
+  // an invoice in USD: a credit sale at what the vendeur owes, a cash sale at the rate the till took dollars
+  const invUsd = (i: Invoice) => (i.credit_usd != null ? Number(i.credit_usd) : i.total / (Number(i.usd_rate || i.rate) || 1));
   const dup = async (i: Invoice) => {
     if (!shop || !settings.data) return;
     try { if (i.synced) await rpc('record_reprint', { p_id: i.id }); printHTML(receiptHTML(i, settings.data.company, shop, { copy: 'client', dup: true, cash: !!settings.data.features?.cash_change })); await refresh('invoices', 'audit'); }
@@ -147,8 +151,8 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
       <div className="toolbar"><div className="seg">{([['today', 'Today'], ['week', '7 days'], ['all', 'All']] as const).map(([k, l]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}</button>)}</div>
         <div className="search"><Icon n="search" /><input placeholder={`Invoice number or customer, e.g. ${shop?.code ?? 'GOM'}-T1-000005`} value={s} onChange={(e) => setS(e.target.value)} /></div></div>
       <div className="kpis">
-        <Kpi i="receipt" l="Total"><Dual2 b={fCDF(sum(list, (i) => i.total))} s={`${list.length} invoices`} /></Kpi>
-        <Kpi i="cash" l="Cash taken" tone="ok"><Dual2 b={fCDF(sum(list, (i) => i.total))} s="cash only" /></Kpi>
+        <Kpi i="receipt" l="Total"><Dual2 b={fUSD(sum(list, invUsd))} s={`${fCDF(sum(list, (i) => i.total))} · ${list.length} invoices`} /></Kpi>
+        <Kpi i="cash" l="Cash taken" tone="ok"><Dual2 b={fUSD(sum(list.filter((i) => !i.vendeur_id), invUsd))} s={`${fCDF(sum(list.filter((i) => !i.vendeur_id), (i) => i.total))} · cash only`} /></Kpi>
         <Kpi i="edit" l="Edited" tone={edited ? 'warn' : ''}><Dual2 b={edited} s="you can edit and reprint" /></Kpi>
         <Kpi i={pending ? 'clock' : 'cloud'} l="Sent to server" tone={pending ? 'warn' : 'ok'}><Dual2 b={pending ? pending + ' waiting' : 'All sent'} s={pending ? 'Will send when online' : 'Up to date'} /></Kpi>
       </div>
@@ -171,13 +175,13 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
   );
 }
 
-function DeleteInvoice({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
+export function DeleteInvoice({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
   const refresh = useRefresh(), toast = useToast(), a = useAction();
   const [r, setR] = useState('');
-  const go = () => a.run(async () => { await rpc('delete_invoice', { p_id: inv.id, p_reason: r }); await refresh('invoices', 'stock', 'report', 'audit', 'orders'); toast(`Invoice ${inv.no} deleted. Its stock is back in the shop.`, 'warn'); onClose(); });
+  const go = () => a.run(async () => { await rpc('delete_invoice', { p_id: inv.id, p_reason: r }); await refresh('invoices', 'stock', 'report', 'audit', 'orders', 'vendeurs'); toast(`Invoice ${inv.no} deleted. Its stock is back in the shop.`, 'warn'); onClose(); });
   return (
     <Modal title={'Delete invoice ' + inv.no} icon="trash" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Back</button><button className="btn danger" id="delbtn" disabled={a.busy} onClick={() => void go()}><Icon n="trash" /> Delete invoice</button></>}>
-      <p><b>{inv.customer || 'No customer name'}</b>, {fCDF(inv.total)}, {sum(inv.items, (x) => x.qty)} items, {dt(inv.t)}.</p>
+      <p><b>{inv.customer || 'No customer name'}</b>, {inv.credit_usd != null ? fUSD(Number(inv.credit_usd)) + ' on credit' : fCDF(inv.total)}, {sum(inv.items, (x) => x.qty)} items, {dt(inv.t)}.</p>
       <Note i="alert" warn>The invoice is removed completely: its items go back into the shop stock and it no longer counts in sales, reports, the day end slip or the books. The activity log keeps a record of it and the reason. This cannot be undone.</Note>
       <div className="field"><label>Reason</label><input id="dreason" className="input" maxLength={80} value={r} onChange={(e) => setR(e.target.value)} placeholder="e.g. Entered twice by mistake" autoFocus /></div><div className="lerr">{a.err}</div>
     </Modal>

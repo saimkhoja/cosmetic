@@ -72,6 +72,9 @@ main.posmain{padding:14px;max-width:none}
 .head p{margin:6px 0 0;color:var(--muted);max-width:70ch}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:14px}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:flex;gap:13px;align-items:flex-start;box-shadow:var(--shadow)}
+.kpibtn{all:unset;display:block;cursor:pointer;border-radius:var(--r)}
+.kpibtn .kpi{height:100%;box-sizing:border-box}
+.kpibtn:hover .kpi,.kpibtn:focus-visible .kpi{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-l)}
 .kpi .ki{width:46px;height:46px;border-radius:13px;background:var(--blue-l);color:var(--blue);display:grid;place-items:center;font-size:23px;flex:none}
 .kpi.ok .ki{background:var(--ok-l);color:var(--ok)}.kpi.warn .ki{background:var(--warn-l);color:var(--warn)}.kpi.bad .ki{background:var(--bad-l);color:var(--bad)}
 .kpi label{font-size:13px;color:var(--muted);font-weight:700;display:block;margin-bottom:3px}

@@ -23,13 +23,13 @@ import { all } from '../data/queries';
 /** Tiles drawn at first on the till; more on "Show more". */
 const TILES = 60;
 /** One item's tile on the till; drawn again only when its stock left, price or Hot mark changes. */
-const Tile = memo(function Tile({ p, rate, hot, left: lf, onAdd }: { p: Product; rate: number; hot: boolean; left: number; onAdd: (pid: string) => void }) {
+const Tile = memo(function Tile({ p, rate, hot, left: lf, onAdd, only = false }: { p: Product; rate: number; hot: boolean; left: number; onAdd: (pid: string) => void; only?: boolean }) {
   const us = unitsOf(p);
   return (
     <button className="ptile" onClick={() => onAdd(p.id)}><span className="ptop"><span className="ico"><Icon n={p.is_bundle ? 'gift' : catIcon(p.category)} /></span>
       <span className="tchips">{hot ? <span className="chip hot">Hot</span> : null}{p.is_bundle ? <span className="chip">set + piece</span> : us.length > 1 ? <span className="chip">{us.map((x) => SHORT[x.u] ?? x.u).join(' · ')}</span> : null}</span></span>
       <span className="nm">{p.name}</span><span className="pr">{us.length ? <>{fCDF(toCDF(us[0].usd, rate))}<small> / {us[0].u === 'pcs' ? p.stock_unit : unitLabel(us[0])}</small></> : <small>no price</small>}</span>
-      <span className={`st ${lf <= 0 ? 'neg' : ''}`}>{lf > 0 ? lf + ' in shop' : lf === 0 ? 'None left, sells on order' : Math.abs(lf) + ' on order'}</span></button>
+      <span className={`st ${lf <= 0 ? 'neg' : ''}`}>{lf > 0 ? lf + ' in shop' : lf === 0 ? (only ? 'None left' : 'None left, sells on order') : Math.abs(lf) + ' on order'}</span></button>
   );
 });
 const SHORT: Record<string, string> = { 'half dzn': '½ dz', dzn: 'dz', carton: 'ctn', 'half ctn': '½ ctn', 'quarter ctn': '¼ ctn' };
@@ -197,6 +197,17 @@ export default function Till() {
   const startCustomer = () => { const c = custDraft.trim().replace(/\s+/g, ' ').slice(0, 60); if (!c) { if (optCust) scan.current?.focus(); else toast('Type the customer name, then press Enter', 'warn'); return; } setCustomer(c); setCustDraft(''); setTimeout(() => scan.current?.focus(), 50); };
   const resetSale = () => { setCart([]); setDp(0); setTok(null); setCustomer(''); setSel(null); setPromoLn({}); };
   const hi = (k: string) => { setSel((s) => ({ k, n: (s?.n ?? 0) + 1 })); setFlash(true); setTimeout(() => setFlash(false), 600); };
+  // "Sell only what is in stock" (Settings): nothing beyond what the shop holds goes into the sale
+  const stockOnly = !!snap?.settings.features?.stock_only;
+  const noRoom = (pid: string, more: number) => {
+    if (!stockOnly || more <= 0) return false;
+    const p = byId.get(pid); if (!p) return false;
+    const lf = left(p); if (more <= lf + 1e-9) return false;
+    const u = p.by_weight ? 'kg' : p.stock_unit, inSale = inCart.get(pid) ?? 0, r3 = (x: number) => Math.round(x * 1000) / 1000;
+    toast(lf > 0 ? `${p.name}: only ${r3(lf)} more ${u} in the shop` : inSale > 0 ? `${p.name}: the shop has ${r3(inSale)} ${u}, all already in this sale` : `${p.name}: none left in the shop. It cannot be sold until stock comes in`, 'bad');
+    return true;
+  };
+  const lineU = (k: string) => priced.find((x) => keyOf(x) === k)?.u;
   const add = (pid: string, ui?: number) => {
     if (!ready) { toast('Type the customer name first', 'warn'); custIn.current?.focus(); return; }
     const p = byId.get(pid); if (!p) return;
@@ -204,6 +215,7 @@ export default function Till() {
     if (!us.length) { toast(`${p.name} has no price yet`, 'warn'); return; }
     if (ui === undefined && us.length > 1) { setPick({ pid, k: null }); return; }
     const i = ui ?? 0;
+    if (!us[i].piece && noRoom(pid, p.by_weight && cart.some((x) => x.pid === pid && x.ui === i) ? 0 : us[i].mult)) return;
     // a new line goes at the bottom, as on the receipt; scanning it again adds 1 to its line. An item sold by weight
     // comes in at 1 kg and its weight box takes the cursor, to type the weight (scanning it again goes back to that box)
     setCart((c) => { const l = c.find((x) => x.pid === pid && x.ui === i); return l ? (p.by_weight ? c : c.map((x) => (x === l ? { ...x, qty: x.qty + 1 } : x))) : [...c, { pid, ui: i, qty: 1 }]; });
@@ -230,15 +242,19 @@ export default function Till() {
     const l = cart.find((x) => keyOf(x) === k); if (!l) return;
     if (l.qty + d <= 0) { guarded(`removed ${lineText(k)} from the sale`, () => remove(k)); return; }
     const go = () => { setCart((c) => c.map((x) => (keyOf(x) === k ? { ...x, qty: x.qty + d } : x))); hi(k); };
+    const u = lineU(k); if (d > 0 && u && !u.piece && noRoom(l.pid, u.mult * d)) return;
     if (d < 0) guarded(`lowered ${lineText(k)} to ${l.qty + d}`, go); else go();
   };
   // a quantity typed in the line's box, for an item bought many at a time
   const setQty = (k: string, n: number) => {
     const l = cart.find((x) => keyOf(x) === k), go = () => { setCart((c) => c.map((x) => (keyOf(x) === k ? { ...x, qty: n } : x))); hi(k); };
+    const u = lineU(k); if (l && u && !u.piece && n > l.qty && noRoom(l.pid, u.mult * (n - l.qty))) return;
     if (l && n < l.qty) guarded(`lowered ${lineText(k)} to ${n}`, go); else go();
   };
   const setUnit = (k: string, ui: number) => {
     const l = cart.find((x) => keyOf(x) === k); if (!l || l.ui === ui) return;
+    const p0 = byId.get(l.pid), u0 = lineU(k), u1 = p0 ? unitsOf(p0)[ui] : undefined;
+    if (u0 && u1 && !u1.piece && noRoom(l.pid, u1.mult * l.qty - (u0.piece ? 0 : u0.mult * l.qty))) return;
     const nk = keyOf({ pid: l.pid, ui });
     setCart((c) => { const same = c.find((x) => keyOf(x) === nk); return same ? c.flatMap((x) => (keyOf(x) === k ? [] : x === same ? [{ ...x, qty: x.qty + l.qty }] : [x])) : c.map((x) => (keyOf(x) === k ? { ...x, ui } : x)); });
     hi(nk);
@@ -395,7 +411,7 @@ export default function Till() {
           <button className="btn primary sm"><Icon n="check" /> Start</button></form>
       )}
       <div className="cats">{cats.map((c) => <button key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}><Icon n={c === 'All' ? 'grid' : catIcon(c)} /><span>{c}</span></button>)}</div>
-      <div className="pgrid">{list.length ? <>{list.slice(0, shown).map((p) => <Tile key={p.id} p={p} rate={rate} hot={hot.has(p.id)} left={left(p)} onAdd={tap} />)}
+      <div className="pgrid">{list.length ? <>{list.slice(0, shown).map((p) => <Tile key={p.id} p={p} rate={rate} hot={hot.has(p.id)} left={left(p)} onAdd={tap} only={stockOnly} />)}
           {list.length > shown ? <button id="tmore" className="ptile more" onClick={() => setShown((n) => n + TILES * 2)}><Icon n="plus" /><span className="nm">Show {Math.min(TILES * 2, list.length - shown)} more</span><span className="st">{list.length - shown} more items{ql ? ' match' : ''}. Type to find one.</span></button> : null}</>
         : <Empty i="search" t={snap.products.length ? 'No items found. Try another word or another category.' : 'No items yet. The Admin adds them in Inventory.'} />}</div>
     </section>
