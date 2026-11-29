@@ -7,12 +7,12 @@
 -- - An Excel import books its opening stock as one voucher (the value of all its rows at cost), not one voucher per
 --   item, and writes one activity line (with the items whose prices or costs changed), not one per item. The amounts in
 --   the books are the same.
--- Already running QuickSales? Run this file once, after 20261209000001_faster.sql. It changes no data.
+-- Already running QuickSales? Run this file once, after 20261211000001_sold_by_weight.sql. It changes no data.
 
 -- stop at once if the update before this one was not run
 do $$ begin
-  if not exists (select 1 from pg_indexes where indexname = 'invoice_items_product') then
-    raise exception 'Run supabase/migrations/20261209000001_faster.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'products' and column_name = 'by_weight') then
+    raise exception 'Run supabase/migrations/20261211000001_sold_by_weight.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
   end if;
 end $$;
 
