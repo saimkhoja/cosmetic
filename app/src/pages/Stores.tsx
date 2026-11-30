@@ -39,12 +39,17 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const inShop = useMemo(() => new Map((stock.data ?? []).filter((r) => r.shop_id === sid).map((r) => [r.product_id, r.qty])), [stock.data, sid]);
   const [sup, setSup] = useState(''), [ref, setRef] = useState(''), [note, setNote] = useState('');
   const qty = useQtyLines(), { pcsOf } = qty;
+  // promo items: free goods from the supplier, added to the stock with the rest but not on the bill. "Add promo items"
+  // switches the list to them (their own quantities); "Done" goes back to the goods on the bill.
+  const promoQty = useQtyLines(), [promoMode, setPromoMode] = useState(false);
   // the Admin, with "Enter the bill when goods are received" on: the bill window opens once the goods are in
   const { profile } = useAuth(), billNow = profile?.role === 'admin' && !!settings.data?.features?.bill_on_receive, [billFor, setBillFor] = useState<Grn | null>(null);
   const s = suppliers.data?.find((x) => x.id === sup), theirs = useMemo(() => new Set((s?.supplier_items ?? []).map((i) => i.product_id)), [s]);
   // the supplier's items first, then by name: the order stays put while quantities are typed (sorted once, not per key)
   const all = useMemo(() => (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name)), [products.data, theirs]);
   const chosen = all.filter((p) => pcsOf(p) > 0), units = sum(chosen, pcsOf);
+  const promoChosen = all.filter((p) => promoQty.pcsOf(p) > 0), promoUnits = sum(promoChosen, promoQty.pcsOf);
+  const promoTxt = promoUnits ? ` + ${promoUnits} promo units (not billed)` : '';
   // with "Enter the bill when goods are received" on, the Admin types the supplier's unit price (USD, per carton or pc as
   // received) on each line: the amount is the price × the quantity, and the bill for the total is entered with the goods.
   // No prices typed: the bill window opens after the goods are in, as before. With the switch off: no prices here.
@@ -63,41 +68,50 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const save = () => a.run(async () => {
     if (!sup) throw new Error('Choose the supplier first');
     if (noStore && !sid) throw new Error('Choose the shop the goods go into');
-    if (!chosen.length) throw new Error('Enter a quantity for at least one item');
+    if (!chosen.length) throw new Error(promoChosen.length ? 'Promo items come with goods on the bill: enter the quantity of at least one item received' : 'Enter a quantity for at least one item');
     if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without), or leave all prices empty to enter the bill later`);
     if (pricedN && chosen.some((p) => (up(p) ?? 0) < 0 || isNaN(up(p) ?? 0))) throw new Error('A unit price cannot be negative');
     if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices, or leave them all empty');
-    const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })) } });
+    const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })),
+      ...(promoChosen.length ? { promo: promoChosen.map((p) => ({ product_id: p.id, qty: promoQty.pcsOf(p) })) } : {}) } });
     const where = noStore ? open.find((x) => x.id === sid)?.name ?? 'the shop' : 'the store';
     // the prices typed: the supplier's bill for the total, entered now (its number: the supplier's, or the receipt's)
     if (pricedN) {
       try {
         await rpc('enter_bill', { p: { grn_id: r.id, supplier_id: sup, bill_no: ref.trim() || r.no, bill_date: today(), amount: billTotal, vat: 0, currency: 'USD', narration: '' } });
         await refresh('products', 'stock', 'grns', 'suppliers', 'audit');
-        toast(`${r.no} saved: ${units} units added to ${where}; bill ${ref.trim() || r.no} of ${fUSD(billTotal)} entered for ${s?.name}.`); onClose(); return;
+        toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}; bill ${ref.trim() || r.no} of ${fUSD(billTotal)} entered for ${s?.name}.`); onClose(); return;
       } catch (e) {
         await refresh('products', 'stock', 'grns', 'audit');
-        toast(`${r.no} saved: ${units} units added to ${where}, but the bill was not entered (${(e as Error).message}). Enter it from Goods in.`, 'warn'); onClose(); return;
+        toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}, but the bill was not entered (${(e as Error).message}). Enter it from Goods in.`, 'warn'); onClose(); return;
       }
     }
     await refresh('products', 'stock', 'grns', 'audit');
     // with "Enter the bill when goods are received" on, the Admin enters the supplier's bill now
     if (billNow) {
       const g = await supabase.from('grns').select('*, grn_items(product_id,qty,std_cost_usd,in_cartons)').eq('id', r.id).single();
-      if (!g.error && g.data) { toast(`${r.no} saved: ${units} units added to ${where}. Enter the supplier's bill.`); setBillFor(g.data as Grn); return; }
+      if (!g.error && g.data) { toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}. Enter the supplier's bill (the promo items are not on it).`); setBillFor(g.data as Grn); return; }
     }
-    toast(`${r.no} saved: ${units} units added to ${where}. The Admin enters the bill.`); onClose();
+    toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}. The Admin enters the bill.`); onClose();
   });
   if (billFor) return <BillModal grn={billFor} onClose={onClose} />;
   return (
-    <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
+    <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{promoUnits ? ` + ${promoUnits} promo` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
       <div className="frow"><div className="field"><label>Supplier</label><select id="gsup" className="input" value={sup} onChange={(e) => setSup(e.target.value)}><option value="">Choose the supplier</option>{(suppliers.data ?? []).filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         {suppliers.data && !suppliers.data.length ? <span className="hint">No suppliers yet. The Admin adds them under Accounts, Suppliers.</span> : null}</div>
         <div className="field"><label>Supplier's delivery note or invoice no. (optional)</label><input id="gref" className="input" maxLength={60} value={ref} onChange={(e) => setRef(e.target.value)} /></div>
         {noStore ? <div className="field"><label htmlFor="gshop">Shop the goods go into</label><select id="gshop" className="input" value={sid} onChange={(e) => setShop(e.target.value)}><option value="">Choose the shop</option>{open.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div> : null}</div>
-      <StockPicker all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={qty} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
+      {promoMode
+        ? <div className="note" id="promobar" style={{ alignItems: 'center' }}><Icon n="gift" /><div style={{ flex: 1 }}><b>Promo items</b>: free goods from the supplier. They are added to the stock with the goods, but are <b>not on the bill</b>.</div>
+            <button type="button" className="btn primary sm" id="promodone" onClick={() => setPromoMode(false)}><Icon n="check" /> Done: back to the goods</button></div>
+        : <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}><button type="button" className="btn ghost sm" id="promobtn" onClick={() => setPromoMode(true)}><Icon n="gift" /> {promoChosen.length ? `Promo items: ${promoChosen.length} item${promoChosen.length === 1 ? '' : 's'}, ${promoUnits} units` : 'Add promo items'}</button></div>}
+      {promoMode
+        ? <StockPicker key="promo" all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={promoQty} codes={!!settings.data?.features?.barcode}
+            cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Promo (free)" aria={(p) => `Promo quantity ${p.name}`}
+            badge={(p) => (pcsOf(p) > 0 ? <> <span className="chip">also on the bill</span></> : null)} sideTitle="Promo items" sideNote="Free: in the stock, not on the bill" />
+        : <StockPicker key="bill" all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={qty} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
         cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Received" aria={(p) => `Quantity ${p.name}`} after={priceCols}
-        badge={(p) => (theirs.has(p.id) ? <> <span className="chip ok">from this supplier</span></> : null)} sideTitle="To receive" sideNote={s ? `From ${s.name}${ref ? `, ${ref}` : ''}` : 'Choose the supplier'} />
+        badge={(p) => (theirs.has(p.id) ? <> <span className="chip ok">from this supplier</span></> : null)} sideTitle="To receive" sideNote={s ? `From ${s.name}${ref ? `, ${ref}` : ''}` : 'Choose the supplier'} />}
       <div className="field" style={{ marginTop: 12 }}><label>Note (optional)</label><input className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. 2 cartons damaged, refused" /></div>
       {isAdmin ? (pricedN
           ? <div className="note" id="gbill" style={{ alignItems: 'center' }}><Icon n="receipt" /><div style={{ flex: 1 }}>Supplier's bill, entered with the goods: <b>{pricedN} of {chosen.length}</b> item{chosen.length === 1 ? '' : 's'} priced. Bill no. {ref.trim() || 'the goods receipt number'}, today, in USD.</div><b style={{ fontSize: 20 }}>{fUSD(billTotal)}</b></div>
@@ -217,7 +231,8 @@ export function GoodsIn() {
       <div className="toolbar"><div className="seg"><button className={f === 'all' ? 'on' : ''} onClick={() => setF('all')}>All</button><button className={f === 'awaiting_bill' ? 'on' : ''} onClick={() => setF('awaiting_bill')}>Waiting for the bill ({waiting})</button></div></div>
       <div className="card p0"><div className="tw">{list.length ? <table className="t"><thead><tr><th>Receipt</th><th>Supplier</th><th>Received</th><th>Items</th><th>Bill</th><th /></tr></thead><tbody>
         {list.map((g) => <tr key={g.id}><td><b>{g.no}</b>{g.ref ? <div className="code">{g.ref}</div> : null}</td><td>{supName(g.supplier_id)}</td><td className="nw">{dt(g.received_at)}<div className="code">{g.received_by_name}{g.shop_id ? ` · into ${shopName(g.shop_id)}` : ''}</div></td>
-          <td>{g.grn_items.map((i) => { const p = byId.get(i.product_id); return <div key={i.product_id}>{i.qty} {p?.stock_unit} {p?.name}{p && ctnTxt(p, i.qty) ? <span className="code"> ({ctnTxt(p, i.qty)})</span> : null}</div>; })}{g.note ? <div className="code">{g.note}</div> : null}</td>
+          <td>{g.grn_items.map((i) => { const p = byId.get(i.product_id); return <div key={i.product_id}>{i.qty} {p?.stock_unit} {p?.name}{p && ctnTxt(p, i.qty) ? <span className="code"> ({ctnTxt(p, i.qty)})</span> : null}</div>; })}
+            {(g.grn_promo_items ?? []).map((i) => { const p = byId.get(i.product_id); return <div key={'p' + i.product_id}><span className="chip ok">promo</span> {i.qty} {p?.stock_unit} {p?.name}</div>; })}{g.note ? <div className="code">{g.note}</div> : null}</td>
           <td>{g.status === 'cancelled' ? <><span className="chip bad">Deleted</span><div className="code">{g.cancelled_by_name}: {g.cancel_reason}</div></> : g.status === 'billed' ? <span className="chip ok">Bill entered</span> : <span className="chip warn">Waiting for the bill</span>}
             {g.edited_at ? <div className="code">corrected by {g.edited_by_name}, {dt(g.edited_at)}</div> : null}</td>
           {/* Enter bill is a full button beside the icon buttons, not one of them (.act squares its buttons) */}
@@ -237,6 +252,7 @@ export function GoodsIn() {
 
 /** A receipt with its items and, once billed, its bill as entered (from grn_detail). */
 type GrnDetail = { grn: Grn; supplier: string; shop_name: string | null; items: { product_id: string; name: string; unit: string; qty: number; cost: number }[];
+  promo?: { product_id: string; name: string; unit: string; qty: number }[];
   bill: { voucher: string; bill_no: string; bill_date: string; due_date: string | null; currency: 'USD' | 'FC'; rate: number; amount: number; vat: number } | null;
   locked: string | null; claims: number };
 
@@ -265,6 +281,7 @@ function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
     <Modal title={`Correct ${g.no}`} icon="edit" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="grnsave" disabled={a.busy || !d || !!blocked} onClick={() => void save()}><Icon n="check" /> Save changes</button></>}>
       {!d ? <Empty i={load.err ? 'alert' : 'refresh'} t={load.err || 'Loading'} /> : <>
         {blocked ? <Note warn i="lock">{blocked}</Note> : <Note i="truck">{d.supplier}{d.shop_name ? `, into ${d.shop_name}` : ''}. The stock and the goods-in voucher follow the new quantities{billed ? '; the bill is corrected in place, with the same voucher number' : ''}. A quantity of 0 takes the item off the receipt.</Note>}
+        {d.promo?.length ? <Note i="gift">Promo items received free ({d.promo.map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}) stay as they are. To change them, delete the receipt and receive the goods again.</Note> : null}
         <div className="tw"><table className="t" id="grnlines"><thead><tr><th>Item</th><th className="r">Received</th><th style={{ width: 140 }}>Now</th></tr></thead><tbody>
           {ids.map((id) => { const p = byId.get(id), was = d.items.find((i) => i.product_id === id); return <tr key={id}><td><b>{p?.name ?? was?.name}</b><div className="code">{p?.stock_unit ?? was?.unit}</div></td>
             <td className="r">{was ? was.qty : <span className="chip">added</span>}</td>
@@ -303,7 +320,7 @@ function DeleteGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
   return (
     <Modal title={`Delete ${g.no}?`} icon="trash" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Keep it</button><button className="btn danger" id="grndel" disabled={a.busy || !d || !!d?.locked || why.trim().length < 4} onClick={() => void go()}><Icon n="trash" /> Delete receipt</button></>}>
       {!d ? <Empty i={load.err ? 'alert' : 'refresh'} t={load.err || 'Loading'} /> : <>
-        <p style={{ marginTop: 0 }}><b>{d.supplier}</b>{d.shop_name ? `, into ${d.shop_name}` : ''}: {d.items.map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}.</p>
+        <p style={{ marginTop: 0 }}><b>{d.supplier}</b>{d.shop_name ? `, into ${d.shop_name}` : ''}: {d.items.map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}{d.promo?.length ? `; promo items: ${d.promo.map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}` : ''}.</p>
         {d.locked ? <Note warn i="lock">{d.locked}</Note> : <Note warn i="alert">The goods leave the {d.shop_name ? 'shop' : 'store'}'s stock again and the goods-in voucher is cancelled{d.bill ? <>; the bill <b>{d.bill.bill_no}</b> ({d.bill.voucher}) is cancelled too{d.claims ? ', with its claim for goods not received' : ''}</> : ''}. This cannot be undone; the activity log keeps what it was.</Note>}
         <div className="field"><label htmlFor="grnwhy">Reason</label><input id="grnwhy" className="input" maxLength={120} value={why} onChange={(e) => setWhy(e.target.value)} placeholder="e.g. Entered twice" autoFocus /></div>
       </>}

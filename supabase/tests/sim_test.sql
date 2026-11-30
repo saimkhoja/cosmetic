@@ -549,7 +549,7 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
 reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000d');
@@ -568,11 +568,11 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings)));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false}'::jsonb,
   'saving settings without the switches leaves them as they were, so an older app cannot turn one off');
 -- sending a switch as off does turn it off
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":false,"barcode":false}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false}'::jsonb,
   'and sending it as off does turn it off');
 reset role;
 
@@ -1257,6 +1257,12 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select t.ok(not coalesce((select (features->>'no_warehouse')::boolean from settings), false), 'the central store is used unless the Admin turns it off');
+-- promo items into the central store: its stock grows by the goods and the promo items
+select t.put('pw0', (select wh_qty::text from products where id = t.get('lotion')::uuid));
+select public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 4)),
+  'promo', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 2))));
+select t.ok((select wh_qty from products where id = t.get('lotion')::uuid) = t.get('pw0')::int + 6 and t.unbalanced() = 0,
+  'promo items received into the central store are added to its stock');
 select t.put('whq0', (select wh_qty::text from products where id = t.get('lotion')::uuid));
 select t.put('shq0', coalesce((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('lotion')::uuid), 0)::text);
 select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features || '{"no_warehouse": true}') from settings));
@@ -1280,6 +1286,44 @@ select t.ok(t.unbalanced() = 0, 'the books still balance');
 -- the Admin enters the supplier's bill for it as usual
 select t.ok((public.enter_bill(jsonb_build_object('grn_id', t.get('grnd'), 'bill_no', 'F-NW-1', 'amount', 9, 'currency', 'USD'))->>'voucher_id') is not null,
   'the bill for a receipt into a shop is entered as usual');
+-- promo items from the supplier: added to the stock with the goods, not on the bill
+select t.put('pins', (select id::text from products where name = 'Hair pins'));
+select t.put('pl0', (select qty::text from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('aloe')::uuid));
+select t.put('pa0', coalesce((select qty::text from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('pins')::uuid), '0'));
+select t.fails(format($$select public.receive_goods('{"supplier_id":"%s","shop_id":"%s","lines":[{"product_id":"%s","qty":2}],"promo":[{"product_id":"00000000-0000-0000-0000-0000000000ff","qty":1}]}')$$,
+  t.get('sup'), t.get('gom'), t.get('aloe')), 'promo items was not found', 'an unknown promo item is refused');
+select t.put('grnp', public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'ref', 'DN 100', 'shop_id', t.get('gom'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('aloe'), 'qty', 2)),
+  'promo', jsonb_build_array(jsonb_build_object('product_id', t.get('aloe'), 'qty', 1), jsonb_build_object('product_id', t.get('pins'), 'qty', 3))))->>'id');
+select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('aloe')::uuid) = t.get('pl0')::int + 3
+  and (select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('pins')::uuid) = t.get('pa0')::int + 3,
+  'the promo items are added to the stock with the goods (2 + 1 aloe gel, 3 hair pins)');
+select t.ok((select jsonb_agg(jsonb_build_array(product_id, qty)) from grn_items where grn_id = t.get('grnp')::uuid) = jsonb_build_array(jsonb_build_array(t.get('aloe')::uuid, 2))
+  and (select count(*) from grn_promo_items where grn_id = t.get('grnp')::uuid) = 2, 'the receipt keeps the goods to bill and the promo items apart');
+select t.ok((select sum(case when l.side = 'Dr' then l.amount else -l.amount end) from voucher_lines l join vouchers v on v.id = l.voucher_id
+    where v.source_type = 'grn_promo' and v.source_id = t.get('grnp')::uuid) = 0
+  and (select l.amount from voucher_lines l join vouchers v on v.id = l.voucher_id where v.source_type = 'grn_promo' and v.source_id = t.get('grnp')::uuid
+    and l.account_id = t.acc('PPV') and l.side = 'Cr') = (select round(sum(qty * std_cost_usd), 2) from grn_promo_items where grn_id = t.get('grnp')::uuid)
+  and (select l.side from voucher_lines l join vouchers v on v.id = l.voucher_id where v.source_type = 'grn_promo' and v.source_id = t.get('grnp')::uuid
+    and l.account_id = t.shop_acc('INV_SHOP', t.get('gom')::uuid)) = 'Dr',
+  'the promo items are in the shop''s stock at item cost, against the purchase price difference: no bill waits for them');
+select t.ok((select l.amount from voucher_lines l join vouchers v on v.id = l.voucher_id where v.source_type = 'grn' and v.source_id = t.get('grnp')::uuid
+    and l.account_id = t.acc('GRNI')) = (select round(sum(qty * std_cost_usd), 2) from grn_items where grn_id = t.get('grnp')::uuid),
+  'only the goods on the bill wait for the bill');
+select t.put('pbill', public.enter_bill(jsonb_build_object('grn_id', t.get('grnp'), 'bill_no', 'F-PR-1', 'amount', 7, 'currency', 'USD'))->>'voucher_id');
+select t.ok((select l.amount from voucher_lines l where l.voucher_id = t.get('pbill')::uuid and l.account_id = t.acc('GRNI') and l.side = 'Dr')
+  = (select round(sum(qty * std_cost_usd), 2) from grn_items where grn_id = t.get('grnp')::uuid) and t.unbalanced() = 0,
+  'the bill clears the goods it is for, not the promo items, and the books balance');
+select t.ok(jsonb_array_length(public.grn_detail(t.get('grnp')::uuid)->'promo') = 2 and jsonb_array_length(public.grn_detail(t.get('grnp')::uuid)->'items') = 1,
+  'the receipt shows its promo items apart');
+select t.ok(exists (select 1 from purchases where supplier like '% ' || (select no from grns where id = t.get('grnp')::uuid) || ' promo' and product_id = t.get('pins')::uuid),
+  'the purchase history shows the promo items');
+select public.delete_grn(t.get('grnp')::uuid, 'Entered twice');
+select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('aloe')::uuid) = t.get('pl0')::int
+  and (select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('pins')::uuid) = t.get('pa0')::int
+  and not exists (select 1 from vouchers where source_type = 'grn_promo' and source_id = t.get('grnp')::uuid and status = 'posted')
+  and not exists (select 1 from purchases where supplier like '% ' || (select no from grns where id = t.get('grnp')::uuid) || '%')
+  and t.unbalanced() = 0, 'deleting the receipt takes the promo items back out of the stock and the books');
 select t.ok((select status from grns where id = t.get('grnd')::uuid) = 'billed', 'and the receipt is billed');
 -- the other shop is not touched
 select t.ok(coalesce((select qty from shop_stock where shop_id = t.get('lim')::uuid and product_id = t.get('lotion')::uuid), 0) = 0
@@ -1759,6 +1803,16 @@ select t.put('vsq0', (select qty::text from shop_stock where shop_id = t.get('go
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
 select t.ok((select count(*) from invoices where id = t.get('vsi1')::uuid) = 1, 'the Shop Admin sees a credit sale without the Invoices passcode');
+-- the Settings switch "Edit credit sales from Vendeurs": off, a credit sale cannot be edited
+reset role;
+update settings set features = features || '{"credit_edit": false}' where id = 1;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.edit_vendeur_sale('%s', '[{"line_no":1,"qty":2}]', 'Vendeur returned one')$$, t.get('vsi1')), 'turned off', 'with the switch off, a credit sale cannot be edited');
+reset role;
+update settings set features = features || '{"credit_edit": true}' where id = 1;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
 select t.fails(format($$select public.edit_vendeur_sale('%s', '[{"line_no":1,"qty":2}]', 'x')$$, t.get('vsi1')), 'short reason', 'an edit needs a reason');
 select t.fails(format($$select public.edit_vendeur_sale('%s', '[{"line_no":1,"qty":0}]', 'took it all back')$$, t.get('vsi1')), 'Keep at least one line', 'an edit keeps a line; deleting is for all of it');
 select t.put('ve1', public.edit_vendeur_sale(t.get('vsi1')::uuid, '[{"line_no":1,"qty":2}]', 'Vendeur returned one')::text);

@@ -485,7 +485,7 @@ function CreditInvoices({ vendeurs, onClose }: { vendeurs: Vendeur[]; onClose: (
           <td className="code">{i.items.map((x) => `${x.qty} ${x.piece ? 'piece' : x.unit} ${x.name}`).join(', ')}</td>
           <td className="r nw"><b>{fUSD(usd(i))}</b><div className="code">{fCDF(i.total)}</div></td><td className="nw">{i.due_date ? ddmm(i.due_date) : '-'}</td>
           <td><div className="act"><button title="View" aria-label={`View ${i.no}`} onClick={() => setView(i)}><Icon n="eye" /></button><button title="Print" aria-label={`Print ${i.no}`} onClick={() => print(i)}><Icon n="printer" /></button>
-            {i.credit_usd != null ? <button title="Edit" aria-label={`Edit ${i.no}`} onClick={() => setEdit(i)}><Icon n="edit" /></button> : null}
+            {i.credit_usd != null && settings.data?.features?.credit_edit ? <button title="Edit" aria-label={`Edit ${i.no}`} onClick={() => setEdit(i)}><Icon n="edit" /></button> : null}
             <button title="Delete" aria-label={`Delete ${i.no}`} onClick={() => setDel(i)}><Icon n="trash" /></button></div></td></tr>)}
       </tbody></table> : <Empty i="receipt" t={inv.isLoading ? 'Loading' : inv.error ? (inv.error as Error).message : 'No credit sales in these dates'} />}</div>
       {view && shop && settings.data ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<><button className="btn" onClick={() => setView(null)}>Close</button><button className="btn ghost" onClick={() => print(view)}><Icon n="printer" /> Print</button></>}>
