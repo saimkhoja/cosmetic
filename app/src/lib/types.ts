@@ -11,6 +11,8 @@ export interface Features { customer_optional?: boolean; barcode?: boolean; till
   stock_only?: boolean;
   /** the Admin enters the supplier's bill straight after receiving goods */
   bill_on_receive?: boolean;
+  /** the Shop Admin may edit credit sales from Vendeurs */
+  credit_edit?: boolean;
   /** the shop admin keeps vendeurs: goods on credit, their payments, promo items and the monthly promo report */
   vendeurs?: boolean;
   /** the shop admin gives promo items free with cash sales (not invoiced); they add up in the monthly promo report */
@@ -124,7 +126,9 @@ export interface Supplier {
   currency: 'USD' | 'FC'; notes: string; active: boolean; account_id: string; supplier_items?: { product_id: string }[];
 }
 export interface Grn { id: string; no: string; supplier_id: string; shop_id?: string | null; ref: string; note: string; status: 'awaiting_bill' | 'billed' | 'cancelled'; bill_voucher_id: string | null; received_by_name: string; received_at: string;
-  cancel_reason?: string | null; cancelled_by_name?: string | null; edited_by_name?: string | null; edited_at?: string | null; grn_items: { product_id: string; qty: number; std_cost_usd?: number; in_cartons?: boolean }[] }
+  cancel_reason?: string | null; cancelled_by_name?: string | null; edited_by_name?: string | null; edited_at?: string | null; grn_items: { product_id: string; qty: number; std_cost_usd?: number; in_cartons?: boolean }[];
+  /** promo items received free with the goods: in the stock, not on the bill */
+  grn_promo_items?: { product_id: string; qty: number }[] }
 /** Goods sent back to a supplier, or billed but not received. Values come separately, for the Admin only. */
 export interface SupplierReturn {
   id: string; no: string; supplier_id: string; kind: 'return' | 'short'; grn_id: string | null; reason: string; note: string; status: 'open' | 'settled' | 'cancelled';

@@ -53,7 +53,7 @@ function useSources(on: boolean, term: string): { sources: Source[]; loading: bo
     if (admin) {
       S.push({ tab: 'Goods in', route: '/goods-in', icon: 'download', recs: [
         ...(grns.data ?? []).map((g): Rec => ({ id: g.id, title: g.no, sub: [supName(g.supplier_id), dt(g.received_at)].join(' · '), anchor: g.no,
-          fields: [['Receipt', g.no], ['Supplier', supName(g.supplier_id)], ['Supplier ref', g.ref], ['Note', g.note], ['Received by', g.received_by_name], ...items(g.grn_items)] })),
+          fields: [['Receipt', g.no], ['Supplier', supName(g.supplier_id)], ['Supplier ref', g.ref], ['Note', g.note], ['Received by', g.received_by_name], ...items(g.grn_items), ...items(g.grn_promo_items ?? [])] })),
         ...(srets.data ?? []).map((r): Rec => ({ id: r.id, title: r.no, sub: [r.kind === 'short' ? 'Claim, not received' : 'Return to supplier', supName(r.supplier_id)].join(' · '), anchor: r.no,
           fields: [['Return', r.no], ['Supplier', supName(r.supplier_id)], ['Reason', r.reason], ['Note', r.note], ['By', r.created_by_name], ...items(r.supplier_return_items)] })),
       ] });
