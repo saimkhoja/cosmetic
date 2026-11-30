@@ -26,4 +26,21 @@ select s.name as shop, d.code as till, count(*) n, to_char(min(i.t) at time zone
   to_char(max(i.received_at) at time zone :'tz', 'DD Mon HH24:MI') last_synced
 from invoices i join shops s on s.id = i.shop_id join devices d on d.id = i.device_id
 where i.t > now() - interval '3 days' and i.received_at > i.t + interval '10 minutes' group by 1, 2 order by 1, 2;
+\echo '== Super mart GB: sales by till and period (by the time of sale, Kinshasa) =='
+select coalesce(d.code, 'ALL') as till, p.label as period, count(i.id) as invoices, coalesce(sum(i.total), 0) as value_cdf,
+  round(coalesce(sum(i.total / coalesce(i.usd_rate, i.rate)), 0), 2) as value_usd
+from (values ('a 29 Nov 22:27 -> 23:56', timestamp '2026-11-29 22:27', timestamp '2026-11-29 23:56'),
+             ('b 29 Nov 23:56 -> 30 Nov 00:00', timestamp '2026-11-29 23:56', timestamp '2026-11-30 00:00'),
+             ('c 30 Nov 00:00 -> 16:17', timestamp '2026-11-30 00:00', timestamp '2026-11-30 16:17'),
+             ('d 30 Nov 16:17 -> 16:20', timestamp '2026-11-30 16:17', timestamp '2026-11-30 16:20'),
+             ('e 30 Nov 16:20 -> 23:59', timestamp '2026-11-30 16:20', timestamp '2026-12-01 00:00')) p(label, f, t)
+join shops s on s.name = 'Super mart GB'
+join invoices i on i.shop_id = s.id and i.t >= (p.f at time zone :'tz') and i.t < (p.t at time zone :'tz')
+left join devices d on d.id = i.device_id
+group by grouping sets ((d.code, p.label), (p.label)) order by 1, 2;
+\echo '== Super mart GB: each sale from 29 Nov 22:27 to 30 Nov 00:30 =='
+select i.no, d.code as till, i.cashier_name, to_char(i.t at time zone :'tz', 'DD Mon HH24:MI:SS') as sold_at,
+  to_char(i.received_at at time zone :'tz', 'DD Mon HH24:MI:SS') as synced_at, i.total, round(i.total / coalesce(i.usd_rate, i.rate), 2) as usd, i.paid_usd
+from invoices i join shops s on s.id = i.shop_id and s.name = 'Super mart GB' join devices d on d.id = i.device_id
+where i.t >= (timestamp '2026-11-29 22:27' at time zone :'tz') and i.t < (timestamp '2026-11-30 00:30' at time zone :'tz') order by i.t;
 rollback;
