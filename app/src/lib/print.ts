@@ -141,7 +141,7 @@ export interface Slip {
 }
 /** Day end slip in the shop's shift end format. Collected USD is what was paid in dollars (when USD payment is on); returns are in CDF. */
 /** extra: the till (combined when absent) and the shift (number and times) of a shift end report. */
-export function shiftSlipHTML(s: Slip, user: string, day: string, rate: number, extra?: { till?: string | null; shift?: string }) {
+export function shiftSlipHTML(s: Slip, user: string, day: string, rate: number, extra?: { till?: string | null; shift?: string; period?: boolean }) {
   const d = new Date(), isToday = day === today();
   const ddmm = day.slice(8, 10) + '-' + day.slice(5, 7) + '-' + day.slice(0, 4);
   const when = isToday ? `${ddmm} ${d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })}` : ddmm;
@@ -152,8 +152,8 @@ export function shiftSlipHTML(s: Slip, user: string, day: string, rate: number, 
   const vu = Number(s.vendeur_usd ?? 0), vc = Number(s.vendeur_cdf ?? (s.vendeur_usd == null ? s.vendeur_paid ?? 0 : 0));
   const sg = (n: number, f: (n: number) => string) => (n > 0 ? '+' : n < 0 ? '-' : '') + f(Math.abs(n));
   const hr = '<tr><td colspan="2"><hr></td></tr>', bold = (a: string, b: string) => row(a, b).replace('<tr>', '<tr style="font-weight:700;font-size:13.5px">');
-  return `<div class="receipt slip"><div class="c" style="font-size:19px;font-weight:700;letter-spacing:.04em;margin:4px 0 6px">Shift End Report</div><table>${hr}
-  ${row('Date', when)}${row('User', esc(user))}${row('Shop', esc(s.shop_name))}${extra ? row('Till', esc(extra.till ?? 'All tills')) : ''}${extra?.shift ? row('Shift', esc(extra.shift)) : ''}${row('TAUX', fc(rate))}${hr}
+  return `<div class="receipt slip"><div class="c" style="font-size:19px;font-weight:700;letter-spacing:.04em;margin:4px 0 6px">${extra?.period ? 'Sales Report' : 'Shift End Report'}</div><table>${hr}
+  ${row('Date', when)}${row('User', esc(user))}${row('Shop', esc(s.shop_name))}${extra ? row('Till', esc(extra.till ?? 'All tills')) : ''}${extra?.shift ? row(extra.period ? 'Period' : 'Shift', esc(extra.shift)) : ''}${row('TAUX', fc(rate))}${hr}
   ${row('Total Invoice', s.n)}${row('Invoice Value USD', u3(s.value_usd))}${row('Invoice Value CDF', fc(s.value_fc))}${Number(s.on_credit) ? row('On credit CDF', fc(Number(s.on_credit))) : ''}${hr}
   ${vu || vc ? vendeurRows(s, cu - vu, cc - vc, row, u3, fc, hr) : ''}${row('Collected USD', u3(cu))}${row('Collected CDF', fc(cc))}${row('Return USD', u3(0))}${row('Return CDF', fc(s.returned))}${hr}
   ${Number(s.fx_n) || xu || xc ? row('Exchange USD', sg(xu, u3)) + row('Exchange CDF', sg(xc, fc)) : ''}${eu || ec ? row('Expenses USD', sg(-eu, u3)) + row('Expenses CDF', sg(-ec, fc)) : ''}${Number(s.fx_n) || xu || xc || eu || ec ? hr : ''}
