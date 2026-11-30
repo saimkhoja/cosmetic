@@ -4,6 +4,7 @@
 import type { Company, Delivery, Invoice, InvoiceItem, Product, PromoData, Shop, Statement, VendeurStatement } from './types';
 import { mergeCurrencies } from './vouchers';
 import { ctnTxt, pcValue, stockValue, unitsOf } from './units';
+import { barcodesOf } from './items';
 import { dt, esc, fCDF, fNum, fUSD, sum, toCDF, today } from './format';
 
 export function printHTML(html: string) {
@@ -205,9 +206,11 @@ export function reportHTML(r: Report, c: Company, where: string, by: string, sho
 }
 
 export type TicketUnit = 'pcs' | 'half dzn' | 'dzn' | 'carton';
-export type TicketLayout = 'a4' | 'label' | 'roll' | 'rollsm';
-/** Price tickets: an A4 sheet (3 x 8 tickets of 70 x 37 mm), one 50 x 30 mm label per ticket for a label printer, or
- *  one big bold ticket per cut on the receipt printer's 80 mm roll, lying sideways (every price large, all at one size, in black boxes).
+export type TicketLayout = 'shelf' | 'label' | 'roll' | 'rollsm';
+/** Price tickets: one 50 x 30 mm label per ticket for a label printer, or one ticket per cut on the receipt printer's
+ *  80 mm roll: the shelf ticket (72 x 33 mm across the roll: the name on top, the price large and bold in the middle,
+ *  the barcode number under it and a line to cut along), or a big bold ticket lying sideways (every price large, all at
+ *  one size, in black boxes), or a small boxed one.
  *  Only the chosen units are printed (pcs also covers a set and its piece). Items with none of them are left out. */
 export function ticketsHTML(items: { p: Product; copies: number }[], rate: number, layout: TicketLayout, shopName = '', units: TicketUnit[] = ['pcs', 'half dzn', 'dzn', 'carton']) {
   const want = (u: { u: string; piece?: boolean }) => units.includes((u.u === 'set' || u.piece ? 'pcs' : u.u) as TicketUnit);
@@ -217,15 +220,18 @@ export function ticketsHTML(items: { p: Product; copies: number }[], rate: numbe
     if (!us.length) return '';
     const up = (t: string) => esc(t.toLocaleUpperCase('fr'));   // tickets are printed in capitals
     const price = (u: (typeof us)[number]) => `${fNum(toCDF(u.usd, rate))} <small>CDF</small>`;
+    // the shelf ticket, as the shop's old ones: the name as written, "FC 3700/Pcs" in bold, the barcode number
+    if (layout === 'shelf') {
+      const per = (u: (typeof us)[number]) => (u.piece ? 'Piece' : u.u === 'pcs' ? 'Pcs' : u.u === 'set' ? 'Set' : u.u === 'half dzn' ? 'Half dz' : u.u === 'dzn' ? 'Dz' : u.u === 'carton' ? `Ctn ${u.mult}` : u.u);
+      const code = barcodesOf(p)[0] ?? p.sku;
+      return `<div class="ticket roll shelf"><div class="tk"><div class="tn"><div>${esc(p.name).split(' ').map((w) => `<span>${w}</span>`).join(' ')}</div></div><div class="tps n${us.length}">${us.map((u) => `<div class="tp"><b>FC ${n0(toCDF(u.usd, rate))}/${per(u)}</b></div>`).join('')}</div><div class="tf">${esc(code)}</div></div></div>`;
+    }
     // on the roll the ticket lies sideways, 100 x 70 mm, turned to run along the paper
     if (layout === 'roll' || layout === 'rollsm') return `<div class="ticket roll${layout === 'rollsm' ? ' sm' : ''}"><div class="tk"><div class="tn"><div>${up(p.name).split(' ').map((w) => `<span>${w}</span>`).join(' ')}</div></div><div class="tps n${us.length}">${us.map((u) => `<div class="tp"><span>${up(label(u))}</span><b>${price(u)}</b></div>`).join('')}</div><div class="tf"><span>${up(p.sku)}</span><span>${up(shopName)}</span></div></div></div>`;
     return `<div class="ticket ${layout}"><div class="tn">${up(p.name)}</div><div class="tl">${us.map((u) => `<div class="tu"><span>${up(label(u))}</span><b>${fCDF(toCDF(u.usd, rate))}</b></div>`).join('')}</div><div class="tf"><span>${up(p.sku)}</span><span>${up(shopName)}</span></div></div>`;
   };
   const all = items.flatMap((x) => { const t = one(x.p); return t ? Array.from({ length: Math.max(0, Math.min(200, x.copies)) }, () => t) : []; });
-  if (layout !== 'a4') return all.join('<div class="pagebreak"></div>');
-  const pages: string[] = [];
-  for (let i = 0; i < all.length; i += 24) pages.push(`<div class="tsheet">${all.slice(i, i + 24).join('')}</div>`);
-  return pages.join('<div class="pagebreak"></div>');
+  return all.join('<div class="pagebreak"></div>');
 }
 
 /** Short reference of an order sent by a till with the old app, which printed no invoice for it. */
