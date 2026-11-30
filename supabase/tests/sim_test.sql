@@ -1202,6 +1202,22 @@ select t.ok((t.get('t2')::jsonb->'slip'->>'n')::int = 0, 'the till''s next shift
 select t.ok((t.get('t2')::jsonb->'slip'->'day'->>'n') = (t.get('t1')::jsonb->'slip'->>'n'), 'and its day so far is that till''s own shifts, not all tills''');
 -- the day keeps every shift together
 select t.ok((public.shift_end_report('2468', 'day', null, current_date)->'slip'->>'n')::int = (t.get('day0')::jsonb->'slip'->>'n')::int + 2, 'the day end report still has the whole day');
+-- Change time: a period the Shop Admin chooses, in the shop's clock time; it only prints, the shift is not closed
+select t.put('nsc', (select count(*) from shift_closes)::text);
+select t.put('per', public.shift_end_report('2468', 'period', null, null, null, (now() at time zone (select tz from settings where id = 1))::date::timestamp,
+  (now() at time zone (select tz from settings where id = 1)) + interval '1 minute')::text);
+select t.ok((t.get('per')::jsonb->'slip'->>'n') = (public.shift_end_report('2468', 'day', null, current_date)->'slip'->>'n')
+  and (t.get('per')::jsonb->'slip'->>'value_fc') = (public.shift_end_report('2468', 'day', null, current_date)->'slip'->>'value_fc'),
+  'a chosen period of the whole day has the day end report''s invoices and value');
+select t.ok((t.get('per')::jsonb->>'to')::timestamptz <= now() and (t.get('per')::jsonb->>'period')::boolean, 'it ends now at the latest');
+select t.ok((select count(*) from shift_closes)::text = t.get('nsc'), 'a chosen period closes no shift');
+select t.ok((public.shift_end_report('2468', 'period', t.get('dev1')::uuid, null, null, (now() at time zone (select tz from settings where id = 1))::date::timestamp,
+  (now() at time zone (select tz from settings where id = 1)))->'slip'->>'n') = (t.get('d1')::jsonb->'slip'->>'n'), 'and for one till, only that till''s sales');
+select t.fails($$select public.shift_end_report('2468', 'period', null, null, null, now()::timestamp, now()::timestamp - interval '1 hour')$$, 'The start must be before the end', 'the start must be before the end');
+select t.fails($$select public.shift_end_report('2468', 'period', null, null, null, now()::timestamp - interval '40 days', now()::timestamp)$$, '31 days or less', 'a period is 31 days at most');
+-- the tills by their till operator's username
+select t.ok((select jsonb_object_agg(x->>'code', x->>'user') from jsonb_array_elements(public.shop_tills()) x) = '{"T1": "till.gombe", "T2": "admin.gombe"}'::jsonb,
+  'each till is shown with the username of its till operator (or of whoever sold on it, when no till user did)');
 -- reprint: the same as printed, even after more sales
 select t.ok((public.shift_end_report('2468', 'reprint', null, null, (select id from shift_closes where shift_no = 1 and device_id is null and shop_id = t.get('gom')::uuid))->'slip')
   = (t.get('shf1')::jsonb->'slip'), 'a printed shift prints again the same');
@@ -1213,6 +1229,7 @@ select t.as('00000000-0000-0000-0000-00000000000e');
 select t.ok((select count(*) from shift_closes) = 0, 'another shop''s shifts are not shown');
 select t.as('00000000-0000-0000-0000-00000000000a');
 select t.ok(exists (select 1 from audit_log where action like 'Shift end report 3 of % (all tills) printed, 2 invoices%'), 'each shift printed is in the activity log');
+select t.ok(exists (select 1 from audit_log where action like 'Sales report from % to % (all tills) printed with the passcode'), 'a chosen period printed is in the activity log');
 reset role;
 update settings set features = features - 'till_sells' where id = 1;
 

@@ -540,13 +540,15 @@ function PriceCheck({ products, stock, rate, onClose }: { products: Product[]; s
 function CashModal({ total, info, prints, rate, usdRate, usdPay, onClose, onPay }: { total: number; info: string; prints: boolean; rate: number; usdRate: number; usdPay: boolean; onClose: () => void; onPay: (pay: PayIn) => Promise<void> }) {
   const [v, setV] = useState(''), [u, setU] = useState(''), [back, setBack] = useState(false), [busy, setBusy] = useState(false);
   const P = payment(total, rate, usdPay ? u : 0, v, back, usdRate), any = !!u || !!v;
-  // a barcode scanned into the box by mistake is far more digits than any amount
-  const odd = v.replace(/\D/g, '').length >= 10 || u.replace(/\D/g, '').length >= 10;
-  const go = () => { if (P.short || odd || busy) return; setBusy(true); void onPay(P.pay).finally(() => setBusy(false)); };
+  // a barcode scanned into the box by mistake is far more digits than any amount; and an amount typed wrong (4500 in
+  // USD for 4500 CDF) makes change worth more than a $100 note: both are flagged and the sale waits until corrected
+  const odd = v.replace(/\D/g, '').length >= 10 || u.replace(/\D/g, '').length >= 10, big = !odd && P.change > Math.round(100 * P.rate);
+  const wrong = odd || big;
+  const go = () => { if (P.short || wrong || busy) return; setBusy(true); void onPay(P.pay).finally(() => setBusy(false)); };
   const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
   const rest = P.change - Math.round(P.maxDollars * P.rate);
   return (
-    <Modal title="Payment" icon="cash" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn go" disabled={P.short > 0 || odd || busy} onClick={go}><Icon n="cash" /> {prints ? 'Take cash and print' : 'Take cash'}</button></>}>
+    <Modal title="Payment" icon="cash" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn go" disabled={P.short > 0 || wrong || busy} onClick={go}><Icon n="cash" /> {prints ? 'Take cash and print' : 'Take cash'}</button></>}>
       <div className="paytotal"><small>{info}</small><b>{fCDF(total)}</b>{usdPay ? <small>Due in USD <span id="usddue" className="due">{fUSD(P.due)}</span> · 1 USD = {fCDF(P.rate)}</small> : null}</div>
       <div className="cashin">
         {usdPay ? <div className="frow">
@@ -557,11 +559,12 @@ function CashModal({ total, info, prints, rate, usdRate, usdPay, onClose, onPay 
           {usdNotes(P.due).map((n) => <button key={'u' + n} type="button" className={P.usd === n && !v ? 'on' : ''} onClick={() => { setU(String(n)); setV(''); }}>${n}</button>)}
           <button type="button" className={!u && P.cdf === total ? 'on' : ''} onClick={() => { setU(''); setV(String(total)); }}>Exact CDF</button>
         </> : cashNotes(total).map((n) => <button key={n} type="button" className={!u && P.cdf === n ? 'on' : ''} onClick={() => setV(String(n))}>{n === total ? 'Exact' : fCDF(n)}</button>)}</div>
-        <div id="cashchange" className={`paychange ${!any ? '' : odd || P.short ? 'bad' : 'ok'}`}>
+        <div id="cashchange" className={`paychange ${!any ? '' : wrong || P.short ? 'bad' : 'ok'}`}>
           <span>{odd ? 'Check the amount' : any && P.short ? (usdPay ? 'Still to pay' : 'Not enough cash') : 'Change to give'}</span>
           <b>{!any || odd ? '-' : P.short ? (usdPay ? `${fCDF(P.toPay)} (≈ ${fUSD(Math.ceil((P.short / P.rate) * 100) / 100)})` : fCDF(P.toPay)) : P.changeUsd ? `$${P.changeUsd} + ${fCDF(P.changeCdf)}` : fCDF(P.change)}</b></div>
+        {big ? <div id="paybig" className="lerr" role="alert"><b>Check the amount received.</b> The change would be {fCDF(P.change)}, more than $100.{usdPay && P.usd ? ` Was ${fNum(P.usd)} typed in USD instead of CDF?` : ''} Correct it to take the cash.</div> : null}
         {any && !odd && P.toPay > P.short ? <div id="payround" className="paynote">Exactly {fCDF(P.short)}, rounded up by {fNum(P.toPay - P.short)} FC</div> : null}
-        {usdPay && P.maxDollars > 0 && !odd ? <button id="dollarsback" type="button" className={`btn sm full ${back ? 'primary' : 'ghost'}`} onClick={() => setBack(!back)}>
+        {usdPay && P.maxDollars > 0 && !wrong ? <button id="dollarsback" type="button" className={`btn sm full ${back ? 'primary' : 'ghost'}`} onClick={() => setBack(!back)}>
           {back ? `Giving $${P.maxDollars} + ${fCDF(rest)}: tap for all in CDF` : `Give dollars back: $${P.maxDollars} + ${fCDF(rest)}`}</button> : null}
       </div>
     </Modal>

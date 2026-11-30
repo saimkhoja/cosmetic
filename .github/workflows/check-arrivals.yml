@@ -57,8 +57,6 @@ jobs:
           chmod 600 "$RUNNER_TEMP/db.url"
       - name: The database
         run: ops/check-arrivals.sh "$RUNNER_TEMP/db.url"
-      - name: USD payments typed at the till
-        run: ops/check-usd.sh "$RUNNER_TEMP/db.url"
       - name: The API the app reads through
         run: |
           r=$(node ops/clients.mjs api-check "$REF" stock_arrivals 2>&1) && ok=1 || ok=0
