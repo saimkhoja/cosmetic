@@ -50,6 +50,6 @@ if ! diff -q "$TMP/expected.tsv" "$TMP/actual.tsv" >/dev/null; then
   err "the restored database does not match the backup"
 fi
 tables=$(wc -l < "$TMP/expected.tsv"); rows=$(awk -F'\t' '{s += $2} END {print s}' "$TMP/expected.tsv")
-summary=$(grep -E '^public\.(invoices|products|vouchers)	|^auth\.users	' "$TMP/expected.tsv" | sed 's/^[a-z]*\.//; s/\t/ /' | paste -sd, - | sed 's/,/, /g')
+summary=$({ grep -E '^public\.(invoices|products|vouchers|tenants)	|^auth\.users	' "$TMP/expected.tsv" || true; } | sed 's/^[a-z]*\.//; s/\t/ /' | paste -sd, - | sed 's/,/, /g')
 echo "Restored and checked: $tables tables, $rows rows, all as in the backup ($summary)."
 echo "### $NAME: restored and checked, $tables tables, $rows rows ($summary)" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

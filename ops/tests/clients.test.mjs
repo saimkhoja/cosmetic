@@ -51,8 +51,8 @@ test('list: every client with a project ref, read-only, with its backup folder a
   const r = await run(['list']);
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), [
-    { subdomain: 'sapcongo', ref: CLIENT, status: 'active', folder: 'client2', db_secret: 'CLIENT2_DB_URL' },
-    { subdomain: 'new-shop', ref: PAUSED, status: 'suspended', folder: 'new-shop', db_secret: 'NEW_SHOP_DB_URL' },
+    { subdomain: 'sapcongo', ref: CLIENT, status: 'active', folder: 'client2', db_secret: 'CLIENT2_DB_URL', kind: 'client' },
+    { subdomain: 'new-shop', ref: PAUSED, status: 'suspended', folder: 'new-shop', db_secret: 'NEW_SHOP_DB_URL', kind: 'client' },
   ]);
   assert.match(r.stderr, /noref has no project_ref/);
   assert.equal(calls[0].body.read_only, true);
@@ -65,6 +65,30 @@ test('list <subdomain>: just that one, or a clear error', async () => {
   const missing = await run(['list', 'nobody']);
   assert.notEqual(missing.code, 0);
   assert.match(missing.stderr, /No client "nobody"/);
+});
+
+test('list --with-control: the control project is one more job, in the control/ folder', async () => {
+  const r = await run(['list', '--with-control']);
+  assert.equal(r.code, 0, r.stderr);
+  const jobs = JSON.parse(r.stdout);
+  assert.equal(jobs.length, 3);
+  assert.deepEqual(jobs[2], { subdomain: 'control', ref: CONTROL, status: 'active', folder: 'control', db_secret: 'CONTROL_DB_URL', kind: 'control' });
+  const only = await run(['list', 'control', '--with-control']);
+  assert.equal(only.code, 0, only.stderr);
+  assert.deepEqual(JSON.parse(only.stdout).map((j) => j.kind), ['control']);
+  // without the flag the control project is not a job, and not a client either
+  assert.equal(JSON.parse((await run(['list'])).stdout).some((j) => j.kind === 'control'), false);
+  assert.notEqual((await run(['list', 'control'])).code, 0);
+  assert.match((await run(['list', '--bogus'])).stderr, /Unknown option: --bogus/);
+});
+
+test('list --with-control: a client whose backups would go into control/ is refused', async () => {
+  rows.push({ subdomain: 'shop9', project_ref: 'shop9refdddddddddddd', backup_name: 'control', status: 'active' });
+  try {
+    const r = await run(['list', '--with-control']);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /shop9 uses the name "control"/);
+  } finally { rows.pop(); }
 });
 
 test('db-url: a temporary login through the session pooler, password encoded, file private', async () => {

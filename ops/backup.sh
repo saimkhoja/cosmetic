@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dumps one client's database, checks the dump, encrypts it and uploads it to the backup bucket (and to the second,
+# Dumps one client's database (or, with BACKUP_KIND=control, the control project), checks the dump, encrypts it and uploads it to the backup bucket (and to the second,
 # off-site bucket when one is set up). Used by .github/workflows/backup.yml (every night) and migrate.yml (just before
 # a database update), zero-stock.yml and restore-on-order.yml (just before they change anything).
 #
@@ -27,18 +27,24 @@ if [[ $off_set == 0 ]]; then echo "${GITHUB_ACTIONS:+::warning::}No second copy:
 DB=$(<"$URL_FILE")
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 NOW=${BACKUP_TIME:-now}   # set only by the tests
+KIND=${BACKUP_KIND:-client}   # "control": the control project (the list of clients), not a client's database
+[[ $KIND == client || $KIND == control ]] || { err "BACKUP_KIND must be client or control"; exit 2; }
 
 # a temporary login from the Management API dumps as postgres, like a postgres connection does
 role=()
 [[ $("$PSQL" "$DB" -XqtAc "select current_user <> 'postgres' and pg_has_role(current_user, 'postgres', 'member')") == t ]] && role=(--role=postgres)
 
 FILE="$FOLDER-$(date -u -d "$NOW" +%Y-%m-%d-%H%M)${LABEL:+-$LABEL}.dump"
-"$PG_DUMP" "$DB" "${role[@]}" --format=custom --no-owner --no-privileges \
-  --schema=public --schema=app --schema=auth --file="$TMP/$FILE"
-# a usable backup: readable, and it has the invoices and the logins
+if [[ $KIND == control ]]; then schemas=(--schema=public); else schemas=(--schema=public --schema=app --schema=auth); fi
+"$PG_DUMP" "$DB" "${role[@]}" --format=custom --no-owner --no-privileges "${schemas[@]}" --file="$TMP/$FILE"
+# a usable backup: readable, and it has the invoices and the logins (the control project: the list of clients)
 "$PG_RESTORE" --list "$TMP/$FILE" > "$TMP/list.txt"
-grep -q 'TABLE DATA public invoices' "$TMP/list.txt" && grep -q 'TABLE DATA auth users' "$TMP/list.txt" \
-  || { err "$FOLDER: the dump has no invoices or no logins table"; exit 1; }
+if [[ $KIND == control ]]; then
+  grep -q 'TABLE DATA public tenants' "$TMP/list.txt" || { err "$FOLDER: the dump has no tenants table: is this the control project?"; exit 1; }
+else
+  grep -q 'TABLE DATA public invoices' "$TMP/list.txt" && grep -q 'TABLE DATA auth users' "$TMP/list.txt" \
+    || { err "$FOLDER: the dump has no invoices or no logins table"; exit 1; }
+fi
 echo "Dump: $(du -h "$TMP/$FILE" | cut -f1), $(grep -c 'TABLE DATA' "$TMP/list.txt") tables"
 
 gpg --batch --yes --symmetric --cipher-algo AES256 --pinentry-mode loopback --passphrase-fd 0 \

@@ -2,7 +2,9 @@
 // Reads the list of clients from the control project and gives the workflows a way into each client's database,
 // through the Supabase Management API (https://api.supabase.com). Used by .github/workflows/migrate.yml and backup.yml.
 //
-//   node ops/clients.mjs list [subdomain]       JSON list of clients to work on (all, or the one named)
+//   node ops/clients.mjs list [subdomain] [--with-control]
+//                                               JSON list of clients to work on (all, or the one named); with
+//                                               --with-control the control project too (kind "control", folder control)
 //   node ops/clients.mjs db-url <ref> <file>    writes a connection string for that project to <file>
 //   node ops/clients.mjs api-check <ref> <table> asks the project's API (as an anonymous visitor) whether it serves <table>
 //
@@ -12,21 +14,28 @@
 // db-url asks Supabase for a temporary database login (it expires by itself; the same thing the Supabase CLI does),
 // so no client's database password is stored anywhere. Inside GitHub Actions the password is masked in the logs.
 import { writeFileSync } from 'node:fs';
-import { api, controlQuery, die, inActions, REF } from './lib.mjs';
+import { api, controlQuery, controlRef, die, inActions, REF } from './lib.mjs';
 
 /** The folder a client's backups go in, and the GitHub secret that may hold its own database address (e.g. CLIENT2_DB_URL). */
-function jobFor(t) {
+function jobFor(t, kind = 'client') {
   const folder = t.backup_name || t.subdomain;
-  return { subdomain: t.subdomain, ref: t.project_ref, status: t.status, folder, db_secret: `${folder.toUpperCase().replace(/-/g, '_')}_DB_URL` };
+  return { subdomain: t.subdomain, ref: t.project_ref, status: t.status, folder, db_secret: `${folder.toUpperCase().replace(/-/g, '_')}_DB_URL`, kind };
 }
 
-async function list(only) {
+/** withControl: the control project itself is one more job (its backups go in control/), for backup.yml and
+ *  restore-test.yml; "control" then also names it for the "only" filter. */
+async function list(only, withControl = false) {
   const rows = await controlQuery(`select subdomain, project_ref, backup_name, status from public.tenants
             where status in ('active', 'suspended') order by created_at, subdomain`, undefined, true);
-  let jobs = rows.map(jobFor);
+  let jobs = rows.map((t) => jobFor(t));
   const noRef = jobs.filter((j) => !j.ref || !REF.test(j.ref));
   for (const j of noRef) console.error(`${inActions ? '::warning::' : ''}${j.subdomain} has no project_ref in the control project, so it is skipped. Fill it in with control/scripts/add_tenant.sql.`);
   jobs = jobs.filter((j) => !noRef.includes(j));
+  if (withControl) {
+    const clash = jobs.find((j) => j.folder === 'control' || j.subdomain === 'control');
+    if (clash) die(`The client ${clash.subdomain} uses the name "control", which is kept for the control project's own backups. Give it another backup_name.`);
+    jobs.push(jobFor({ subdomain: 'control', project_ref: controlRef(), status: 'active', backup_name: 'control' }, 'control'));
+  }
   if (only) {
     jobs = jobs.filter((j) => j.subdomain === only.trim().toLowerCase());
     if (!jobs.length) die(`No client "${only}" with a project_ref in the control project.`);
@@ -72,9 +81,12 @@ async function apiCheck(ref, table) {
   else die(`The API does NOT serve ${table}: HTTP ${r.status} ${code} ${body.slice(0, 200)}`);
 }
 
-const [cmd, a, b] = process.argv.slice(2);
-if (cmd === 'list') await list(a);
+const flags = process.argv.slice(2).filter((x) => x.startsWith('--'));
+const [cmd, a, b] = process.argv.slice(2).filter((x) => !x.startsWith('--'));
+const unknown = flags.filter((f) => f !== '--with-control');
+if (unknown.length) die(`Unknown option: ${unknown.join(' ')}`);
+if (cmd === 'list') await list(a, flags.includes('--with-control'));
 else if (cmd === 'db-url') await dbUrl(a, b);
 else if (cmd === 'api-check') await apiCheck(a, b);
 else if (cmd) die(`Unknown command: ${cmd}`);
-else die('Usage: clients.mjs list [subdomain] | db-url <ref> <file>');
+else die('Usage: clients.mjs list [subdomain] [--with-control] | db-url <ref> <file>');

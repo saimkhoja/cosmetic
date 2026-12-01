@@ -1,6 +1,6 @@
 # Nightly encrypted backup of every client's database to Cloudflare R2 (or any S3-compatible storage), and to a
 # second, off-site bucket when one is set up. The clients come from the control project (control/README.md); each is
-# backed up in its own job by ops/backup.sh, into daily/<folder>/; the backup of the 1st of each month also goes to
+# backed up in its own job by ops/backup.sh, into daily/<folder>/, and so is the control project itself (control/); the backup of the 1st of each month also goes to
 # monthly/<folder>/. <folder> is the client's backup_name (e.g. client2). The bucket's rules (ops/r2-rules.mjs) lock
 # the copies and delete old ones. At the end, the monitoring service is told how it went (ops/ping.sh).
 # See deploy/DEPLOY.md, section 8.
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       client:
-        description: 'Only this client (its subdomain). Empty = every client.'
+        description: 'Only this client (its subdomain, or control for the control project). Empty = every client and the control project.'
         required: false
         default: ''
 permissions:
@@ -41,7 +41,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           CONTROL_PROJECT_REF: ${{ secrets.CONTROL_PROJECT_REF }}
           ONLY: ${{ inputs.client }}
-        run: node ops/clients.mjs list "$ONLY"
+        run: node ops/clients.mjs list "$ONLY" --with-control
 
   backup:
     needs: clients
@@ -56,6 +56,7 @@ jobs:
         client: ${{ fromJSON(needs.clients.outputs.clients) }}
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      BACKUP_KIND: ${{ matrix.client.kind }}
       BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

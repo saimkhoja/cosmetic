@@ -1,4 +1,4 @@
-# Every month, proves each client's newest backup can really be brought back: downloads it, checks that the second
+# Every month, proves each client's (and the control project's) newest backup can really be brought back: downloads it, checks that the second
 # (off-site) copy exists too, restores it into a throwaway database on the runner (with the migrations, through
 # supabase/scripts/restore_backup.sh) and checks every table's rows against the backup (ops/restore-test.sh).
 # A backup older than 36 hours also fails it: the nightly backup has stopped. Nothing touches the clients' databases.
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       client:
-        description: 'Only this client (its subdomain). Empty = every client.'
+        description: 'Only this client (its subdomain, or control for the control project). Empty = every client and the control project.'
         required: false
         default: ''
 permissions:
@@ -35,7 +35,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           CONTROL_PROJECT_REF: ${{ secrets.CONTROL_PROJECT_REF }}
           ONLY: ${{ inputs.client }}
-        run: node ops/clients.mjs list "$ONLY"
+        run: node ops/clients.mjs list "$ONLY" --with-control
 
   restore:
     needs: clients
@@ -73,7 +73,11 @@ jobs:
           for i in $(seq 1 60); do PGPASSWORD=postgres "$PSQL" -h 127.0.0.1 -p 54329 -U postgres -tAc 'select 1' >/dev/null 2>&1 && break; sleep 2; done
           sleep 3
           printf 'postgresql://postgres:postgres@127.0.0.1:54329/postgres' > "$RUNNER_TEMP/db.url"
-          PATH=/usr/lib/postgresql/17/bin:$PATH ops/migrate.sh "$RUNNER_TEMP/db.url" apply | tail -1
+          if [ "${{ matrix.client.kind }}" = control ]; then
+            for f in control/migrations/*.sql; do PGPASSWORD=postgres "$PSQL" -h 127.0.0.1 -p 54329 -U postgres -v ON_ERROR_STOP=1 -q -f "$f"; done
+          else
+            PATH=/usr/lib/postgresql/17/bin:$PATH ops/migrate.sh "$RUNNER_TEMP/db.url" apply | tail -1
+          fi
       - name: Get the newest backup
         run: |
           key=$(ops/find-backup.sh "$FOLDER") || { echo "::error::No backup at all for $FOLDER"; exit 1; }

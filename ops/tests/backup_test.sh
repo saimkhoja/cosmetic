@@ -7,18 +7,12 @@ cd "$(dirname "$0")/../.."
 URL_FILE=${1:?db url file}
 bad() { echo "FAIL: backup: $*"; exit 1; }
 ok() { echo "ok - $*"; }
-if ! command -v moto_server >/dev/null || ! command -v aws >/dev/null; then
-  [[ -n ${CI:-} ]] && bad "moto_server and the aws CLI are needed"
-  echo "moto_server or aws CLI not installed: backup tests skipped"; exit 0
-fi
+source ops/tests/lib-s3.sh
+s3_available || { echo "moto_server or aws CLI not installed: backup tests skipped"; exit 0; }
 T=$(mktemp -d)
-PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-moto_server -p "$PORT" > "$T/moto.log" 2>&1 & MOTO=$!
-trap 'kill $MOTO 2>/dev/null || true; rm -rf "$T"' EXIT
-for _ in $(seq 1 50); do curl -s "http://127.0.0.1:$PORT" >/dev/null && break; sleep 0.2; done
-
-export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
-export R2_ENDPOINT=http://127.0.0.1:$PORT R2_BUCKET=r2-test BACKUP_PASSPHRASE='correct horse battery staple'
+start_s3 "$T"
+trap 'kill $MOTO_PID 2>/dev/null || true; rm -rf "$T"' EXIT
+export R2_BUCKET=r2-test BACKUP_PASSPHRASE='correct horse battery staple'
 s3() { aws --endpoint-url "$R2_ENDPOINT" "$@"; }
 s3 s3 mb s3://r2-test >/dev/null; s3 s3 mb s3://offsite-test >/dev/null
 keys() { s3 s3 ls "s3://$1/" --recursive | awk '{print $4}' | sort; }
