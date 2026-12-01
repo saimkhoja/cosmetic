@@ -7,6 +7,7 @@
 //                                               separated by commas, or "all"); with
 //                                               --with-control the control project too (kind "control", folder control)
 //   node ops/clients.mjs db-url <ref> <file>    writes a connection string for that project to <file>
+//                                               (<ref> "control": the control project, CONTROL_PROJECT_REF)
 //   node ops/clients.mjs api-check <ref> <table> asks the project's API (as an anonymous visitor) whether it serves <table>
 //
 // Environment: SUPABASE_ACCESS_TOKEN (a personal access token: supabase.com → Account → Access Tokens)
@@ -35,7 +36,10 @@ async function list(only, withControl = false) {
   if (withControl) {
     const clash = jobs.find((j) => j.folder === 'control' || j.subdomain === 'control');
     if (clash) die(`The client ${clash.subdomain} uses the name "control", which is kept for the control project's own backups. Give it another backup_name.`);
-    jobs.push(jobFor({ subdomain: 'control', project_ref: controlRef(), status: 'active', backup_name: 'control' }, 'control'));
+    // its ref is the CONTROL_PROJECT_REF secret: GitHub drops a job output that contains a secret (the whole list),
+    // so the list says "control" and db-url looks the ref up from the secret
+    controlRef();
+    jobs.push(jobFor({ subdomain: 'control', project_ref: 'control', status: 'active', backup_name: 'control' }, 'control'));
   }
   // one subdomain, several separated by commas, or "all"
   const wanted = (only || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -49,6 +53,7 @@ async function list(only, withControl = false) {
 }
 
 async function dbUrl(ref, file) {
+  if (ref === 'control') ref = controlRef();   // the control project (list --with-control)
   if (!REF.test(ref || '')) die(`Not a project ref: ${ref}`);
   if (!file) die('Usage: clients.mjs db-url <ref> <file>');
   const project = await api('GET', `/v1/projects/${ref}`);
