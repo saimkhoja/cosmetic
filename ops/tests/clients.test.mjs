@@ -67,6 +67,19 @@ test('list <subdomain>: just that one, or a clear error', async () => {
   assert.match(missing.stderr, /No client "nobody"/);
 });
 
+test('list a,b and all: several clients by name, or every one', async () => {
+  let r = await run(['list', ' sapcongo , NEW-SHOP ']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).map((j) => j.subdomain), ['sapcongo', 'new-shop']);
+  r = await run(['list', 'all']);
+  assert.equal(JSON.parse(r.stdout).length, 2);
+  r = await run(['list', 'sapcongo,control', '--with-control']);
+  assert.deepEqual(JSON.parse(r.stdout).map((j) => j.subdomain), ['sapcongo', 'control']);
+  r = await run(['list', 'sapcongo,nobody']);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /No client "nobody"/);
+});
+
 test('list --with-control: the control project is one more job, in the control/ folder', async () => {
   const r = await run(['list', '--with-control']);
   assert.equal(r.code, 0, r.stderr);

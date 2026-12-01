@@ -24,7 +24,7 @@ out=$(BACKUP_TIME='2026-11-14 01:17' ops/backup.sh "$URL_FILE" client9 2>&1) || 
 grep -q 'No second copy' <<< "$out" || bad "no warning without a second copy: $out"
 [[ $(keys r2-test) == 'daily/client9/client9-2026-11-14-0117.dump.gpg' ]] || bad "keys: $(keys r2-test)"
 s3 s3 cp s3://r2-test/daily/client9/client9-2026-11-14-0117.dump.gpg "$T/a.gpg" --only-show-errors
-decrypt "$T/a.gpg" "$T/a.dump" && pg_restore --list "$T/a.dump" | grep -q 'TABLE DATA public invoices' || bad "the file does not open"
+decrypt "$T/a.gpg" "$T/a.dump" && pg_restore --list "$T/a.dump" > "$T/a.list" && grep -q "TABLE DATA public invoices" "$T/a.list" || bad "the file does not open"
 ok "a nightly backup goes to daily/<folder>/ and opens with the passphrase; without a second copy it warns"
 
 # the 1st of the month, with a second copy: daily/ and monthly/, in both buckets, the same bytes
@@ -41,7 +41,10 @@ ok "on the 1st it also goes to monthly/<folder>/, and the second bucket gets the
 out=$(BACKUP_TIME='2026-12-01 09:30' ops/backup.sh "$URL_FILE" client9 before-update 2>&1) || bad "label: $out"
 [[ $(keys r2-test | grep -c monthly/) == 1 ]] || bad "a labelled backup went to monthly/"
 keys r2-test | grep -q '^daily/client9/client9-2026-12-01-0930-before-update.dump.gpg$' || bad "labelled key: $(keys r2-test)"
-ok "a labelled backup goes to daily/ only"
+out=$(BACKUP_TIME='2026-12-01 10:17' ops/backup.sh "$URL_FILE" client9 day 2>&1) || bad "daytime: $out"
+keys r2-test | grep -q '^daily/client9/client9-2026-12-01-1017-day.dump.gpg$' || bad "daytime key: $(keys r2-test)"
+[[ $(keys r2-test | grep -c monthly/) == 1 ]] || bad "a daytime backup went to monthly/"
+ok "a labelled backup (before an update, or a daytime one) goes to daily/ only"
 
 # a half set up second copy stops before dumping; a failing second copy fails the job after R2 has its copy
 n=$(keys r2-test | wc -l)
@@ -54,7 +57,7 @@ keys r2-test | grep -q 'daily/client9/client9-2026-11-20-0117.dump.gpg' || bad "
 ok "a half set up second copy is refused; a failing one fails the job, with the R2 copy kept"
 
 # finding the newest backup: in daily/<folder>/ and the old layout <folder>/daily/, by the date in the name
-[[ $(ops/find-backup.sh client9) == daily/client9/client9-2026-12-01-0930-before-update.dump.gpg ]] || bad "newest: $(ops/find-backup.sh client9)"
+[[ $(ops/find-backup.sh client9) == daily/client9/client9-2026-12-01-1017-day.dump.gpg ]] || bad "newest: $(ops/find-backup.sh client9)"
 s3 s3 cp "$T/a.gpg" s3://r2-test/client9/daily/client9-2026-12-02-1928-before-zero-stock.dump.gpg --only-show-errors
 s3 s3 cp "$T/a.gpg" s3://r2-test/daily/client9/client9-2026-11-30-1000-before-zero-stock.dump.gpg --only-show-errors
 s3 s3 cp "$T/a.gpg" s3://r2-test/daily/client99/client99-2026-12-09-1000.dump.gpg --only-show-errors

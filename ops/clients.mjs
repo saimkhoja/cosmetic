@@ -3,7 +3,8 @@
 // through the Supabase Management API (https://api.supabase.com). Used by .github/workflows/migrate.yml and backup.yml.
 //
 //   node ops/clients.mjs list [subdomain] [--with-control]
-//                                               JSON list of clients to work on (all, or the one named); with
+//                                               JSON list of clients to work on (all, the one named, several
+//                                               separated by commas, or "all"); with
 //                                               --with-control the control project too (kind "control", folder control)
 //   node ops/clients.mjs db-url <ref> <file>    writes a connection string for that project to <file>
 //   node ops/clients.mjs api-check <ref> <table> asks the project's API (as an anonymous visitor) whether it serves <table>
@@ -36,9 +37,11 @@ async function list(only, withControl = false) {
     if (clash) die(`The client ${clash.subdomain} uses the name "control", which is kept for the control project's own backups. Give it another backup_name.`);
     jobs.push(jobFor({ subdomain: 'control', project_ref: controlRef(), status: 'active', backup_name: 'control' }, 'control'));
   }
-  if (only) {
-    jobs = jobs.filter((j) => j.subdomain === only.trim().toLowerCase());
-    if (!jobs.length) die(`No client "${only}" with a project_ref in the control project.`);
+  // one subdomain, several separated by commas, or "all"
+  const wanted = (only || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (wanted.length && !wanted.includes('all')) {
+    for (const w of wanted) if (!jobs.some((j) => j.subdomain === w)) die(`No client "${w}" with a project_ref in the control project.`);
+    jobs = jobs.filter((j) => wanted.includes(j.subdomain));
   }
   const out = JSON.stringify(jobs);
   if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, `clients=${out}\ncount=${jobs.length}\n`, { flag: 'a' });

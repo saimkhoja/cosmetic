@@ -1,7 +1,8 @@
 # Nightly encrypted backup of every client's database to Cloudflare R2 (or any S3-compatible storage), and to a
 # second, off-site bucket when one is set up. The clients come from the control project (control/README.md); each is
 # backed up in its own job by ops/backup.sh, into daily/<folder>/, and so is the control project itself (control/); the backup of the 1st of each month also goes to
-# monthly/<folder>/. <folder> is the client's backup_name (e.g. client2). The bucket's rules (ops/r2-rules.mjs) lock
+# monthly/<folder>/. <folder> is the client's backup_name (e.g. client2). Clients listed in the repository variable
+# BACKUP_DAYTIME are also backed up twice during the day (…-day.dump.gpg). The bucket's rules (ops/r2-rules.mjs) lock
 # the copies and delete old ones. At the end, the monitoring service is told how it went (ops/ping.sh).
 # See deploy/DEPLOY.md, section 8.
 # Secrets: SUPABASE_ACCESS_TOKEN, CONTROL_PROJECT_REF, BACKUP_PASSPHRASE, R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
@@ -12,7 +13,9 @@
 name: Backup
 on:
   schedule:
-    - cron: '17 1 * * *'   # 01:17 UTC = 02:17 in Kinshasa
+    - cron: '17 1 * * *'     # the nightly backup: 01:17 UTC = 02:17 in Kinshasa
+    - cron: '17 10,15 * * *' # daytime backups (11:17 and 16:17 in Kinshasa), only of the clients in the
+                             # repository variable BACKUP_DAYTIME (subdomains separated by commas, or "all")
   workflow_dispatch:
     inputs:
       client:
@@ -31,17 +34,35 @@ jobs:
     outputs:
       clients: ${{ steps.list.outputs.clients }}
       count: ${{ steps.list.outputs.count }}
+      label: ${{ steps.which.outputs.label }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Which run
+        id: which
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          DAYTIME: ${{ vars.BACKUP_DAYTIME }}
+          ONLY: ${{ inputs.client }}
+        run: |
+          if [ "$SCHEDULE" = '17 10,15 * * *' ]; then
+            # a daytime run: only the clients in BACKUP_DAYTIME, saved as …-day.dump.gpg (never the monthly copy)
+            echo "label=day" >> "$GITHUB_OUTPUT"; echo "only=$DAYTIME" >> "$GITHUB_OUTPUT"
+            if [ -z "$(echo "$DAYTIME" | tr -d ' ,')" ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; echo "No clients in BACKUP_DAYTIME: no daytime backup."; fi
+          else
+            echo "label=" >> "$GITHUB_OUTPUT"; echo "only=$ONLY" >> "$GITHUB_OUTPUT"
+          fi
       - name: List the clients
         id: list
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           CONTROL_PROJECT_REF: ${{ secrets.CONTROL_PROJECT_REF }}
-          ONLY: ${{ inputs.client }}
-        run: node ops/clients.mjs list "$ONLY" --with-control
+          ONLY: ${{ steps.which.outputs.only }}
+          SKIP: ${{ steps.which.outputs.skip }}
+        run: |
+          if [ "$SKIP" = true ]; then echo "clients=[]" >> "$GITHUB_OUTPUT"; echo "count=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          node ops/clients.mjs list "$ONLY" --with-control
 
   backup:
     needs: clients
@@ -87,16 +108,18 @@ jobs:
           fi
           chmod 600 "$RUNNER_TEMP/db.url"
       - name: Back up
-        run: ops/backup.sh "$RUNNER_TEMP/db.url" "${{ matrix.client.folder }}"
+        env:
+          LABEL: ${{ needs.clients.outputs.label }}
+        run: ops/backup.sh "$RUNNER_TEMP/db.url" "${{ matrix.client.folder }}" $LABEL
       - name: Clean up
         if: always()
         run: rm -f "$RUNNER_TEMP/db.url"
 
   # tells the monitoring service (ops/ping.sh) how the whole run went; a run that never happens sends nothing,
-  # and the service warns you of that too. Only runs for every client count.
+  # and the service warns you of that too. Only nightly runs for every client count (not the daytime ones).
   report:
     needs: [clients, backup]
-    if: always() && !inputs.client
+    if: always() && !inputs.client && github.event.schedule != '17 10,15 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
