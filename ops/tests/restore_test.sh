@@ -17,21 +17,42 @@ trap 'docker rm -f $NAME >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 for _ in $(seq 1 60); do PGPASSWORD=postgres psql -h 127.0.0.1 -p $PORT -U postgres -tAc 'select 1' >/dev/null 2>&1 && break; sleep 2; done
 sleep 3
 printf 'postgresql://postgres:postgres@127.0.0.1:%s/postgres' "$PORT" > "$T/empty.url"
-ops/migrate.sh "$T/empty.url" apply > /dev/null
 EMPTY=$(<"$T/empty.url")
 export BACKUP_PASSPHRASE='restore test passphrase'
+
+# the test database's login tables as a current Supabase project has them (its login service keeps them up to date):
+# auth.identities, newer auth.users columns, an auth type. The bare image has only an old auth.users.
+psql "$DB" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+set client_min_messages = warning;
+do $$ begin create type auth.aal_level as enum ('aal1', 'aal2', 'aal3'); exception when duplicate_object then null; end $$;
+alter table auth.users add column if not exists phone text, add column if not exists email_confirmed_at timestamptz,
+  add column if not exists is_sso_user boolean not null default false, add column if not exists deleted_at timestamptz,
+  add column if not exists is_anonymous boolean not null default false;
+create table if not exists auth.identities (
+  provider_id text not null, user_id uuid not null references auth.users (id) on delete cascade, identity_data jsonb not null,
+  provider text not null, last_sign_in_at timestamptz, created_at timestamptz, updated_at timestamptz,
+  email text generated always as (lower(identity_data ->> 'email')) stored,
+  id uuid not null default gen_random_uuid() primary key, constraint identities_provider_id_provider_unique unique (provider_id, provider));
+insert into auth.identities (provider_id, user_id, identity_data, provider, created_at)
+  select id::text, id, jsonb_build_object('sub', id::text, 'email', email), 'email', now() from auth.users on conflict do nothing;
+SQL
 
 # a backup made the way ops/backup.sh makes it
 F="$T/client9-2026-11-14-0117.dump"
 pg_dump "$DB" --format=custom --no-owner --no-privileges --schema=public --schema=app --schema=auth --file="$F"
 gpg --batch --yes --symmetric --cipher-algo AES256 --pinentry-mode loopback --passphrase-fd 0 --output "$F.gpg" "$F" <<< "$BACKUP_PASSPHRASE"
 
+# the empty database, prepared the way the restore test workflow does: login tables from the backup, then the migrations
+out=$(ops/restore-test-db.sh "$F.gpg" "$T/empty.url" 2>&1) || bad "prepare: $out"
+grep -q 'Login tables set up as in the backup (2 tables)' <<< "$out" || bad "prepare output: $out"
+
 out=$(RESTORE_TEST_NOW='2026-11-15 06:00' MAX_AGE_HOURS=36 ops/restore-test.sh "$F.gpg" "$T/empty.url" 2>&1) || bad "restore: $out"
 grep -q 'Backup taken 28 hours ago' <<< "$out" && grep -q 'all as in the backup' <<< "$out" || bad "output: $out"
-want=$(psql "$DB" -XtAc "select (select count(*) from invoices) || ':' || (select count(*) from auth.users) || ':' || (select count(*) from vouchers)")
-[[ $(psql "$EMPTY" -XtAc "select (select count(*) from invoices) || ':' || (select count(*) from auth.users) || ':' || (select count(*) from vouchers)") == "$want" ]] \
+want=$(psql "$DB" -XtAc "select (select count(*) from invoices) || ':' || (select count(*) from auth.users) || ':' || (select count(*) from vouchers) || ':' || (select count(*) from auth.identities)")
+[[ $want == *:*:*:[1-9]* ]] || bad "the test data should have identities: $want"
+[[ $(psql "$EMPTY" -XtAc "select (select count(*) from invoices) || ':' || (select count(*) from auth.users) || ':' || (select count(*) from vouchers) || ':' || (select count(*) from auth.identities)") == "$want" ]] \
   || bad "restored counts differ from the live database"
-ok "a backup is restored into an empty database and every table has the backup's rows ($want invoices:logins:vouchers)"
+ok "a backup with today's Supabase login tables is restored into a prepared empty database, every table as in the backup ($want invoices:logins:vouchers:identities)"
 
 # the check notices a table that does not match
 psql "$EMPTY" -Xqc "delete from public.audit_log where id = (select min(id) from public.audit_log)" >/dev/null
