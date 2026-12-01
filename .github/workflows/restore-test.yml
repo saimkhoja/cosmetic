@@ -68,23 +68,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ops/install-pg17.sh
-      - name: A throwaway database
-        run: |
-          docker run -d --name restore-db -e POSTGRES_PASSWORD=postgres -p 54329:5432 supabase/postgres:15.8.1.060 >/dev/null
-          for i in $(seq 1 60); do PGPASSWORD=postgres "$PSQL" -h 127.0.0.1 -p 54329 -U postgres -tAc 'select 1' >/dev/null 2>&1 && break; sleep 2; done
-          sleep 3
-          printf 'postgresql://postgres:postgres@127.0.0.1:54329/postgres' > "$RUNNER_TEMP/db.url"
-          if [ "${{ matrix.client.kind }}" = control ]; then
-            for f in control/migrations/*.sql; do PGPASSWORD=postgres "$PSQL" -h 127.0.0.1 -p 54329 -U postgres -v ON_ERROR_STOP=1 -q -f "$f"; done
-          else
-            PATH=/usr/lib/postgresql/17/bin:$PATH ops/migrate.sh "$RUNNER_TEMP/db.url" apply | tail -1
-          fi
       - name: Get the newest backup
         run: |
           key=$(ops/find-backup.sh "$FOLDER") || { echo "::error::No backup at all for $FOLDER"; exit 1; }
           echo "## ${{ matrix.client.subdomain }}: restore test of \`$key\`" >> "$GITHUB_STEP_SUMMARY"
           aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/" --endpoint-url "$R2_ENDPOINT" --only-show-errors
           echo "FILE=$RUNNER_TEMP/$(basename "$key")" >> "$GITHUB_ENV"; echo "KEY=$key" >> "$GITHUB_ENV"
+      - name: A throwaway database, set up as a new Supabase project would be
+        run: |
+          docker run -d --name restore-db -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:54329:5432 supabase/postgres:15.8.1.060 >/dev/null
+          for i in $(seq 1 60); do PGPASSWORD=postgres "$PSQL" -h 127.0.0.1 -p 54329 -U postgres -tAc 'select 1' >/dev/null 2>&1 && break; sleep 2; done
+          sleep 3
+          printf 'postgresql://postgres:postgres@127.0.0.1:54329/postgres' > "$RUNNER_TEMP/db.url"
+          # login tables as in the backup (Supabase's login service makes them in a real project), then the migrations
+          PATH=/usr/lib/postgresql/17/bin:$PATH ops/restore-test-db.sh "$FILE" "$RUNNER_TEMP/db.url" "${{ matrix.client.kind }}"
       - name: The second copy is there too
         run: ops/check-offsite.sh "$KEY" "$FILE"
       - name: Restore it and check every table

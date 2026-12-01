@@ -40,9 +40,10 @@ ok "a dump without the expected tables is refused"
 # restored into an empty control project: every client is back
 for _ in $(seq 1 60); do PGPASSWORD=postgres psql -h 127.0.0.1 -p $PORT -U postgres -tAc 'select 1' >/dev/null 2>&1 && break; sleep 2; done
 sleep 3
-for f in control/migrations/*.sql; do PGPASSWORD=postgres psql -h 127.0.0.1 -p $PORT -U postgres -v ON_ERROR_STOP=1 -q -f "$f"; done
 printf 'postgresql://postgres:postgres@127.0.0.1:%s/postgres' "$PORT" > "$T/empty.url"
 aws --endpoint-url "$R2_ENDPOINT" s3 cp s3://r2-test/daily/control/control-2026-12-01-0117.dump.gpg "$T/" --only-show-errors
+# prepared the way the restore test workflow does
+ops/restore-test-db.sh "$T/control-2026-12-01-0117.dump.gpg" "$T/empty.url" control | grep -q 'Control migrations applied' || bad "prepare"
 out=$(ops/restore-test.sh "$T/control-2026-12-01-0117.dump.gpg" "$T/empty.url" 2>&1) || { echo "$out"; bad "restore"; }
 grep -q 'all as in the backup' <<< "$out" || bad "output: $out"
 [[ $(psql "$(cat "$T/empty.url")" -XtAc "select count(*) || ':' || string_agg(subdomain, ',' order by subdomain) from public.tenants") == "$want" ]] \
