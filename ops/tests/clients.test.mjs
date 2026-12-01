@@ -85,7 +85,9 @@ test('list --with-control: the control project is one more job, in the control/ 
   assert.equal(r.code, 0, r.stderr);
   const jobs = JSON.parse(r.stdout);
   assert.equal(jobs.length, 3);
-  assert.deepEqual(jobs[2], { subdomain: 'control', ref: CONTROL, status: 'active', folder: 'control', db_secret: 'CONTROL_DB_URL', kind: 'control' });
+  assert.deepEqual(jobs[2], { subdomain: 'control', ref: 'control', status: 'active', folder: 'control', db_secret: 'CONTROL_DB_URL', kind: 'control' });
+  // the real ref is the CONTROL_PROJECT_REF secret: GitHub drops any job output that contains it, so it is never listed
+  assert.ok(!r.stdout.includes(CONTROL), 'the control project ref (a secret) is in the list');
   const only = await run(['list', 'control', '--with-control']);
   assert.equal(only.code, 0, only.stderr);
   assert.deepEqual(JSON.parse(only.stdout).map((j) => j.kind), ['control']);
@@ -116,6 +118,17 @@ test('db-url: a temporary login through the session pooler, password encoded, fi
   const u = new URL(url);
   assert.equal(decodeURIComponent(u.password), 'p@ss/w:rd?#');
   assert.equal(calls.find((c) => c.url.endsWith('/cli/login-role')).body.read_only, false);
+});
+
+test('db-url control: the control project, its ref taken from CONTROL_PROJECT_REF', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qs-'));
+  // the stand-in serves CLIENT as a healthy project: point CONTROL_PROJECT_REF at it
+  const r = await run(['db-url', 'control', join(dir, 'db.url')], { CONTROL_PROJECT_REF: CLIENT });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(readFileSync(join(dir, 'db.url'), 'utf8'), new RegExp(`cli_login_postgres\\.${CLIENT}:`));
+  const missing = await run(['db-url', 'control', join(dir, 'x.url')], { CONTROL_PROJECT_REF: '' });
+  assert.notEqual(missing.code, 0);
+  assert.match(missing.stderr, /CONTROL_PROJECT_REF is not set/);
 });
 
 test('db-url: a paused project is refused with the reason', async () => {
