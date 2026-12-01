@@ -26,7 +26,11 @@ before(async () => { await new Promise((r) => server.listen(0, '127.0.0.1', r));
 after(() => server.close());
 beforeEach(() => {
   calls.length = 0;
-  store = { lock: [{ id: 'made-by-hand', enabled: true, prefix: 'contracts/', condition: { type: 'Indefinite' } }], lifecycle: [] };
+  store = {
+    lock: [{ id: 'made-by-hand', enabled: true, prefix: 'contracts/', condition: { type: 'Indefinite' } }],
+    // the old per-client rule (backups saved before the layout changed): kept until those copies are gone
+    lifecycle: [{ id: 'client2 daily', enabled: true, conditions: { prefix: 'client2/daily/' }, deleteObjectsTransition: { condition: { type: 'Age', maxAge: 30 * DAY } } }],
+  };
 });
 
 function run(args, env = {}) {
@@ -56,18 +60,18 @@ test('apply locks daily/ for 30 days and monthly/ for 365, keeping rules made by
     { id: 'qs-lock-daily', enabled: true, prefix: 'daily/', condition: { type: 'Age', maxAgeSeconds: 30 * DAY } },
     { id: 'qs-lock-monthly', enabled: true, prefix: 'monthly/', condition: { type: 'Age', maxAgeSeconds: 365 * DAY } },
   ]);
-  assert.match(r.stdout, /cannot be deleted for 30 days, under monthly\/ for 365 days/);
+  assert.match(r.stdout, /daily\/ cannot be deleted for 30 days.*monthly\/ they cannot be deleted for 365 days/);
   // a second run has nothing to do
   calls.length = 0;
   const again = await run(['apply']);
   assert.equal(again.code, 0, again.stderr);
-  assert.equal(puts().filter((c) => c.url.endsWith('/lock')).length, 0);
-  assert.match(again.stdout, /Nothing to change/);
+  assert.equal(puts().length, 0);
+  assert.equal(again.stdout.match(/Nothing to change/g).length, 2);
 });
 
 test('other numbers of days, and an old qs- rule is replaced', async () => {
   store.lock.push({ id: 'qs-lock-daily', enabled: true, prefix: 'daily/', condition: { type: 'Age', maxAgeSeconds: 7 * DAY } });
-  const r = await run(['apply'], { R2_LOCK_DAILY_DAYS: '45', R2_LOCK_MONTHLY_DAYS: '730' });
+  const r = await run(['apply'], { R2_LOCK_DAILY_DAYS: '45', R2_KEEP_DAILY_DAYS: '46', R2_LOCK_MONTHLY_DAYS: '730' });
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /change qs-lock-daily/);
   assert.equal(store.lock.filter((x) => x.id === 'qs-lock-daily').length, 1);
@@ -86,5 +90,44 @@ test('refuses bad settings and reports API errors readably', async () => {
   assert.notEqual(r.code, 0); assert.match(r.stderr, /HTTP 404 \(no such bucket/);
   r = await run(['delete']);
   assert.notEqual(r.code, 0); assert.match(r.stderr, /Usage/);
+  assert.equal(puts().length, 0);
+});
+
+test('apply sets one clean-up rule for daily/ (31 days) and one for monthly/ (7 years), keeping the old per-client ones', async () => {
+  const r = await run(['apply']);
+  assert.equal(r.code, 0, r.stderr);
+  const abort = { condition: { type: 'Age', maxAge: 7 * DAY } };
+  assert.deepEqual(store.lifecycle, [
+    { id: 'client2 daily', enabled: true, conditions: { prefix: 'client2/daily/' }, deleteObjectsTransition: { condition: { type: 'Age', maxAge: 30 * DAY } } },
+    { id: 'qs-expire-daily', enabled: true, conditions: { prefix: 'daily/' }, deleteObjectsTransition: { condition: { type: 'Age', maxAge: 31 * DAY } }, abortMultipartUploadsTransition: abort },
+    { id: 'qs-expire-monthly', enabled: true, conditions: { prefix: 'monthly/' }, deleteObjectsTransition: { condition: { type: 'Age', maxAge: 2557 * DAY } }, abortMultipartUploadsTransition: abort },
+  ]);
+  assert.match(r.stdout, /deleted after 31;.*deleted after 2557 days/);
+  // the locks are saved before the clean-up rules
+  assert.deepEqual(puts().map((c) => c.url.split('/').pop()), ['lock', 'lifecycle']);
+});
+
+test('the API giving the fields in another order is not a change', async () => {
+  await run(['apply']);
+  store.lifecycle = store.lifecycle.map((r) => Object.fromEntries(Object.entries(r).reverse()));
+  calls.length = 0;
+  const r = await run(['apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(puts().length, 0);
+});
+
+test('monthly copies kept for ever (0), or for another time; never shorter than the lock', async () => {
+  let r = await run(['apply'], { R2_KEEP_MONTHLY_DAYS: '0' });
+  assert.equal(r.code, 0, r.stderr);
+  const monthly = store.lifecycle.find((x) => x.id === 'qs-expire-monthly');
+  assert.equal(monthly.deleteObjectsTransition, undefined);
+  assert.match(r.stdout, /kept for ever/);
+  r = await run(['apply'], { R2_KEEP_MONTHLY_DAYS: '3650' });
+  assert.equal(store.lifecycle.find((x) => x.id === 'qs-expire-monthly').deleteObjectsTransition.condition.maxAge, 3650 * DAY);
+  calls.length = 0;
+  r = await run(['apply'], { R2_KEEP_MONTHLY_DAYS: '100' });
+  assert.notEqual(r.code, 0); assert.match(r.stderr, /R2_KEEP_MONTHLY_DAYS \(100\) is shorter than R2_LOCK_MONTHLY_DAYS \(365\)/);
+  r = await run(['apply'], { R2_KEEP_DAILY_DAYS: '20' });
+  assert.notEqual(r.code, 0); assert.match(r.stderr, /R2_KEEP_DAILY_DAYS \(20\) is shorter/);
   assert.equal(puts().length, 0);
 });

@@ -113,8 +113,8 @@ async function finish(sub, ref) {
   summary(`**Ready:** ${link}`);
   await mail(d.email, d.lang === 'en' ? 'Your QuickSales is ready' : 'Votre QuickSales est prêt', welcome(d, link), process.env.OWNER_EMAIL);
   await mail(process.env.OWNER_EMAIL, `Ready: ${d.business} (${sub})`, frame(`<p><b>${esc(d.business)}</b> is set up and has been emailed its link:
-<a href="${link}">${link}</a>.</p><p>Project: ${esc(ref)}. Backups go to the folder <b>${esc(sub)}/</b>: add an R2 lifecycle rule for
-<b>${esc(sub)}/daily/</b> (30 days), as for the other clients.</p>`));
+<a href="${link}">${link}</a>.</p><p>Project: ${esc(ref)}. Its backups start tonight, in <b>daily/${esc(sub)}/</b>
+(the bucket's rules already cover it: nothing to add).</p>`));
 }
 
 async function fail(sub, why) {

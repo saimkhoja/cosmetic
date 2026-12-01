@@ -251,8 +251,8 @@ New clients normally come through the signup form (6d), which does all of this b
 3. **GitHub → Actions → Update client databases → Run workflow**: mode **apply**, client = the subdomain, tick
    **Also deploy the Edge Functions**. It runs every migration file on the empty database and deploys `setup` and
    `admin-users` with Verify JWT off. (Instead of pasting the files into the SQL Editor; don't do both.)
-4. **Cloudflare R2**: a lifecycle rule for `<backup name>/daily/` (30 days), as in section 8. The nightly backup picks
-   the client up by itself.
+4. **Backups**: nothing to do. The nightly backup picks the client up by itself (into `daily/<backup name>/`), and the
+   bucket's rules (section 8) already cover it.
 5. Send the client `https://<subdomain>.getquicksales.com`. The **Set up QuickSales** screen asks for their name, Admin
    username and password, company details, rate, VAT and their shops (section 4). Their Admin then creates the other logins.
 
@@ -296,7 +296,7 @@ A push to `main` updates everyone:
 - **The site**: the shared Vercel project redeploys, for every client at once.
 - **The databases**: if the push adds a file to `supabase/migrations` (or changes `supabase/functions`), the
   **Update client databases** workflow (`.github/workflows/migrate.yml`) runs for every client in the control project:
-  it backs up the database to R2 (`<folder>/daily/…-before-update.dump.gpg`), runs only the new files, each in its own
+  it backs up the database to R2 (`daily/<folder>/…-before-update.dump.gpg`), runs only the new files, each in its own
   transaction, and records them (Supabase → Database → Migrations shows them). Changed functions are deployed after.
   Clients run side by side; one failing does not stop the others.
 - Check **GitHub → Actions → Update client databases**: each client is a line with a summary. A red client is left
@@ -367,7 +367,7 @@ emails them their address, in about 5 minutes. How it works: `control/README.md`
    Editor `delete from public.tenants where subdomain = 'essai-1';`.
 
 Each approved client is a new Supabase project in your organization (about $10/month on the Pro plan). The ready email
-reminds you to add an R2 lifecycle rule for `<subdomain>/daily/` (section 8); their backups start the next night.
+confirms their backups start the next night; the bucket's rules (section 8) already cover them.
 
 ## 7. Going live: clearing the test data
 
@@ -406,50 +406,82 @@ The same script, `supabase/scripts/zero_stock.sql`, can be run by hand in the cl
 The live database keeps all data for ever: every invoice and voucher from the first day stays in it. Backups are for getting back to an earlier state: after a mistake, a deletion noticed late, or when a client asks for the data as it was on a given date.
 
 - **Supabase Pro** takes a daily backup and keeps the last 7 days (Dashboard → Database → Backups). Good for "undo yesterday".
-- **The QuickSales nightly backup** (`.github/workflows/backup.yml`) keeps much more. Every night at 02:17 Kinshasa time it dumps the whole database (data, settings, logins), encrypts it with your passphrase and stores it in Cloudflare R2:
-  - **daily** copies for 30 days;
-  - the copy of the 1st of each month **for ever**.
+  For a busy client, the **Point in Time Recovery** add-on (Dashboard → Database → Backups → PITR; a paid add-on, see Supabase pricing) can go back to any minute of the last days.
+- **The QuickSales nightly backup** (`.github/workflows/backup.yml`) keeps much more. Every night at 02:17 Kinshasa time it dumps every client's database (data, settings, logins) **and the control project** (the list of clients), encrypts each and stores it in Cloudflare R2, and in a second, off-site bucket:
+  - **daily** copies (`daily/<backup name>/…`) for 31 days;
+  - the copy of the 1st of each month (`monthly/<backup name>/…`) for 7 years;
+  - copies are **locked**: nobody can delete or change them for 30 days (monthly ones: a year), not even with a leaked key;
+  - optional **daytime** backups at 11:17 and 16:17 for the clients you choose, so a bad day loses hours, not a day;
+  - a **monitoring service** emails you if a night's backup fails *or never runs*;
+  - every month (the 3rd) the **Restore test** restores each newest backup into a throwaway database and checks every table, so you know the backups really come back.
   - It costs a few cents a month; R2's first 10 GB are free.
 
 ### Setting up the nightly backup (once)
 
 1. **Cloudflare R2.** Sign up at cloudflare.com, then go to **R2 Object Storage** and create a bucket, e.g. `sim-backups`.
    - **Manage R2 API Tokens → Create API token**: permission **Object Read & Write**, limited to that bucket. Copy the **Access Key ID**, the **Secret Access Key** and the **S3 endpoint** (`https://<account-id>.r2.cloudflarestorage.com`).
-   - Bucket → **Settings → Object lifecycle rules → Add rule**: prefix `client1/daily/`, *delete objects 30 days after upload*. Add the same rule for `client2/daily/` later. Don't add a rule for `monthly/`.
-2. **The database address (optional, not needed with `SUPABASE_ACCESS_TOKEN` below).** In client 1's Supabase project, click **Connect** and copy the **Session pooler** URI, then put in the database password. (If you don't know the password, reset it under Project Settings → Database. QuickSales doesn't use it.)
-3. **A backup passphrase.** Make up a long one (5 or more random words). **Write it down and keep it somewhere safe off the computer.** Without it no backup can be opened, by you or anyone else.
-4. **GitHub secrets.** In the repository on GitHub, go to **Settings → Secrets and variables → Actions → New repository secret**, and add these:
+   - **The bucket's rules** (locks and clean-up, the same for every client): on your own computer, with Node 20+:
+     1. Cloudflare → **My Profile → API Tokens → Create Token → Custom token**, permission **Account · Workers R2 Storage · Edit**. Copy it.
+     2. ```bash
+        CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=<account id> R2_BUCKET=sim-backups node ops/r2-rules.mjs
+        ```
+        shows what it would set; run it again with `apply` at the end to set it.
+     3. **Delete that token** (My Profile → API Tokens). It can remove the locks, so it must not stay anywhere, GitHub included.
+     The numbers can be changed with `R2_KEEP_MONTHLY_DAYS` (`0` = keep for ever), `R2_KEEP_DAILY_DAYS`, `R2_LOCK_DAILY_DAYS`, `R2_LOCK_MONTHLY_DAYS` (top of `ops/r2-rules.mjs`).
+     Old rules made by hand for `client1/daily/` etc. are kept: they clean up the backups saved before the folders changed. Delete them after a month.
+2. **A second, off-site copy** (recommended). Create a bucket with another provider, e.g. **Backblaze B2** (S3-compatible and inexpensive):
+   bucket with **Object Lock** on and a default retention of 30 days, and an application key limited to that bucket.
+   In B2, a **lifecycle rule** of 31 days for `daily/` and 2557 days for `monthly/` mirrors R2's.
+3. **The database address (optional, not needed with `SUPABASE_ACCESS_TOKEN` below).** In client 1's Supabase project, click **Connect** and copy the **Session pooler** URI, then put in the database password. (If you don't know the password, reset it under Project Settings → Database. QuickSales doesn't use it.)
+4. **Encryption keys.** Backups are encrypted to the public keys in `ops/backup-keys/`; only the matching private keys open them (`ops/backup-keys/README.md`):
+   ```bash
+   ops/backup-key.sh owner        # yours: asks for a passphrase; keep owner-PRIVATE.asc off the computer, in two places
+   ops/backup-key.sh ci --ci      # for the monthly restore test: its PRIVATE file goes in the BACKUP_CI_KEY secret
+   ```
+   Commit the two `.asc` files it puts in `ops/backup-keys/`. **Without your private key and its passphrase no backup can be opened, by you or anyone else.**
+   Until there are keys, backups use the `BACKUP_PASSPHRASE` secret (a long passphrase, written down and kept off the computer). Keep that secret even after adding keys, as long as older backups are kept: it still opens them.
+5. **Monitoring.** At healthchecks.io (free), add a check **Backup**: period 1 day, grace 3 hours; copy its ping URL.
+   Add a second check **Restore test**: cron `43 3 3 * *`, grace 1 day. Each emails you when a run fails, or when no run came at all.
+6. **GitHub secrets.** In the repository on GitHub, go to **Settings → Secrets and variables → Actions → New repository secret**, and add these:
 
    | Name | Value |
    |---|---|
    | `SUPABASE_ACCESS_TOKEN` | supabase.com → your avatar → **Account preferences → Access Tokens → Generate new token**. It can reach every project in your account, so keep it only here. |
    | `CONTROL_PROJECT_REF` | the control project's ref (the part before `.supabase.co`) |
-   | `CLIENT1_DB_URL` | optional: the Session pooler URI from step 2. Without it, the workflows use a temporary login from Supabase (no password stored). |
-   | `BACKUP_PASSPHRASE` | the passphrase from step 3 |
+   | `CLIENT1_DB_URL` | optional: the Session pooler URI from step 3. Without it, the workflows use a temporary login from Supabase (no password stored). |
+   | `BACKUP_PASSPHRASE` | the passphrase (step 4), while there are no keys, and for older backups |
+   | `BACKUP_CI_KEY` | the whole text of `ci-PRIVATE.asc` (step 4); without it the restore test cannot open backups made with keys |
    | `R2_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com` |
    | `R2_ACCESS_KEY_ID` | from step 1 |
    | `R2_SECRET_ACCESS_KEY` | from step 1 |
    | `R2_BUCKET` | `sim-backups` |
+   | `OFFSITE_ENDPOINT` | the second bucket's S3 address, e.g. `https://s3.eu-central-003.backblazeb2.com` |
+   | `OFFSITE_BUCKET`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY` | its bucket name and key (step 2) |
+   | `HEALTHCHECK_URL` | the **Backup** check's ping URL (step 5) |
+   | `HEALTHCHECK_RESTORE_TEST_URL` | the **Restore test** check's ping URL |
 
-5. **Test it now.** GitHub → **Actions → Backup → Run workflow**. After a minute or two the run is green and says `client1 backup saved: client1/daily/client1-2026-…dump.gpg`; the file shows in the R2 bucket. A red run sends an email to the repository owner; the log says which step failed (for example a secret that isn't set).
-6. **Which clients.** Every client in the control project (active or switched off) with a `project_ref` is backed up,
-   each in its own job, into the folder named by its `backup_name` (e.g. `client2/`). A new client needs only its row
-   in the control project and an R2 lifecycle rule for `<backup name>/daily/`. A client whose `<BACKUP NAME>_DB_URL`
+   Under **Variables** (same page, the Variables tab): `BACKUP_DAYTIME` = the subdomains to back up during the day too, separated by commas (or `all`); empty = none. `OFFSITE_REGION` only if the second provider needs one that is not in its address.
+7. **Test it now.** GitHub → **Actions → Backup → Run workflow**. After a minute or two the run is green and says `client1 backup saved: daily/client1/client1-2026-…dump.gpg`; the file shows in both buckets, and the Backup check at healthchecks.io turns green. Then **Actions → Restore test → Run workflow**: each client's line ends "restored and checked". A red run sends an email to the repository owner; the log says which step failed (for example a secret that isn't set).
+8. **Which clients.** Every client in the control project (active or switched off) with a `project_ref` is backed up,
+   each in its own job, into the folder named by its `backup_name` (e.g. `daily/client2/`); the control project into `daily/control/`.
+   A new client needs only its row in the control project. A client whose `<BACKUP NAME>_DB_URL`
    secret exists (e.g. `CLIENT2_DB_URL`) is reached with it; the others through a temporary login.
 
-GitHub pauses scheduled jobs in a repository that has had **no commit for 60 days**. It emails a warning first; re-enable the job under **Actions → Backup** with one click (or make any commit). A backup can also be taken at any moment with **Run workflow**.
+GitHub pauses scheduled jobs in a repository that has had **no commit for 60 days**. It emails a warning first, and healthchecks.io warns you the day the backup stops; re-enable the job under **Actions → Backup** with one click (or make any commit). A backup can also be taken at any moment with **Run workflow**.
 
 ### Getting data back, or giving it to the client
 
-1. In Cloudflare R2, open the bucket, go to `client1/daily/` or `client1/monthly/`, and download the file for the date you need (`client1-YYYY-MM-DD-HHMM.dump.gpg`).
-2. Create a **new, empty** Supabase project and run all the files in `supabase/migrations` on it (section 1). Don't do the setup screen.
+1. In Cloudflare R2 (or the second bucket, if R2 is unavailable), open the bucket, go to `daily/client1/` or `monthly/client1/`, and download the file for the date you need (`client1-YYYY-MM-DD-HHMM.dump.gpg`). Backups from before the folders changed are in `client1/daily/` and `client1/monthly/`.
+2. Create a **new, empty** Supabase project and run all the files in `supabase/migrations` on it (section 1). Don't do the setup screen. (For the control project: a new project with `control/migrations`.)
 3. On a computer with PostgreSQL 17 tools (`psql`, `pg_restore`) and `gpg`, run:
    ```bash
-   supabase/scripts/restore_backup.sh client1-2026-11-01-0117.dump.gpg "<Session pooler URI of the NEW project>"
+   BACKUP_KEY_FILE=~/safe/owner-PRIVATE.asc supabase/scripts/restore_backup.sh client1-2026-11-01-0117.dump.gpg "<Session pooler URI of the NEW project>"
    ```
-   It asks for the passphrase, then for the word `RESTORE`, and ends with the number of items, invoices, vouchers and logins, and the date of the last sale. It refuses any database that already has logins or invoices, so a live installation can't be overwritten by mistake.
+   It asks for the key's passphrase (for a backup from before the keys, leave out `BACKUP_KEY_FILE=…` and give the backup passphrase), then for the word `RESTORE`, and ends with the number of items, invoices, vouchers and logins, and the date of the last sale. It refuses any database that already has logins or invoices, so a live installation can't be overwritten by mistake.
 4. To look at that data in QuickSales: in Vercel, open the project's **Deployments**, pick the latest, choose **Redeploy** with the new project's URL and key as environment variables (or create a separate Vercel project for it). Everyone signs in with the passwords they had on that date. Reports, statements and the books show the data as it was, and can be printed or saved as PDF for the client.
 5. To **replace** a damaged live installation, restore into a new project as above, check it, then point client 1's Vercel project at the new project's URL and key, and redeploy.
+
+To give a client their own backups: make them a key (`ops/backup-key.sh client1 --client`), commit `ops/backup-keys/clients/client1.asc`, and hand them `client1-PRIVATE.asc`. Backups from then on open with it, and only that client's.
 
 For a quick copy without the nightly job: `pg_dump "<Session pooler URI>" --format=custom --schema=public --schema=app --schema=auth -f sim-backup.dump`.
 

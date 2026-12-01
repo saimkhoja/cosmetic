@@ -138,7 +138,7 @@ test('finish: the client goes live with the publishable key and is emailed the l
   assert.equal(sql(`select public.tenant_config('pt-shop')->>'url'`), `https://${ref}.supabase.co`);
   assert.deepEqual(mails.map((m) => [m.to[0], m.subject]), [['jo@example.com', 'Your QuickSales is ready'], ['owner@example.com', 'Ready: Pt Shop (pt-shop)']]);
   assert.match(mails[0].html, /href="https:\/\/pt-shop\.getquicksales\.com"/);
-  assert.match(mails[1].html, /pt-shop\/daily\//);
+  assert.match(mails[1].html, /daily\/pt-shop\/.*nothing to add/s);
 });
 
 test('fail: marked failed with the reason, and you are emailed', { skip: !DB }, async () => {

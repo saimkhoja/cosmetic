@@ -2,7 +2,9 @@
 // Sets the backup bucket's rules in Cloudflare R2, the same for every client (backups are saved as
 // daily/<client>/… and monthly/<client>/…, see ops/backup.sh):
 //   - bucket locks: nothing under daily/ can be deleted or overwritten for 30 days, nothing under monthly/ for 365
-//     days, by anyone: not a leaked key, not a wrong rule, not you.
+//     days, by anyone: not a leaked key, not a wrong rule, not you;
+//   - clean-up (lifecycle) rules: daily/ copies are deleted after 31 days, monthly/ copies after 7 years; unfinished
+//     uploads after 7 days. One rule each for every client, so a new client needs nothing here.
 //
 //   node ops/r2-rules.mjs            shows the rules the bucket has and what would change; changes nothing
 //   node ops/r2-rules.mjs apply      sets them
@@ -12,7 +14,8 @@
 // locks, so do NOT save it in GitHub: create it, run this, then delete the token.
 //
 // Environment: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (Cloudflare → R2 → Account details), R2_BUCKET.
-// Optional: R2_LOCK_DAILY_DAYS (30), R2_LOCK_MONTHLY_DAYS (365).
+// Optional: R2_LOCK_DAILY_DAYS (30), R2_LOCK_MONTHLY_DAYS (365), R2_KEEP_DAILY_DAYS (31),
+//           R2_KEEP_MONTHLY_DAYS (2557 = 7 years; 0 = keep for ever). A copy is kept at least as long as it is locked.
 // Rules this script made have an id starting with "qs-"; any other rule in the bucket is kept as it is.
 const API = process.env.CLOUDFLARE_API_URL || 'https://api.cloudflare.com/client/v4';   // overridden only by the tests
 const DAY = 86400;
@@ -36,6 +39,10 @@ if (!['plan', 'apply'].includes(mode)) die('Usage: node ops/r2-rules.mjs [plan|a
 
 const lockDaily = days('R2_LOCK_DAILY_DAYS', 30, 1, 3650);
 const lockMonthly = days('R2_LOCK_MONTHLY_DAYS', 365, 1, 36500);
+const keepDaily = days('R2_KEEP_DAILY_DAYS', 31, 1, 3650);
+const keepMonthly = days('R2_KEEP_MONTHLY_DAYS', 2557, 0, 36500);
+if (keepDaily < lockDaily) die(`R2_KEEP_DAILY_DAYS (${keepDaily}) is shorter than R2_LOCK_DAILY_DAYS (${lockDaily}): a locked copy cannot be deleted.`);
+if (keepMonthly && keepMonthly < lockMonthly) die(`R2_KEEP_MONTHLY_DAYS (${keepMonthly}) is shorter than R2_LOCK_MONTHLY_DAYS (${lockMonthly}): a locked copy cannot be deleted.`);
 
 async function cf(method, path, body) {
   const res = await fetch(`${API}/accounts/${account}/r2/buckets/${bucket}/${path}`, {
@@ -59,8 +66,21 @@ const lockRules = [
   { id: 'qs-lock-monthly', enabled: true, prefix: 'monthly/', condition: { type: 'Age', maxAgeSeconds: lockMonthly * DAY } },
 ];
 
-const describe = (r) => `${r.id}: ${r.enabled ? '' : '(off) '}${r.prefix ?? r.conditions?.prefix ?? ''}* ${JSON.stringify(r.condition ?? r.deleteObjectsTransition ?? {})}`;
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const abortUploads = { condition: { type: 'Age', maxAge: 7 * DAY } };
+const lifecycleRules = [
+  { id: 'qs-expire-daily', enabled: true, conditions: { prefix: 'daily/' },
+    deleteObjectsTransition: { condition: { type: 'Age', maxAge: keepDaily * DAY } }, abortMultipartUploadsTransition: abortUploads },
+  keepMonthly
+    ? { id: 'qs-expire-monthly', enabled: true, conditions: { prefix: 'monthly/' },
+      deleteObjectsTransition: { condition: { type: 'Age', maxAge: keepMonthly * DAY } }, abortMultipartUploadsTransition: abortUploads }
+    : { id: 'qs-expire-monthly', enabled: true, conditions: { prefix: 'monthly/' }, abortMultipartUploadsTransition: abortUploads },
+];
+
+const describe = (r) => `${r.id}: ${r.enabled ? '' : '(off) '}${r.prefix ?? r.conditions?.prefix ?? ''}* ${JSON.stringify(r.condition ?? r.deleteObjectsTransition ?? 'kept')}`;
+// the same rules, whatever order the API gives the fields in
+const canon = (x) => (Array.isArray(x) ? x.map(canon) : x && typeof x === 'object'
+  ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon(x[k])])) : x);
+const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 
 /** Our rules replace those with the same ids; rules made by hand (other ids) stay. */
 async function sync(path, label, wanted) {
@@ -80,6 +100,10 @@ async function sync(path, label, wanted) {
   return true;
 }
 
-const changed = [await sync('lock', 'Bucket locks', lockRules)].some(Boolean);
+// locks first: if the clean-up rules were saved and the locks then failed, copies could go unprotected
+const changed = [await sync('lock', 'Bucket locks', lockRules), await sync('lifecycle', 'Clean-up rules', lifecycleRules)].some(Boolean);
 if (mode === 'plan' && changed) console.log('\nPlan only: nothing was changed. Run with "apply" to set these rules.');
-if (mode === 'apply') console.log(`\nDone. Backups under daily/ cannot be deleted for ${lockDaily} days, under monthly/ for ${lockMonthly} days.`);
+if (mode === 'apply') {
+  console.log(`\nDone. Backups under daily/ cannot be deleted for ${lockDaily} days and are deleted after ${keepDaily};`
+    + ` under monthly/ they cannot be deleted for ${lockMonthly} days and are ${keepMonthly ? `deleted after ${keepMonthly} days` : 'kept for ever'}.`);
+}
