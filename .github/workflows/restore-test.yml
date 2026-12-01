@@ -2,7 +2,7 @@
 # (off-site) copy exists too, restores it into a throwaway database on the runner (with the migrations, through
 # supabase/scripts/restore_backup.sh) and checks every table's rows against the backup (ops/restore-test.sh).
 # A backup older than 36 hours also fails it: the nightly backup has stopped. Nothing touches the clients' databases.
-# See deploy/DEPLOY.md, section 8. Secrets: as backup.yml.
+# See deploy/DEPLOY.md, section 8. Secrets: as backup.yml, and optionally HEALTHCHECK_RESTORE_TEST_URL (monitoring).
 name: Restore test
 on:
   schedule:
@@ -89,3 +89,23 @@ jobs:
       - name: Clean up
         if: always()
         run: docker rm -f restore-db >/dev/null 2>&1 || true; rm -f "$RUNNER_TEMP"/*.gpg
+
+  # tells the monitoring service (ops/ping.sh) how the whole run went; a run that never happens sends nothing,
+  # and the service warns you of that too. Only runs for every client count.
+  report:
+    needs: [clients, restore]
+    if: always() && !inputs.client
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the monitoring service
+        env:
+          PING_URL: ${{ secrets.HEALTHCHECK_RESTORE_TEST_URL }}
+          LISTED: ${{ needs.clients.result }}
+          DONE: ${{ needs.restore.result }}
+          COUNT: ${{ needs.clients.outputs.count }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$LISTED" = success ] && [ "$DONE" = success ]; then status=success; else status=fail; fi
+          ops/ping.sh "$PING_URL" "$status" "Restore test of ${COUNT:-?} databases: client list $LISTED, restore $DONE. $RUN"

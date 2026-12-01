@@ -1,11 +1,14 @@
-# Nightly encrypted backup of every client's database to Cloudflare R2 (or any S3-compatible storage).
-# The clients come from the control project (control/README.md); each is backed up in its own job by ops/backup.sh.
-# Daily copies go to <folder>/daily/ (an R2 lifecycle rule deletes them after 30 days); the backup of the 1st of
-# each month also goes to <folder>/monthly/ and is kept. <folder> is the client's backup_name (e.g. client2).
+# Nightly encrypted backup of every client's database to Cloudflare R2 (or any S3-compatible storage), and to a
+# second, off-site bucket when one is set up. The clients come from the control project (control/README.md); each is
+# backed up in its own job by ops/backup.sh, into daily/<folder>/; the backup of the 1st of each month also goes to
+# monthly/<folder>/. <folder> is the client's backup_name (e.g. client2). The bucket's rules (ops/r2-rules.mjs) lock
+# the copies and delete old ones. At the end, the monitoring service is told how it went (ops/ping.sh).
 # See deploy/DEPLOY.md, section 8.
 # Secrets: SUPABASE_ACCESS_TOKEN, CONTROL_PROJECT_REF, BACKUP_PASSPHRASE, R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
-# R2_BUCKET. A client with its own database address saved as <FOLDER>_DB_URL (e.g. CLIENT2_DB_URL) is reached with it;
-# any other client through a temporary login from the Supabase Management API.
+# R2_BUCKET; optional: OFFSITE_ENDPOINT, OFFSITE_BUCKET, OFFSITE_ACCESS_KEY_ID, OFFSITE_SECRET_ACCESS_KEY (the second
+# copy; variable OFFSITE_REGION if needed) and HEALTHCHECK_URL (monitoring). A client with its own database address
+# saved as <FOLDER>_DB_URL (e.g. CLIENT2_DB_URL) is reached with it; any other through a temporary login from the
+# Supabase Management API.
 name: Backup
 on:
   schedule:
@@ -87,3 +90,23 @@ jobs:
       - name: Clean up
         if: always()
         run: rm -f "$RUNNER_TEMP/db.url"
+
+  # tells the monitoring service (ops/ping.sh) how the whole run went; a run that never happens sends nothing,
+  # and the service warns you of that too. Only runs for every client count.
+  report:
+    needs: [clients, backup]
+    if: always() && !inputs.client
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the monitoring service
+        env:
+          PING_URL: ${{ secrets.HEALTHCHECK_URL }}
+          LISTED: ${{ needs.clients.result }}
+          DONE: ${{ needs.backup.result }}
+          COUNT: ${{ needs.clients.outputs.count }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$LISTED" = success ] && [ "$DONE" = success ]; then status=success; else status=fail; fi
+          ops/ping.sh "$PING_URL" "$status" "Backup of ${COUNT:-?} databases: client list $LISTED, backup $DONE. $RUN"
