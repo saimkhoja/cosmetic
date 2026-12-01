@@ -1,0 +1,116 @@
+# Every month, proves each client's (and the control project's) newest backup can really be brought back: downloads it, checks that the second
+# (off-site) copy exists too, restores it into a throwaway database on the runner (with the migrations, through
+# supabase/scripts/restore_backup.sh) and checks every table's rows against the backup (ops/restore-test.sh).
+# A backup older than 36 hours also fails it: the nightly backup has stopped. Nothing touches the clients' databases.
+# See deploy/DEPLOY.md, section 8. Secrets: as backup.yml, and optionally HEALTHCHECK_RESTORE_TEST_URL (monitoring).
+name: Restore test
+on:
+  schedule:
+    - cron: '43 3 3 * *'   # the 3rd of each month, 04:43 in Kinshasa
+  workflow_dispatch:
+    inputs:
+      client:
+        description: 'Only this client (its subdomain, or control for the control project). Empty = every client and the control project.'
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: restore-test
+  cancel-in-progress: false
+jobs:
+  clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      clients: ${{ steps.list.outputs.clients }}
+      count: ${{ steps.list.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: List the clients
+        id: list
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          CONTROL_PROJECT_REF: ${{ secrets.CONTROL_PROJECT_REF }}
+          ONLY: ${{ inputs.client }}
+        run: node ops/clients.mjs list "$ONLY" --with-control
+
+  restore:
+    needs: clients
+    if: needs.clients.outputs.count != '0'
+    name: ${{ matrix.client.subdomain }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        client: ${{ fromJSON(needs.clients.outputs.clients) }}
+    env:
+      FOLDER: ${{ matrix.client.folder }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      BACKUP_KEY: ${{ secrets.BACKUP_CI_KEY }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      OFFSITE_ENDPOINT: ${{ secrets.OFFSITE_ENDPOINT }}
+      OFFSITE_BUCKET: ${{ secrets.OFFSITE_BUCKET }}
+      OFFSITE_ACCESS_KEY_ID: ${{ secrets.OFFSITE_ACCESS_KEY_ID }}
+      OFFSITE_SECRET_ACCESS_KEY: ${{ secrets.OFFSITE_SECRET_ACCESS_KEY }}
+      OFFSITE_REGION: ${{ vars.OFFSITE_REGION }}
+      PSQL: /usr/lib/postgresql/17/bin/psql
+      PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
+      PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
+    steps:
+      - uses: actions/checkout@v4
+      - run: ops/install-pg17.sh
+      - name: A throwaway database
+        run: |
+          docker run -d --name restore-db -e POSTGRES_PASSWORD=postgres -p 54329:5432 supabase/postgres:15.8.1.060 >/dev/null
+          for i in $(seq 1 60); do PGPASSWORD=postgres "$PSQL" -h 127.0.0.1 -p 54329 -U postgres -tAc 'select 1' >/dev/null 2>&1 && break; sleep 2; done
+          sleep 3
+          printf 'postgresql://postgres:postgres@127.0.0.1:54329/postgres' > "$RUNNER_TEMP/db.url"
+          if [ "${{ matrix.client.kind }}" = control ]; then
+            for f in control/migrations/*.sql; do PGPASSWORD=postgres "$PSQL" -h 127.0.0.1 -p 54329 -U postgres -v ON_ERROR_STOP=1 -q -f "$f"; done
+          else
+            PATH=/usr/lib/postgresql/17/bin:$PATH ops/migrate.sh "$RUNNER_TEMP/db.url" apply | tail -1
+          fi
+      - name: Get the newest backup
+        run: |
+          key=$(ops/find-backup.sh "$FOLDER") || { echo "::error::No backup at all for $FOLDER"; exit 1; }
+          echo "## ${{ matrix.client.subdomain }}: restore test of \`$key\`" >> "$GITHUB_STEP_SUMMARY"
+          aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          echo "FILE=$RUNNER_TEMP/$(basename "$key")" >> "$GITHUB_ENV"; echo "KEY=$key" >> "$GITHUB_ENV"
+      - name: The second copy is there too
+        run: ops/check-offsite.sh "$KEY" "$FILE"
+      - name: Restore it and check every table
+        env:
+          MAX_AGE_HOURS: 36
+        run: PATH=/usr/lib/postgresql/17/bin:$PATH ops/restore-test.sh "$FILE" "$RUNNER_TEMP/db.url"
+      - name: Clean up
+        if: always()
+        run: docker rm -f restore-db >/dev/null 2>&1 || true; rm -f "$RUNNER_TEMP"/*.gpg
+
+  # tells the monitoring service (ops/ping.sh) how the whole run went; a run that never happens sends nothing,
+  # and the service warns you of that too. Only runs for every client count.
+  report:
+    needs: [clients, restore]
+    if: always() && !inputs.client
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the monitoring service
+        env:
+          PING_URL: ${{ secrets.HEALTHCHECK_RESTORE_TEST_URL }}
+          LISTED: ${{ needs.clients.result }}
+          DONE: ${{ needs.restore.result }}
+          COUNT: ${{ needs.clients.outputs.count }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$LISTED" = success ] && [ "$DONE" = success ]; then status=success; else status=fail; fi
+          ops/ping.sh "$PING_URL" "$status" "Restore test of ${COUNT:-?} databases: client list $LISTED, restore $DONE. $RUN"

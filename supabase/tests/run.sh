@@ -28,5 +28,9 @@ echo "$out" | grep -q 'Set up by hand, all' && echo "$out" | grep -q 'Up to date
 echo "ok - a database set up by hand is recognised as up to date"
 # clearing all stock of one client (it changes the test data, so it comes after every other check of it)
 supabase/tests/zero_stock_test.sh "$URL_FILE"
+# backups: the nightly script, the second copy, finding the newest (ops/tests/backup_test.sh)
+ops/tests/backup_test.sh "$URL_FILE"
+# a backup restored into a second, empty database and checked row for row (ops/tests/restore_test.sh)
+ops/tests/restore_test.sh "$URL_FILE"
 # the runner itself
 ops/tests/migrate_test.sh "$(cat "$URL_FILE")" 2>&1 | grep -v NOTICE

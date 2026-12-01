@@ -25,6 +25,8 @@ jobs:
         with: { node-version: 22 }
       - uses: denoland/setup-deno@v2
         with: { deno-version: v2.x }
+      # a stand-in for R2 for the backup tests (the runner already has the aws CLI and gpg)
+      - run: pipx install "moto[server]"
       - run: supabase/tests/run.sh
       - run: control/tests/run.sh
   ops:
@@ -33,4 +35,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: node --test ops/tests/clients.test.mjs
+      - run: node --test ops/tests/clients.test.mjs ops/tests/r2-rules.test.mjs ops/tests/ping.test.mjs
