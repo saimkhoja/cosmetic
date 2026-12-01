@@ -5,7 +5,7 @@
 # By hand only (Actions → Put back on-order stock from a backup → Run workflow):
 #   "plan" shows, place by place, what would come back and its value at cost, and changes nothing;
 #   "apply" backs the database up first, then does it. Apply also needs the client's subdomain typed again in "confirm".
-# backup: the file in the backup bucket (e.g. client2/daily/client2-2026-11-22-1928-before-zero-stock.dump.gpg);
+# backup: the file in the backup bucket (e.g. daily/client2/client2-2026-11-22-1928-before-zero-stock.dump.gpg);
 #         empty = the client's newest "before-zero-stock" backup.
 name: Put back on-order stock from a backup
 on:
@@ -80,6 +80,11 @@ jobs:
       AWS_DEFAULT_REGION: auto
       R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      OFFSITE_ENDPOINT: ${{ secrets.OFFSITE_ENDPOINT }}
+      OFFSITE_BUCKET: ${{ secrets.OFFSITE_BUCKET }}
+      OFFSITE_ACCESS_KEY_ID: ${{ secrets.OFFSITE_ACCESS_KEY_ID }}
+      OFFSITE_SECRET_ACCESS_KEY: ${{ secrets.OFFSITE_SECRET_ACCESS_KEY }}
+      OFFSITE_REGION: ${{ vars.OFFSITE_REGION }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -91,11 +96,10 @@ jobs:
         run: |
           key=$(echo "$WANTED" | tr -d ' ')
           if [ -z "$key" ]; then
-            key=$(aws s3 ls "s3://$R2_BUCKET/$FOLDER/daily/" --endpoint-url "$R2_ENDPOINT" | awk '{print $4}' | grep -- '-before-zero-stock\.dump\.gpg$' | sort | tail -1)
-            [ -n "$key" ] || { echo "::error::No before-zero-stock backup found for $FOLDER"; exit 1; }
-            key="$FOLDER/daily/$key"
+            key=$(ops/find-backup.sh "$FOLDER" -before-zero-stock) || { echo "::error::No before-zero-stock backup found for $FOLDER"; exit 1; }
           fi
-          case "$key" in "$FOLDER"/*) ;; *) echo "::error::The backup must be one of this client's ($FOLDER/...)"; exit 1;; esac
+          case "$key" in daily/"$FOLDER"/*|monthly/"$FOLDER"/*|"$FOLDER"/*) ;; *) echo "::error::The backup must be one of this client's (daily/$FOLDER/...)"; exit 1;; esac
+          case "$key" in *..*) echo "::error::Not a backup name: $key"; exit 1;; esac
           echo "## ${{ matrix.client.subdomain }}: put back on-order stock ($MODE)" >> "$GITHUB_STEP_SUMMARY"
           aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/" --endpoint-url "$R2_ENDPOINT" --only-show-errors
           f="$RUNNER_TEMP/$(basename "$key")"
