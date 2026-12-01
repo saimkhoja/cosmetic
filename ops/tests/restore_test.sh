@@ -7,10 +7,12 @@ cd "$(dirname "$0")/../.."
 URL_FILE=${1:?db url file}; DB=$(<"$URL_FILE")
 bad() { echo "FAIL: restore test: $*"; exit 1; }
 ok() { echo "ok - $*"; }
-IMG=${SIM_PG_IMAGE:-supabase/postgres:15.8.1.060}; NAME=sim-restore-test-db; PORT=${SIM_RESTORE_PG_PORT:-54331}
+IMG=${SIM_PG_IMAGE:-supabase/postgres:15.8.1.060}; NAME=sim-restore-test-db
 T=$(mktemp -d)
 docker rm -f $NAME >/dev/null 2>&1 || true
-docker run -d --name $NAME -e POSTGRES_PASSWORD=postgres -p $PORT:5432 "$IMG" >/dev/null
+# Docker picks a free port: a fixed one can be taken by any other connection on the machine (as on GitHub's runners)
+docker run -d --name $NAME -e POSTGRES_PASSWORD=postgres -p 127.0.0.1::5432 "$IMG" >/dev/null
+PORT=$(docker port $NAME 5432/tcp | head -1 | sed 's/.*://')
 trap 'docker rm -f $NAME >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 for _ in $(seq 1 60); do PGPASSWORD=postgres psql -h 127.0.0.1 -p $PORT -U postgres -tAc 'select 1' >/dev/null 2>&1 && break; sleep 2; done
 sleep 3

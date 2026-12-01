@@ -10,10 +10,12 @@ bad() { echo "FAIL: control backup: $*"; exit 1; }
 ok() { echo "ok - $*"; }
 source ops/tests/lib-s3.sh
 s3_available || { echo "moto_server or aws CLI not installed: control backup tests skipped"; exit 0; }
-IMG=${SIM_PG_IMAGE:-supabase/postgres:15.8.1.060}; NAME=qs-control-restore-db; PORT=${QS_CONTROL_RESTORE_PG_PORT:-54332}
+IMG=${SIM_PG_IMAGE:-supabase/postgres:15.8.1.060}; NAME=qs-control-restore-db
 T=$(mktemp -d)
 docker rm -f $NAME >/dev/null 2>&1 || true
-docker run -d --name $NAME -e POSTGRES_PASSWORD=postgres -p $PORT:5432 "$IMG" >/dev/null
+# Docker picks a free port: a fixed one can be taken by any other connection on the machine (as on GitHub's runners)
+docker run -d --name $NAME -e POSTGRES_PASSWORD=postgres -p 127.0.0.1::5432 "$IMG" >/dev/null
+PORT=$(docker port $NAME 5432/tcp | head -1 | sed 's/.*://')
 start_s3 "$T"
 trap 'kill $MOTO_PID 2>/dev/null || true; docker rm -f $NAME >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 export R2_BUCKET=r2-test BACKUP_PASSPHRASE='control backup test' BACKUP_KEYS_DIR=$T/no-keys
