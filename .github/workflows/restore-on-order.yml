@@ -75,6 +75,7 @@ jobs:
       PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
       PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
       BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      BACKUP_KEY: ${{ secrets.BACKUP_CI_KEY }}
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: auto
@@ -103,7 +104,7 @@ jobs:
           echo "## ${{ matrix.client.subdomain }}: put back on-order stock ($MODE)" >> "$GITHUB_STEP_SUMMARY"
           aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/" --endpoint-url "$R2_ENDPOINT" --only-show-errors
           f="$RUNNER_TEMP/$(basename "$key")"
-          gpg --quiet --batch --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "${f%.gpg}" "$f" <<< "$BACKUP_PASSPHRASE"
+          ops/decrypt.sh "$f" "${f%.gpg}" || { echo "::error::Cannot open $key: is the BACKUP_CI_KEY secret set (ops/backup-keys/README.md)?"; exit 1; }
           rm -f "$f"; echo "DUMP=${f%.gpg}" >> "$GITHUB_ENV"; echo "Using $key"
       - name: Connect
         env:

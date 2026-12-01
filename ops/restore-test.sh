@@ -6,7 +6,8 @@
 #   ops/restore-test.sh <backup.dump.gpg> <db-url-file of an EMPTY database with the migrations>
 #
 # MAX_AGE_HOURS: also fail if the backup (the date in its name) is older than that, i.e. the nightly backup stopped.
-# Needs what restore_backup.sh needs, and BACKUP_PASSPHRASE.
+# Needs what restore_backup.sh needs, and BACKUP_KEY (the private key of ops/backup-keys/ci.asc, in GitHub the
+# BACKUP_CI_KEY secret) or BACKUP_KEY_FILE, and/or BACKUP_PASSPHRASE for backups from before the keys.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 IN=${1:?usage: restore-test.sh <backup.dump.gpg> <db-url-file>}; URL_FILE=${2:?db-url-file}
@@ -27,8 +28,8 @@ fi
 
 # the plain dump, and the number of rows of each table restore_backup.sh brings back (COPY writes one row per line)
 if [[ $IN == *.gpg ]]; then
-  gpg --quiet --batch --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "$TMP/b.dump" "$IN" <<< "${BACKUP_PASSPHRASE:-}" 2>"$TMP/gpg.err" \
-    || err "cannot be decrypted: $(head -c 300 "$TMP/gpg.err")"
+  [[ -n ${BACKUP_KEY_FILE:-}${BACKUP_KEY:-}${BACKUP_PASSPHRASE:-} ]] || err "cannot be decrypted: set BACKUP_KEY (the BACKUP_CI_KEY secret) or BACKUP_PASSPHRASE"
+  ops/decrypt.sh "$IN" "$TMP/b.dump" 2>"$TMP/gpg.err" || err "cannot be decrypted: $(head -c 300 "$TMP/gpg.err")"
 else cp "$IN" "$TMP/b.dump"; fi
 "$PG_RESTORE" --list "$TMP/b.dump" > /dev/null 2>"$TMP/err" || err "not a readable dump: $(head -c 300 "$TMP/err")"
 { "$PG_RESTORE" --data-only --schema=public -f - "$TMP/b.dump"

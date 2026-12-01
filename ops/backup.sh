@@ -8,7 +8,8 @@
 # Saved as daily/<folder>/<folder>-YYYY-MM-DD-HHMM[-label].dump.gpg; on the 1st of the month the nightly one (no label)
 # also goes to monthly/<folder>/. The bucket's rules (ops/r2-rules.mjs) lock daily/ and monthly/ against deletion and
 # delete old copies, the same rules for every client.
-# Needs: pg_dump/pg_restore 17 (PG_DUMP, PG_RESTORE), gpg, the aws CLI, and BACKUP_PASSPHRASE, AWS_ACCESS_KEY_ID,
+# Encrypted to the public keys in ops/backup-keys/ (see its README.md), or, while there are none, with BACKUP_PASSPHRASE.
+# Needs: pg_dump/pg_restore 17 (PG_DUMP, PG_RESTORE), gpg, the aws CLI, and AWS_ACCESS_KEY_ID,
 # AWS_SECRET_ACCESS_KEY, R2_ENDPOINT, R2_BUCKET. The second copy: OFFSITE_ENDPOINT, OFFSITE_BUCKET,
 # OFFSITE_ACCESS_KEY_ID, OFFSITE_SECRET_ACCESS_KEY (and OFFSITE_REGION if the provider needs one), all or none.
 # The format is the one supabase/scripts/restore_backup.sh reads.
@@ -18,8 +19,17 @@ URL_FILE=${1:?usage: backup.sh <db-url-file> <folder> [label]}; FOLDER=${2:?fold
 [[ -z $LABEL || $LABEL =~ ^[a-z0-9-]{1,40}$ ]] || { echo "bad label: $LABEL"; exit 2; }
 PG_DUMP=${PG_DUMP:-pg_dump}; PG_RESTORE=${PG_RESTORE:-pg_restore}; PSQL=${PSQL:-psql}
 err() { echo "${GITHUB_ACTIONS:+::error::}$*" >&2; }
+# who can open the backup: every public key in ops/backup-keys/ (yours, kept offline, and the restore test's), plus
+# ops/backup-keys/clients/<folder>.asc for this client's own backups. No keys yet: the passphrase, as before.
+KEYS=${BACKUP_KEYS_DIR:-$(cd "$(dirname "$0")" && pwd)/backup-keys}
+shopt -s nullglob; all_keys=("$KEYS"/*.asc); shopt -u nullglob
+recipients=("${all_keys[@]}"); [[ -f $KEYS/clients/$FOLDER.asc ]] && recipients+=("$KEYS/clients/$FOLDER.asc")
+for k in "${recipients[@]}"; do
+  if grep -q 'PRIVATE KEY' "$k"; then err "$k holds a PRIVATE key: it must never be in the repository. Remove it (and treat it as leaked)."; exit 1; fi
+done
+needed=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY R2_ENDPOINT R2_BUCKET); [[ ${#all_keys[@]} == 0 ]] && needed+=(BACKUP_PASSPHRASE)
 missing=""
-for v in BACKUP_PASSPHRASE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY R2_ENDPOINT R2_BUCKET; do [[ -n ${!v:-} ]] || missing="$missing $v"; done
+for v in "${needed[@]}"; do [[ -n ${!v:-} ]] || missing="$missing $v"; done
 [[ -z $missing ]] || { err "Not set:$missing (GitHub → Settings → Secrets and variables → Actions)"; exit 1; }
 source "$(dirname "$0")/lib-offsite.sh"
 off_set=$(offsite_configured)   # the second copy: all four OFFSITE_ secrets or none
@@ -47,8 +57,21 @@ else
 fi
 echo "Dump: $(du -h "$TMP/$FILE" | cut -f1), $(grep -c 'TABLE DATA' "$TMP/list.txt") tables"
 
-gpg --batch --yes --symmetric --cipher-algo AES256 --pinentry-mode loopback --passphrase-fd 0 \
-  --output "$TMP/$FILE.gpg" "$TMP/$FILE" <<< "$BACKUP_PASSPHRASE"
+mkdir -m 700 "$TMP/gnupg"
+g=(gpg --homedir "$TMP/gnupg" --batch --yes --trust-model always --cipher-algo AES256 --output "$TMP/$FILE.gpg")
+for k in "${recipients[@]}"; do g+=(--recipient-file "$k"); done
+if [[ ${#all_keys[@]} -gt 0 ]]; then
+  "${g[@]}" --encrypt "$TMP/$FILE" 2>"$TMP/gpg.err" || { err "$FOLDER: cannot encrypt to the keys in ops/backup-keys: $(head -c 300 "$TMP/gpg.err")"; exit 1; }
+  echo "Encrypted to ${#recipients[@]} key(s): $(for k in "${recipients[@]}"; do basename "$k" .asc; done | paste -sd, -)"
+elif [[ ${#recipients[@]} -gt 0 ]]; then
+  # only this client's key: it, or the passphrase, opens the backup
+  "${g[@]}" --pinentry-mode loopback --passphrase-fd 0 --symmetric --encrypt "$TMP/$FILE" <<< "$BACKUP_PASSPHRASE" 2>"$TMP/gpg.err" \
+    || { err "$FOLDER: cannot encrypt: $(head -c 300 "$TMP/gpg.err")"; exit 1; }
+  echo "Encrypted with the passphrase and the key clients/$FOLDER"
+else
+  "${g[@]}" --pinentry-mode loopback --passphrase-fd 0 --symmetric "$TMP/$FILE" <<< "$BACKUP_PASSPHRASE"
+  echo "Encrypted with the passphrase (no keys in ops/backup-keys yet)"
+fi
 
 keys=("daily/$FOLDER/$FILE.gpg")
 [[ -z $LABEL && $(date -u -d "$NOW" +%d) == 01 ]] && keys+=("monthly/$FOLDER/$FILE.gpg")

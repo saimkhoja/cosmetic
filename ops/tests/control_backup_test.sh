@@ -16,7 +16,7 @@ docker rm -f $NAME >/dev/null 2>&1 || true
 docker run -d --name $NAME -e POSTGRES_PASSWORD=postgres -p $PORT:5432 "$IMG" >/dev/null
 start_s3 "$T"
 trap 'kill $MOTO_PID 2>/dev/null || true; docker rm -f $NAME >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
-export R2_BUCKET=r2-test BACKUP_PASSPHRASE='control backup test'
+export R2_BUCKET=r2-test BACKUP_PASSPHRASE='control backup test' BACKUP_KEYS_DIR=$T/no-keys
 aws --endpoint-url "$R2_ENDPOINT" s3 mb s3://r2-test >/dev/null
 
 psql "$DB" -Xq -v ON_ERROR_STOP=1 -c "insert into public.tenants (subdomain, name, supabase_url, anon_key, project_ref, backup_name)

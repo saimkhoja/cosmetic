@@ -5,6 +5,7 @@
 # It never touches a database that already has logins or invoices, so a live installation cannot be overwritten.
 #
 #   supabase/scripts/restore_backup.sh <backup.dump.gpg> "<connection string of the new database>"
+#   BACKUP_KEY_FILE=~/safe/owner-PRIVATE.asc supabase/scripts/restore_backup.sh …   (a backup encrypted to your key)
 #
 # Needs: gpg, and pg_restore + psql of PostgreSQL 15 or newer (17 recommended).
 # See deploy/DEPLOY.md, section 8.
@@ -15,12 +16,10 @@ PSQL=${PSQL:-psql}; PG_RESTORE=${PG_RESTORE:-pg_restore}
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
 if [[ $IN == *.gpg ]]; then
-  if [ -n "${BACKUP_PASSPHRASE:-}" ]; then
-    gpg --quiet --batch --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "$TMP/backup.dump" "$IN" <<< "$BACKUP_PASSPHRASE"
-  else
-    echo "Decrypting $IN (enter the backup passphrase)..."
-    gpg --quiet --decrypt --output "$TMP/backup.dump" "$IN"
-  fi
+  # BACKUP_KEY_FILE=<your private key file> (backups encrypted to keys), or BACKUP_PASSPHRASE (older backups);
+  # with neither, gpg asks (ops/decrypt.sh)
+  [[ -n ${BACKUP_KEY_FILE:-}${BACKUP_KEY:-}${BACKUP_PASSPHRASE:-} ]] || echo "Decrypting $IN (gpg asks for the passphrase)..."
+  "$(dirname "$0")/../../ops/decrypt.sh" "$IN" "$TMP/backup.dump"
 else
   cp "$IN" "$TMP/backup.dump"
 fi

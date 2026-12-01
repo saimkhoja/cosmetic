@@ -12,3 +12,6 @@ test-results/
 playwright-report/
 supabase/local/.env.local
 *.tsbuildinfo
+
+# private halves of the backup keys (ops/backup-key.sh): never in the repository
+*-PRIVATE.asc
