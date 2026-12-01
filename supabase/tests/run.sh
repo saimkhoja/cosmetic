@@ -30,5 +30,7 @@ echo "ok - a database set up by hand is recognised as up to date"
 supabase/tests/zero_stock_test.sh "$URL_FILE"
 # backups: the nightly script, the second copy, finding the newest (ops/tests/backup_test.sh)
 ops/tests/backup_test.sh "$URL_FILE"
+# a backup restored into a second, empty database and checked row for row (ops/tests/restore_test.sh)
+ops/tests/restore_test.sh "$URL_FILE"
 # the runner itself
 ops/tests/migrate_test.sh "$(cat "$URL_FILE")" 2>&1 | grep -v NOTICE

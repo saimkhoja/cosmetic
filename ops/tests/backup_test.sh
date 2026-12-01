@@ -72,6 +72,18 @@ grep -q 'No backup found for client8' <<< "$out" || bad "message: $out"
 if ops/find-backup.sh client9 -before-nothing >/dev/null 2>&1; then bad "found a missing ending"; fi
 ok "find-backup.sh finds the newest backup (of a kind) in both layouts, and only that client's"
 
+# the restore test's check of the second copy: there and the same size; missing; old layout; not set up
+K=daily/client9/client9-2026-12-01-0117.dump.gpg
+s3 s3 cp "s3://r2-test/$K" "$T/k.gpg" --only-show-errors
+offsite ops/check-offsite.sh "$K" "$T/k.gpg" | grep -q 'is there' || bad "check-offsite: present"
+if out=$(offsite ops/check-offsite.sh daily/client9/client9-2026-11-14-0117.dump.gpg "$T/a.gpg" 2>&1); then bad "a missing second copy passed"; fi
+grep -q 'missing from offsite-test' <<< "$out" || bad "message: $out"
+echo short > "$T/short"
+if offsite ops/check-offsite.sh "$K" "$T/short" >/dev/null 2>&1; then bad "a second copy of another size passed"; fi
+offsite ops/check-offsite.sh client9/daily/client9-2026-11-01-0117.dump.gpg "$T/a.gpg" | grep -q 'old layout' || bad "old layout"
+ops/check-offsite.sh "$K" "$T/k.gpg" | grep -q 'No second copy set up' || bad "not set up"
+ok "check-offsite.sh finds the second copy, and fails when it is missing or of another size"
+
 # bad names, missing secrets
 if ops/backup.sh "$URL_FILE" '../x' >/dev/null 2>&1; then bad "bad folder accepted"; fi
 if out=$(env -u R2_BUCKET ops/backup.sh "$URL_FILE" client9 2>&1); then bad "ran without R2_BUCKET"; fi

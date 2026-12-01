@@ -33,7 +33,9 @@ fi
 if [ "$users" != "0/0" ]; then
   echo "The target already has logins or invoices ($users). Restore only into a new, empty project: nothing was changed."; exit 1
 fi
-read -r -p "Restore this backup into that database? Type RESTORE to continue: " ok
+# RESTORE_CONFIRM=RESTORE answers for you (ops/restore-test.sh, which restores into a throwaway database)
+ok=${RESTORE_CONFIRM:-}
+[ -n "$ok" ] || read -r -p "Restore this backup into that database? Type RESTORE to continue: " ok
 [ "$ok" = "RESTORE" ] || { echo "Nothing was changed."; exit 1; }
 
 # the migrations seed some rows (settings, ledgers, groups): empty SIM's tables, then load the backup's rows
@@ -42,10 +44,11 @@ read -r -p "Restore this backup into that database? Type RESTORE to continue: " 
 end \$\$;" 2>/dev/null
 # logins first (profiles point at them), then SIM's data, in one session with triggers and foreign-key checks off
 # (the rows were consistent when backed up; Supabase lets the postgres role set this inside a session)
+# (pg_restore 17 writes "SET transaction_timeout", which PostgreSQL 15 does not know: that line is left out)
 { echo "set session_replication_role = replica;"
   "$PG_RESTORE" --data-only --no-owner --no-privileges --schema=auth --table=users --table=identities -f - "$TMP/backup.dump"
   "$PG_RESTORE" --data-only --no-owner --no-privileges --schema=public -f - "$TMP/backup.dump"
-} | "$PSQL" "$TARGET" -v ON_ERROR_STOP=1 -q --single-transaction > /dev/null
+} | sed '/^SET transaction_timeout = /d' | "$PSQL" "$TARGET" -v ON_ERROR_STOP=1 -q --single-transaction > /dev/null
 
 "$PSQL" "$TARGET" -c "select (select count(*) from public.products) items, (select count(*) from public.invoices) invoices,
   (select count(*) from public.vouchers) vouchers, (select count(*) from public.profiles) logins, (select max(t)::date from public.invoices) last_sale"

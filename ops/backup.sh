@@ -21,12 +21,8 @@ err() { echo "${GITHUB_ACTIONS:+::error::}$*" >&2; }
 missing=""
 for v in BACKUP_PASSPHRASE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY R2_ENDPOINT R2_BUCKET; do [[ -n ${!v:-} ]] || missing="$missing $v"; done
 [[ -z $missing ]] || { err "Not set:$missing (GitHub → Settings → Secrets and variables → Actions)"; exit 1; }
-# the second copy: all four or none
-off_set=0; off_missing=""
-for v in OFFSITE_ENDPOINT OFFSITE_BUCKET OFFSITE_ACCESS_KEY_ID OFFSITE_SECRET_ACCESS_KEY; do
-  if [[ -n ${!v:-} ]]; then off_set=$((off_set + 1)); else off_missing="$off_missing $v"; fi
-done
-if [[ $off_set -gt 0 && -n $off_missing ]]; then err "The second copy is half set up; not set:$off_missing"; exit 1; fi
+source "$(dirname "$0")/lib-offsite.sh"
+off_set=$(offsite_configured)   # the second copy: all four OFFSITE_ secrets or none
 if [[ $off_set == 0 ]]; then echo "${GITHUB_ACTIONS:+::warning::}No second copy: OFFSITE_BUCKET and the other OFFSITE_ secrets are not set (deploy/DEPLOY.md, section 8)."; fi
 DB=$(<"$URL_FILE")
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
@@ -55,12 +51,8 @@ for key in "${keys[@]}"; do
   echo "Saved $key"
 done
 if [[ $off_set == 4 ]]; then
-  region=${OFFSITE_REGION:-}
-  # Backblaze B2 signs with the region in its address (s3.<region>.backblazeb2.com)
-  [[ -z $region && $OFFSITE_ENDPOINT =~ s3\.([a-z0-9-]+)\.backblazeb2\.com ]] && region=${BASH_REMATCH[1]}
   for key in "${keys[@]}"; do
-    if ! AWS_ACCESS_KEY_ID=$OFFSITE_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY=$OFFSITE_SECRET_ACCESS_KEY AWS_DEFAULT_REGION=${region:-us-east-1} \
-         aws s3 cp "$TMP/$FILE.gpg" "s3://$OFFSITE_BUCKET/$key" --endpoint-url "$OFFSITE_ENDPOINT" --only-show-errors; then
+    if ! offsite_aws s3 cp "$TMP/$FILE.gpg" "s3://$OFFSITE_BUCKET/$key" --only-show-errors; then
       err "$FOLDER: saved in R2, but the second copy failed ($OFFSITE_ENDPOINT, bucket $OFFSITE_BUCKET)"; exit 1
     fi
   done
