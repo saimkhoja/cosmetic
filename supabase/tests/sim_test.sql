@@ -1263,6 +1263,16 @@ select public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'lin
   'promo', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 2))));
 select t.ok((select wh_qty from products where id = t.get('lotion')::uuid) = t.get('pw0')::int + 6 and t.unbalanced() = 0,
   'promo items received into the central store are added to its stock');
+-- and promo items added later go into the central store too
+select t.put('grnw', (select id::text from grns order by received_at desc, no desc limit 1));
+select public.edit_grn_promo(jsonb_build_object('id', t.get('grnw'), 'promo', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 5))));
+select t.ok((select wh_qty from products where id = t.get('lotion')::uuid) = t.get('pw0')::int + 9
+  and (select l.account_id from voucher_lines l join vouchers v on v.id = l.voucher_id where v.source_type = 'grn_promo' and v.source_id = t.get('grnw')::uuid and v.status = 'posted' and l.side = 'Dr') = t.acc('INV_STORE')
+  and t.unbalanced() = 0, 'promo items added to a receipt into the central store go into its stock');
+select public.edit_grn_promo(jsonb_build_object('id', t.get('grnw'), 'promo', '[]'::jsonb));
+select t.ok((select wh_qty from products where id = t.get('lotion')::uuid) = t.get('pw0')::int + 4
+  and not exists (select 1 from vouchers where source_type = 'grn_promo' and source_id = t.get('grnw')::uuid and status = 'posted') and t.unbalanced() = 0,
+  'all promo items taken off: out of the store, and their voucher is cancelled');
 select t.put('whq0', (select wh_qty::text from products where id = t.get('lotion')::uuid));
 select t.put('shq0', coalesce((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('lotion')::uuid), 0)::text);
 select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features || '{"no_warehouse": true}') from settings));
@@ -1316,6 +1326,36 @@ select t.ok((select l.amount from voucher_lines l where l.voucher_id = t.get('pb
   'the bill clears the goods it is for, not the promo items, and the books balance');
 select t.ok(jsonb_array_length(public.grn_detail(t.get('grnp')::uuid)->'promo') = 2 and jsonb_array_length(public.grn_detail(t.get('grnp')::uuid)->'items') = 1,
   'the receipt shows its promo items apart');
+-- promo items changed after the bill is entered: into (or out of) the receipt's shop, the bill untouched
+select t.put('pbamt', (select sum(amount)::text from voucher_lines where voucher_id = t.get('pbill')::uuid));
+select t.fails(format($$select public.edit_grn_promo('{"id":"%s","promo":[{"product_id":"%s","qty":-1}]}')$$, t.get('grnp'), t.get('pins')),
+  'whole numbers of 0 or more', 'a negative promo quantity is refused');
+select t.fails(format($$select public.edit_grn_promo('{"id":"%s","promo":[{"product_id":"00000000-0000-0000-0000-0000000000ff","qty":1}]}')$$, t.get('grnp')),
+  'promo items was not found', 'an unknown promo item is refused when correcting');
+select t.ok((public.edit_grn_promo(jsonb_build_object('id', t.get('grnp'), 'promo', jsonb_build_array(
+    jsonb_build_object('product_id', t.get('aloe'), 'qty', 0), jsonb_build_object('product_id', t.get('pins'), 'qty', 5))))->>'promo_units')::int = 5,
+  'the Admin changes the promo items of a billed receipt');
+select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('aloe')::uuid) = t.get('pl0')::int + 2
+  and (select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('pins')::uuid) = t.get('pa0')::int + 5
+  and (select count(*) from grn_promo_items where grn_id = t.get('grnp')::uuid) = 1,
+  'the receipt''s shop gets 2 more hair pins, and the aloe gel taken off leaves it');
+select t.ok((select count(*) from vouchers where source_type = 'grn_promo' and source_id = t.get('grnp')::uuid and status = 'posted') = 1
+  and (select l.amount from voucher_lines l join vouchers v on v.id = l.voucher_id where v.source_type = 'grn_promo' and v.source_id = t.get('grnp')::uuid and v.status = 'posted'
+    and l.account_id = t.acc('PPV') and l.side = 'Cr') = (select round(sum(qty * std_cost_usd), 2) from grn_promo_items where grn_id = t.get('grnp')::uuid)
+  and (select sum(amount)::text from voucher_lines where voucher_id = t.get('pbill')::uuid) = t.get('pbamt') and t.unbalanced() = 0,
+  'the promo voucher follows in place, the bill is not touched, and the books balance');
+select t.ok(exists (select 1 from stock_arrivals a join stock_arrival_items i on i.arrival_id = a.id where a.shop_id = t.get('gom')::uuid
+    and a.what like '% promo items from %' and i.product_id = t.get('pins')::uuid and i.qty = 2)
+  and exists (select 1 from purchases where supplier like '% ' || (select no from grns where id = t.get('grnp')::uuid) || ' promo' and product_id = t.get('pins')::uuid and qty = 5)
+  and not exists (select 1 from purchases where supplier like '% ' || (select no from grns where id = t.get('grnp')::uuid) || ' promo' and product_id = t.get('aloe')::uuid),
+  'the shop is told what came in, and the purchase history follows');
+-- an item added back as promo, with the goods corrected in the same go
+select public.edit_grn_promo(jsonb_build_object('id', t.get('grnp'), 'ref', 'DN 100b', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('aloe'), 'qty', 2)),
+  'promo', jsonb_build_array(jsonb_build_object('product_id', t.get('aloe'), 'qty', 1), jsonb_build_object('product_id', t.get('pins'), 'qty', 3))));
+select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('aloe')::uuid) = t.get('pl0')::int + 3
+  and (select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('pins')::uuid) = t.get('pa0')::int + 3
+  and (select count(*) from grn_promo_items where grn_id = t.get('grnp')::uuid) = 2 and (select ref from grns where id = t.get('grnp')::uuid) = 'DN 100b'
+  and t.unbalanced() = 0, 'a promo item is added back and the goods are corrected with it');
 select t.ok(exists (select 1 from purchases where supplier like '% ' || (select no from grns where id = t.get('grnp')::uuid) || ' promo' and product_id = t.get('pins')::uuid),
   'the purchase history shows the promo items');
 select public.delete_grn(t.get('grnp')::uuid, 'Entered twice');
