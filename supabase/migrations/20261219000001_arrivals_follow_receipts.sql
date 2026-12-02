@@ -5,12 +5,12 @@
 --    that is no longer there. One they had already seen stays in "Stock received", marked as deleted afterwards.
 --  * a receipt corrected before the notice was seen: the notice shows the corrected quantities.
 -- Each notice now knows its receipt (grn_id); older ones are matched by their receipt number.
--- Already running QuickSales? Run this file once, after 20261216000001_promo_goods_credit_edit.sql. It changes no stock.
+-- Already running QuickSales? Run this file once, after 20261218000001_stock_report.sql. It changes no stock.
 
 -- stop at once if the update before this one was not run
 do $$ begin
-  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'grn_promo_items') then
-    raise exception 'Run supabase/migrations/20261216000001_promo_goods_credit_edit.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
+  if not exists (select 1 from pg_proc where proname = 'stock_report') then
+    raise exception 'Run supabase/migrations/20261218000001_stock_report.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
   end if;
 end $$;
 
