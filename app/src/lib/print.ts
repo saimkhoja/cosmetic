@@ -16,12 +16,17 @@ export function printHTML(html: string) {
 
 // Receipts, slips and roll tickets go on the 80 mm roll: no margins, and each one (a copy, a ticket) on a
 // page of its own length, so a driver set to cut each page cuts just under its last line.
+// A page is never shorter than it is wide: Chrome takes a page wider than tall (80 x 30 mm, a shelf ticket) for a
+// landscape one and prints it turned sideways in the middle of a long sheet. A short ticket gets an upright 81 mm
+// page instead, printed at its top; the rest is white, which the printer's paper saving cuts off.
 function pageStyle() {
   let st = document.getElementById('print-page') as HTMLStyleElement | null;
   if (!st) { st = document.createElement('style'); st.id = 'print-page'; document.head.appendChild(st); }
   return st;
 }
 const ROLL = '.receipt, .ticket.roll';
+/** The shortest roll page: just taller than the 80 mm roll is wide, so it is always upright (see above). */
+export const ROLL_MIN_MM = 81;
 /** Fits each roll ticket: first its prices, all at one size, shrunk until every price row fits the width; then its
  *  name, shrunk until it fits the room left above the prices; a name that still does not fit takes room from the
  *  prices. The shelf ticket is as long as what is on it: its name, two lines at most, shrinks instead, and a name that
@@ -58,7 +63,7 @@ function rollPages(el: HTMLElement, html: string) {
     if (tn) k.querySelector<HTMLElement>('.tn')!.style.fontSize = tn;
     if (tnMax) k.querySelector<HTMLElement>('.tn')!.style.maxHeight = tnMax;
   });
-  const mm = Array.from(box.querySelectorAll<HTMLElement>(ROLL), (r) => Math.ceil((r.getBoundingClientRect().height * 25.4) / 96) + 3);
+  const mm = Array.from(box.querySelectorAll<HTMLElement>(ROLL), (r) => Math.max(ROLL_MIN_MM, Math.ceil((r.getBoundingClientRect().height * 25.4) / 96) + 3));
   box.remove();
   if (!mm.length || !mm[0]) return '@page{size:80mm 297mm;margin:0}';
   el.querySelectorAll<HTMLElement>(ROLL).forEach((r, i) => { r.style.setProperty('page', 'roll' + i); });
