@@ -24,8 +24,10 @@ function pageStyle() {
 const ROLL = '.receipt, .ticket.roll';
 /** Fits each roll ticket: first its prices, all at one size, shrunk until every price row fits the width; then its
  *  name, shrunk until it fits the room left above the prices; a name that still does not fit takes room from the
- *  prices. The smallest sizes come from --tps-min and --tn-min (20 and 22 px unless the layout sets them). Offset
- *  sizes are used as they ignore the big ticket's quarter turn. Returns the [prices, name] sizes of each ticket. */
+ *  prices. The shelf ticket is as long as what is on it: its name, two lines at most, shrinks instead, and a name that
+ *  still does not fit takes another line (the ticket grows) rather than shrinking the price. The smallest sizes come
+ *  from --tps-min and --tn-min (20 and 22 px unless the layout sets them). Offset sizes are used as they ignore the
+ *  big ticket's quarter turn. Returns the [prices, name, name's max height] of each ticket. */
 export function fitTickets(root: ParentNode) {
   const px = (e: HTMLElement) => parseFloat(getComputedStyle(e).fontSize);
   const min = (e: HTMLElement, v: string, d: number) => parseFloat(getComputedStyle(e).getPropertyValue(v)) || d;
@@ -36,10 +38,11 @@ export function fitTickets(root: ParentNode) {
     const psMin = min(k, '--tps-min', 20), tnMin = min(k, '--tn-min', 22);
     const tall = () => txt.offsetHeight > t.clientHeight || txt.scrollWidth > t.clientWidth;
     const name = () => { t.style.fontSize = ''; shrink(t, tall, tnMin); };
-    ps.style.fontSize = ''; shrink(ps, () => rows.some((r) => r.scrollWidth > r.clientWidth), psMin);
+    ps.style.fontSize = ''; t.style.maxHeight = ''; shrink(ps, () => rows.some((r) => r.scrollWidth > r.clientWidth), psMin);
     name();
-    for (let s = px(ps); tall() && s - 2 >= psMin; s -= 2) { ps.style.fontSize = s - 2 + 'px'; name(); }
-    return [ps.style.fontSize, t.style.fontSize];
+    if (k.closest('.shelf')) { if (tall()) t.style.maxHeight = 'none'; }
+    else for (let s = px(ps); tall() && s - 2 >= psMin; s -= 2) { ps.style.fontSize = s - 2 + 'px'; name(); }
+    return [ps.style.fontSize, t.style.fontSize, t.style.maxHeight];
   });
 }
 function rollPages(el: HTMLElement, html: string) {
@@ -50,9 +53,10 @@ function rollPages(el: HTMLElement, html: string) {
   // roll tickets are fitted in the measuring box, then the sizes are copied to what prints
   const fit = fitTickets(box);
   el.querySelectorAll<HTMLElement>('.ticket.roll .tk').forEach((k, i) => {
-    const [ps, tn] = fit[i] ?? [];
+    const [ps, tn, tnMax] = fit[i] ?? [];
     if (ps) k.querySelector<HTMLElement>('.tps')!.style.fontSize = ps;
     if (tn) k.querySelector<HTMLElement>('.tn')!.style.fontSize = tn;
+    if (tnMax) k.querySelector<HTMLElement>('.tn')!.style.maxHeight = tnMax;
   });
   const mm = Array.from(box.querySelectorAll<HTMLElement>(ROLL), (r) => Math.ceil((r.getBoundingClientRect().height * 25.4) / 96) + 3);
   box.remove();
@@ -208,8 +212,8 @@ export function reportHTML(r: Report, c: Company, where: string, by: string, sho
 export type TicketUnit = 'pcs' | 'half dzn' | 'dzn' | 'carton';
 export type TicketLayout = 'shelf' | 'label' | 'roll' | 'rollsm';
 /** Price tickets: one 50 x 30 mm label per ticket for a label printer, or one ticket per cut on the receipt printer's
- *  80 mm roll: the shelf ticket (72 x 33 mm across the roll: the name on top, the price large and bold in the middle,
- *  the barcode number under it and a line to cut along), or a big bold ticket lying sideways (every price large, all at
+ *  80 mm roll: the shelf ticket (72 mm across the roll and only as long as its text: the name on top, the price large
+ *  and bold, the barcode number under it and a line to cut along), or a big bold ticket lying sideways (every price large, all at
  *  one size, in black boxes), or a small boxed one.
  *  Only the chosen units are printed (pcs also covers a set and its piece). Items with none of them are left out. */
 export function ticketsHTML(items: { p: Product; copies: number }[], rate: number, layout: TicketLayout, shopName = '', units: TicketUnit[] = ['pcs', 'half dzn', 'dzn', 'carton']) {
