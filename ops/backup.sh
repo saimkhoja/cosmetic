@@ -5,8 +5,9 @@
 #
 #   ops/backup.sh <db-url-file> <folder> [label]
 #
-# Saved as daily/<folder>/<folder>-YYYY-MM-DD-HHMM[-label].dump.gpg; on the 1st of the month the nightly one (no label)
-# also goes to monthly/<folder>/. The bucket's rules (ops/r2-rules.mjs) lock daily/ and monthly/ against deletion and
+# Saved as daily/<folder>/<folder>-YYYY-MM-DD-HHMM[-label].dump.gpg. The month's first regular backup (nightly, no
+# label, or daytime, label "day"; not one taken before a change) also goes to monthly/<folder>/: whenever GitHub runs
+# it, even if the run planned for the 1st starts late or is dropped. The bucket's rules (ops/r2-rules.mjs) lock daily/ and monthly/ against deletion and
 # delete old copies, the same rules for every client.
 # Encrypted to the public keys in ops/backup-keys/ (see its README.md), or, while there are none, with BACKUP_PASSPHRASE.
 # Needs: pg_dump/pg_restore 17 (PG_DUMP, PG_RESTORE), gpg, the aws CLI, and AWS_ACCESS_KEY_ID,
@@ -74,7 +75,13 @@ else
 fi
 
 keys=("daily/$FOLDER/$FILE.gpg")
-[[ -z $LABEL && $(date -u -d "$NOW" +%d) == 01 ]] && keys+=("monthly/$FOLDER/$FILE.gpg")
+if [[ -z $LABEL || $LABEL == day ]]; then
+  # no monthly copy for this month yet (listing this month's names in monthly/<folder>/): this one becomes it.
+  # If the listing itself fails, the month gets one copy too many, never one too few.
+  month_prefix="monthly/$FOLDER/$FOLDER-$(date -u -d "$NOW" +%Y-%m)-"
+  have=$(aws s3 ls "s3://$R2_BUCKET/$month_prefix" --endpoint-url "$R2_ENDPOINT" 2>/dev/null || true)
+  [[ -z $have ]] && keys+=("monthly/$FOLDER/$FILE.gpg")
+fi
 for key in "${keys[@]}"; do
   aws s3 cp "$TMP/$FILE.gpg" "s3://$R2_BUCKET/$key" --endpoint-url "$R2_ENDPOINT" --only-show-errors
   echo "Saved $key"

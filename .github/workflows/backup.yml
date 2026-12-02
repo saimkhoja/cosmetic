@@ -1,9 +1,10 @@
 # Nightly encrypted backup of every client's database to Cloudflare R2 (or any S3-compatible storage), and to a
 # second, off-site bucket when one is set up. The clients come from the control project (control/README.md); each is
-# backed up in its own job by ops/backup.sh, into daily/<folder>/, and so is the control project itself (control/); the backup of the 1st of each month also goes to
-# monthly/<folder>/. <folder> is the client's backup_name (e.g. client2). Clients listed in the repository variable
-# BACKUP_DAYTIME are also backed up twice during the day (…-day.dump.gpg). The bucket's rules (ops/r2-rules.mjs) lock
-# the copies and delete old ones. At the end, the monitoring service is told how it went (ops/ping.sh).
+# backed up in its own job by ops/backup.sh, into daily/<folder>/, and so is the control project itself (control/).
+# The month's first regular backup also goes to monthly/<folder>/. <folder> is the client's backup_name (e.g. client2).
+# Clients listed in the repository variable BACKUP_DAYTIME are also backed up twice during the day (…-day.dump.gpg).
+# The bucket's rules (ops/r2-rules.mjs) lock the copies and delete old ones. At the end, a full successful run tells
+# the monitoring service (ops/backup-report.sh). GitHub often starts scheduled runs hours late: that is expected.
 # See deploy/DEPLOY.md, section 8.
 # Secrets: SUPABASE_ACCESS_TOKEN, CONTROL_PROJECT_REF, BACKUP_PASSPHRASE, R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
 # R2_BUCKET; optional: OFFSITE_ENDPOINT, OFFSITE_BUCKET, OFFSITE_ACCESS_KEY_ID, OFFSITE_SECRET_ACCESS_KEY (the second
@@ -116,11 +117,11 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/db.url"
 
-  # tells the monitoring service (ops/ping.sh) how the whole run went; a run that never happens sends nothing,
-  # and the service warns you of that too. Only nightly runs for every client count (not the daytime ones).
+  # tells the monitoring service that a full backup succeeded (ops/backup-report.sh): it expects one a day, from any
+  # run, since GitHub often starts scheduled runs hours late. A failed run tells it nothing (GitHub emails you).
   report:
     needs: [clients, backup]
-    if: always() && !inputs.client && github.event.schedule != '17 10,15 * * *'
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -130,8 +131,9 @@ jobs:
           PING_URL: ${{ secrets.HEALTHCHECK_URL }}
           LISTED: ${{ needs.clients.result }}
           DONE: ${{ needs.backup.result }}
+          ONLY: ${{ inputs.client }}
+          SCHEDULE: ${{ github.event.schedule }}
+          DAYTIME: ${{ vars.BACKUP_DAYTIME }}
           COUNT: ${{ needs.clients.outputs.count }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          if [ "$LISTED" = success ] && [ "$DONE" = success ]; then status=success; else status=fail; fi
-          ops/ping.sh "$PING_URL" "$status" "Backup of ${COUNT:-?} databases: client list $LISTED, backup $DONE. $RUN"
+        run: ops/backup-report.sh

@@ -64,3 +64,47 @@ test('refuses a URL that is not https, and a bad status', async () => {
   assert.equal(r.code, 2);
   assert.equal(calls.length, 0);
 });
+
+// ops/backup-report.sh: which Backup runs count as "a full backup succeeded today"
+function report(env) {
+  return new Promise((resolve) => {
+    execFile('bash', ['ops/backup-report.sh'], {
+      env: { PATH: process.env.PATH, PING_RETRY_DELAY: '1', PING_URL: `${base}/ping/backup`, LISTED: 'success', DONE: 'success',
+        ONLY: '', SCHEDULE: '', DAYTIME: '', COUNT: '5', RUN: 'https://github.com/run/1', ...env },
+    }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr }));
+  });
+}
+const DAY = '17 10,15 * * *', NIGHT = '17 1 * * *';
+
+test('report: a successful nightly run, or one by hand for everyone, pings success', async () => {
+  for (const env of [{ SCHEDULE: NIGHT }, { SCHEDULE: '' }]) {
+    calls.length = 0;
+    const r = await report(env);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(calls.map((c) => c.url), ['/ping/backup']);
+    assert.match(calls[0].body, /Backup of 5 databases succeeded\. https:\/\/github\.com\/run\/1/);
+  }
+});
+
+test('report: a successful daytime run counts only when BACKUP_DAYTIME is all', async () => {
+  let r = await report({ SCHEDULE: DAY, DAYTIME: ' All ' });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(calls.length, 1);
+  calls.length = 0;
+  r = await report({ SCHEDULE: DAY, DAYTIME: 'sapcongo,super-mart' });
+  assert.equal(r.code, 0); assert.match(r.stdout, /some clients only/);
+  r = await report({ SCHEDULE: DAY, DAYTIME: '', DONE: 'skipped' });
+  assert.equal(r.code, 0);
+  assert.equal(calls.length, 0);
+});
+
+test('report: a failed, cancelled or one-client run pings nothing (no /fail either)', async () => {
+  for (const env of [{ SCHEDULE: NIGHT, DONE: 'failure' }, { SCHEDULE: NIGHT, LISTED: 'failure', DONE: 'skipped' },
+    { SCHEDULE: NIGHT, DONE: 'cancelled' }, { SCHEDULE: DAY, DAYTIME: 'all', DONE: 'failure' }, { ONLY: 'sapcongo' }]) {
+    const r = await report(env);
+    assert.equal(r.code, 0, r.stderr);
+  }
+  assert.equal(calls.length, 0);
+  const r = await report({ SCHEDULE: NIGHT, DONE: 'failure' });
+  assert.match(r.stdout, /Not every backup succeeded \(client list: success, backups: failure\)/);
+});
