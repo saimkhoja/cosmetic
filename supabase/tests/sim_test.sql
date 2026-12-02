@@ -2420,4 +2420,27 @@ select t.as('00000000-0000-0000-0000-00000000000a');
 select t.fails($$select public.save_product('{"name":"Pain slash","category":"Skin care","carton_cost":1,"per_carton":1,"pc":1.5,"barcode":"gel/125ml"}')$$, '1 to 32', 'a barcode with / is still refused');
 reset role;
 
+-- the promo report for a period: from a start date to an end date, by quantity; kept or settled for those dates
+reset role;
+update settings set features = features || '{"cash_promo": true}' where id = 1;
+insert into shop_stock (shop_id, product_id, qty) values (t.get('gom')::uuid, t.get('cgel')::uuid, 20) on conflict (shop_id, product_id) do update set qty = shop_stock.qty + 20;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('rg0', public.promo_report_range(current_date, current_date)::text);
+select public.give_cash_promo(jsonb_build_object('invoice_no', 'GOM-T2-000990', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'qty', 3))));
+select t.put('rg1', public.promo_report_range(current_date - 30, current_date)::text);
+select t.ok((t.get('rg1')::jsonb->>'pcs')::int >= 3 and (t.get('rg1')::jsonb->>'open_pcs')::int >= 3 and (t.get('rg1')::jsonb->>'from') = (current_date - 30)::text
+  and (select (t.get('rg1')::jsonb->>'pcs')::int - (t.get('rg0')::jsonb->>'pcs')::int) >= 3
+  and not exists (select 1 from jsonb_array_elements(t.get('rg1')::jsonb->'items') i where i ? 'value'),
+  'the promo report of a period counts the pieces given out in those dates, by quantity only');
+select t.ok((select jsonb_array_length(x->'items') = 0 and (x->>'pcs')::int = 0 from public.promo_report_range(current_date + 1, current_date + 5) x), 'dates with no promos give an empty report');
+select t.ok((public.close_promo_range(current_date - 30, current_date, 'keep')->>'date_from') = (current_date - 30)::text, 'a period''s report is kept with its dates');
+select t.put('rgs', public.close_promo_range(current_date - 30, current_date, 'settle')->>'status');
+select t.ok(t.get('rgs') = 'settled'
+  and (select (x->>'open_pcs')::int = 0 and (x->>'pcs')::int >= 3 and x->'reports'->0->>'status' = 'settled' and x->'reports'->0->>'from' = (current_date - 30)::text
+       from public.promo_report_range(current_date - 30, current_date) x),
+  'settling a period closes its open promo items; they still count as given out, and the settled report lists its dates');
+select t.fails($$select public.close_promo_range(current_date - 30, current_date, 'settle')$$, 'no open promo items', 'nothing left to settle in those dates');
+reset role;
+
 \echo ALL TESTS PASSED

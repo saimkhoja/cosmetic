@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
-import { usePromoReport, useProducts, useRefresh, useSettings, useShops, useStock, useVendeurs } from '../data/queries';
+import { usePromoRange, usePromoReport, useProducts, useRefresh, useSettings, useShops, useStock, useVendeurs } from '../data/queries';
 import { useQuery } from '@tanstack/react-query';
 import { rows, rpc, supabase } from '../lib/supabase';
 import { DeleteInvoice } from './Shop';
@@ -275,41 +275,59 @@ function StatementModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
   );
 }
 
+/** The promo report of a period: From and To dates, with This month, Last month, Last 3 months and Last 6 months a click
+ *  away. The promo items given out in those dates, by quantity; Keep saves it, Settle closes the open ones. */
 export function PromoReportModal({ month: m0, shopName, onClose }: { month: string; shopName: string; onClose: () => void }) {
   const { profile } = useAuth(), refresh = useRefresh(), toast = useToast(), a = useAction(), settings = useSettings();
-  const [month, setMonth] = useState(m0), [view, setView] = useState<PromoReport['reports'][number] | null>(null);
-  const rep = usePromoReport(month), d = rep.data;
-  const kept = d?.reports.find((r) => r.month === month && r.status === 'kept');
+  const t0 = today(), monthEnd = (m: string) => { const d = new Date(m + 'T12:00:00'); d.setMonth(d.getMonth() + 1, 0); return ld(d); };
+  const [from, setFrom] = useState(m0.slice(0, 8) + '01'), [to, setTo] = useState(() => { const e = monthEnd(m0.slice(0, 8) + '01'); return e > t0 ? t0 : e; });
+  const [view, setView] = useState<PromoReport['reports'][number] | null>(null);
+  const f = from <= to ? from : to, tt = from <= to ? to : from;
+  const rep = usePromoRange(f, tt), d = rep.data;
+  // quick periods: whole calendar months (the current month up to today)
+  const monthsBack = (n: number) => { const d0 = new Date(t0 + 'T12:00:00'); d0.setDate(1); d0.setMonth(d0.getMonth() - n); return ld(d0); };
+  const quick: [string, string, string][] = [['This month', t0.slice(0, 8) + '01', t0], ['Last month', monthsBack(1), monthEnd(monthsBack(1))],
+    ['Last 3 months', monthsBack(3), monthEnd(monthsBack(1))], ['Last 6 months', monthsBack(6), monthEnd(monthsBack(1))]];
+  const dd = (x: string) => new Date(x + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const period = `${dd(f)} to ${dd(tt)}`;
+  const kept = d?.reports.find((r) => r.from === f && r.to === tt && r.status === 'kept');
   const close = (action: 'keep' | 'settle') => a.run(async () => {
-    if (action === 'settle' && !confirm(`Settle the promo report of ${monthName(month)}? Its ${d?.pcs ?? 0} pieces given out are closed and the promo count starts again at zero. The settled report is kept to view and print.`)) return;
-    await rpc('close_promo_report', { p_month: month, p_action: action });
+    if (action === 'settle' && !confirm(`Settle the promo items given from ${period}? Their ${d?.open_pcs ?? 0} open pieces are closed and their promo count starts again at zero. The settled report is kept to view and print.`)) return;
+    await rpc('close_promo_range', { p_from: f, p_to: tt, p_action: action });
     await refresh('vendeurs', 'audit'); void rep.refetch();
-    toast(action === 'settle' ? `Promo report of ${monthName(month)} settled; the count starts again at zero` : `Promo report of ${monthName(month)} kept; its promos stay open`);
+    toast(action === 'settle' ? `Promo report ${period} settled; the count starts again at zero` : `Promo report ${period} kept; its promos stay open`);
   });
   const printIt = (x: PromoData, status: 'open' | 'kept' | 'settled') => printHTML(promoReportHTML(x, settings.data?.company ?? {}, shopName, profile!.name, status));
   // a promo given with a cash sale by mistake: its items go back into the stock
   const cancelCash = (id: string, no: string) => { const r = prompt(`Cancel promo ${no}? Its items go back into the stock. Write the reason:`); if (!r) return;
     void a.run(async () => { await rpc('cancel_promo', { p_id: id, p_reason: r }); await refresh('vendeurs', 'stock', 'audit'); void rep.refetch(); toast(`Promo ${no} cancelled, items back in stock`, 'warn'); }); };
   const shown: PromoData | undefined = view?.data ?? d;
+  const repName = (r: { month: string; from?: string | null; to?: string | null }) => (r.from && r.to ? `${dd(r.from)} to ${dd(r.to)}` : monthName(r.month));
   return (
     <Modal title="Promo report" icon="gift" xl onClose={onClose} foot={view ? <><button className="btn" onClick={() => setView(null)}>Back</button><button className="btn primary" onClick={() => printIt(view.data, view.status)}><Icon n="printer" /> Print</button></>
       : <><button className="btn" onClick={onClose}>Close</button><span className="sp" /><button className="btn" disabled={!d?.items?.length} onClick={() => d && printIt(d, kept ? 'kept' : 'open')}><Icon n="printer" /> Print</button>
         <button className="btn" id="promokeep" disabled={a.busy || !d?.n} onClick={() => void close('keep')}><Icon n="doc" /> Keep report</button>
-        <button className="btn primary" id="promosettle" disabled={a.busy || !d?.n} onClick={() => void close('settle')}><Icon n="check" /> Settle</button></>}>
-      {view ? <Note i="doc">{view.status === 'settled' ? 'Settled' : 'Kept'} report of {monthName(view.month)}, {dt(view.at)} by {view.by_name}.</Note>
-        : <div className="frow three"><div className="field"><label htmlFor="pmonth">Month</label><input id="pmonth" className="input" type="month" value={month.slice(0, 7)} max={today().slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value + '-01')} /></div>
-          <div className="field"><label>Given out, open at the end of the month</label><div style={{ paddingTop: 8 }}><b>{d?.pcs ?? 0} pieces</b>{d?.carried_pcs ? <span className="code"> · {d.carried_pcs} from earlier months</span> : null}</div></div>
-          <div className="field"><label>Status</label><div style={{ paddingTop: 8 }}>{kept ? <span className="chip warn">Kept {dt(kept.at)}, not settled</span> : d?.n ? <span className="chip">Not kept or settled</span> : <span className="chip ok">Nothing open</span>}</div></div></div>}
-      {rep.isLoading && !view ? <Empty i="refresh" t="Loading the report" /> : !shown?.items?.length ? <Empty i="gift" t={`No promo items open up to the end of ${monthName(month)}`} /> :
+        <button className="btn primary" id="promosettle" disabled={a.busy || !d?.open_n} onClick={() => void close('settle')}><Icon n="check" /> Settle</button></>}>
+      {view ? <Note i="doc">{view.status === 'settled' ? 'Settled' : 'Kept'} report of {repName(view)}, {dt(view.at)} by {view.by_name}.</Note> : <>
+        <div className="toolbar" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="pfrom">From</label><input id="pfrom" className="input" type="date" value={from} max={t0} onChange={(e) => e.target.value && setFrom(e.target.value)} /></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="pto">To</label><input id="pto" className="input" type="date" value={to} max={t0} onChange={(e) => e.target.value && setTo(e.target.value)} /></div>
+          <div className="seg" id="pquick">{quick.map(([l, a1, b1]) => <button key={l} type="button" className={f === a1 && tt === b1 ? 'on' : ''} onClick={() => { setFrom(a1); setTo(b1); }}>{l}</button>)}</div>
+        </div>
+        <div className="frow three" style={{ marginTop: 12 }}>
+          <div className="field"><label>Given out, {period}</label><div style={{ paddingTop: 4 }}><b>{d?.pcs ?? 0} pieces</b>{d?.n ? <span className="code"> · {d.cash_pcs ?? 0} with cash sales, {d.credit_pcs ?? 0} with credit sales</span> : null}</div></div>
+          <div className="field"><label>Still open</label><div style={{ paddingTop: 4 }}><b>{d?.open_pcs ?? 0} pieces</b>{d && d.pcs > (d.open_pcs ?? 0) ? <span className="code"> · {d.pcs - (d.open_pcs ?? 0)} settled already</span> : null}</div></div>
+          <div className="field"><label>Status</label><div style={{ paddingTop: 4 }}>{kept ? <span className="chip warn">Kept {dt(kept.at)}, not settled</span> : d?.open_n ? <span className="chip">Not kept or settled</span> : <span className="chip ok">Nothing open</span>}</div></div></div></>}
+      {rep.isLoading && !view ? <Empty i="refresh" t="Loading the report" /> : !shown?.items?.length ? <Empty i="gift" t={`No promo items given out from ${period}`} /> :
         <div className="tw"><table className="t" id="promotable"><thead><tr><th>Item</th><th className="r">Pieces given out</th><th className="r">Cash sales</th><th className="r">Credit sales</th></tr></thead><tbody>
           {shown.items.map((i) => <tr key={i.name}><td><b>{i.name}</b>{i.carried ? <div className="code">{i.carried} from earlier months</div> : null}</td>
             <td className="r nw"><b>{i.qty}</b>{i.unit !== 'pcs' ? ` ${i.unit}` : ''}</td><td className="r nw">{i.cash_qty ?? '-'}</td><td className="r nw">{i.credit_qty ?? i.qty}</td></tr>)}
           <tr><td><b>Total</b></td><td className="r nw"><b>{shown.pcs}</b></td><td className="r nw"><b>{shown.cash_pcs ?? '-'}</b></td><td className="r nw"><b>{shown.credit_pcs ?? shown.pcs}</b></td></tr></tbody></table></div>}
       {!view && d?.cash_promos?.length ? <><h3 style={{ marginTop: 16 }}><Icon n="gift" /> Given with cash sales</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{d.cash_promos.map((p) => <tr key={p.id}>
         <td className="nw">{p.no}<div className="code">{ddmm(p.date)}{p.invoice ? `, with ${p.invoice}` : ''}, {p.by_name}</div></td><td>{(p.items ?? []).map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}</td><td className="r nw">{sum(p.items ?? [], (i) => i.qty)} pcs</td>
-        <td style={{ width: 1 }}><button className="btn sm" disabled={a.busy} onClick={() => cancelCash(p.id, p.no)}><Icon n="x" /> Cancel</button></td></tr>)}</tbody></table></div></> : null}
-      {!view ? <Note i="gift" style={{ marginTop: 12 }}><b>Keep report</b> saves it as it is; its promos stay open and keep adding up into next month. <b>Settle</b> closes them: the promo count starts again at zero, and the settled report stays here to view and print.</Note> : null}
-      {!view && d?.reports.length ? <><h3 style={{ marginTop: 16 }}><Icon n="doc" /> Reports kept and settled</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{d.reports.map((r) => <tr key={r.id}><td><b>{monthName(r.month)}</b><div className="code">{dt(r.at)}, {r.by_name}</div></td>
+        <td style={{ width: 1 }}>{(p as { status?: string }).status === 'settled' ? <span className="chip ok">Settled</span> : <button className="btn sm" disabled={a.busy} onClick={() => cancelCash(p.id, p.no)}><Icon n="x" /> Cancel</button>}</td></tr>)}</tbody></table></div></> : null}
+      {!view ? <Note i="gift" style={{ marginTop: 12 }}>Choose the dates, or press <b>This month</b>, <b>Last month</b>, <b>Last 3 months</b> or <b>Last 6 months</b>. <b>Keep report</b> saves it as it is; its promos stay open. <b>Settle</b> closes the open promo items of these dates: their count starts again at zero, and the settled report stays here to view and print.</Note> : null}
+      {!view && d?.reports.length ? <><h3 style={{ marginTop: 16 }}><Icon n="doc" /> Reports kept and settled</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{d.reports.map((r) => <tr key={r.id}><td><b>{repName(r)}</b><div className="code">{dt(r.at)}, {r.by_name}</div></td>
         <td>{r.status === 'settled' ? <span className="chip ok">Settled</span> : <span className="chip warn">Kept</span>}</td><td className="r nw">{r.data?.pcs ?? '-'} pieces</td>
         <td style={{ width: 1 }}><button className="btn sm" onClick={() => setView(r)}><Icon n="eye" /> View</button></td></tr>)}</tbody></table></div></> : null}
       <div className="lerr">{a.err}</div>

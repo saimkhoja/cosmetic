@@ -79,15 +79,17 @@ export interface PromoLine { name: string; unit: string; qty: number; value?: nu
  *  together (no vendeur names). qty is in the item's stock unit (pcs, or sets); carried, from earlier months. */
 export interface PromoData {
   month: string; n: number; value: number; pcs: number; carried_pcs: number;
+  /** a report for a period: its first and last day; how many promos and pieces of it are still open */
+  from?: string | null; to?: string | null; open_n?: number; open_pcs?: number;
   /** pieces given with cash sales and with goods on credit (reports made before the split have neither) */
   cash_pcs?: number; credit_pcs?: number;
-  items: { name: string; unit: string; qty: number; carried: number; cash_qty?: number; credit_qty?: number }[];
+  items: { name: string; unit: string; qty: number; carried: number; cash_qty?: number; credit_qty?: number; open_qty?: number }[];
   /** the promos given with cash sales, one by one */
   cash_promos?: { id: string; no: string; date: string; invoice: string | null; value: number; by_name: string; items: { name: string; unit: string; qty: number }[] | null }[];
 }
 export interface PromoReport extends PromoData {
   shop_id: string; shop_name: string; oldest_open: string | null;
-  reports: { id: string; month: string; status: 'kept' | 'settled'; n: number; total: number; by_name: string; at: string; data: PromoData }[];
+  reports: { id: string; month: string; from?: string | null; to?: string | null; status: 'kept' | 'settled'; n: number; total: number; by_name: string; at: string; data: PromoData }[];
 }
 /** What vendeur_pay answers: amount is what came off the debt, in CDF; the rest says how it was paid. */
 export interface VendeurPaid { id: string; no: string; amount: number; amount_cdf?: number; at: string; by_name: string; vendeur: string; before: number; state: VendeurState;

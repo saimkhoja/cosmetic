@@ -317,8 +317,9 @@ export function vendeurPaymentHTML(x: { no: string; at: string; amount: number; 
 
 /** The promo report of a month: each item given out free and how many pieces, all vendeurs together. */
 export function promoReportHTML(d: PromoData, c: Company, shopName: string, by: string, status: 'open' | 'kept' | 'settled') {
-  const m = new Date(d.month + 'T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-  const body = `<p style="color:#000;margin:0 0 8px"><b>${esc(shopName)}</b>: promo items given out, open at the end of ${esc(m)}${d.carried_pcs ? `, ${d.carried_pcs} pieces of them from earlier months` : ''}. ${status === 'settled' ? '<b>Settled.</b>' : status === 'kept' ? 'Kept, not settled.' : 'Not yet kept or settled.'}</p>
+  const dd = (x: string) => new Date(x + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const m = d.from && d.to ? `${dd(d.from)} to ${dd(d.to)}` : new Date(d.month + 'T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const body = `<p style="color:#000;margin:0 0 8px"><b>${esc(shopName)}</b>: ${d.from ? `promo items given out from ${esc(m)}` : `promo items given out, open at the end of ${esc(m)}`}${d.carried_pcs ? `, ${d.carried_pcs} pieces of them from earlier months` : ''}. ${status === 'settled' ? '<b>Settled.</b>' : status === 'kept' ? 'Kept, not settled.' : 'Not yet kept or settled.'}</p>
   <table class="t"><thead><tr><th>Item</th><th class="r">Pieces given out</th><th class="r">From cash sales</th><th class="r">From credit sales</th></tr></thead><tbody>
   ${(d.items ?? []).map((i) => `<tr><td>${esc(i.name)}</td><td class="r">${i.qty}${i.unit !== 'pcs' ? ' ' + esc(i.unit) : ''}</td><td class="r">${i.cash_qty ?? '-'}</td><td class="r">${i.credit_qty ?? i.qty}</td></tr>`).join('') || '<tr><td colspan="4">No promo items</td></tr>'}
   <tr><td><b>Total</b></td><td class="r"><b>${d.pcs ?? 0}</b></td><td class="r"><b>${d.cash_pcs ?? '-'}</b></td><td class="r"><b>${d.credit_pcs ?? d.pcs ?? 0}</b></td></tr></tbody></table>
