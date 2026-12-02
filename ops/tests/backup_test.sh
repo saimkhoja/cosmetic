@@ -20,15 +20,18 @@ keys() { s3 s3 ls "s3://$1/" --recursive | awk '{print $4}' | sort; }
 offsite() { env OFFSITE_ENDPOINT="$R2_ENDPOINT" OFFSITE_BUCKET=offsite-test OFFSITE_ACCESS_KEY_ID=test OFFSITE_SECRET_ACCESS_KEY=test "$@"; }
 decrypt() { gpg --quiet --batch --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "$2" "$1" <<< "$BACKUP_PASSPHRASE"; }
 
-# a nightly backup: daily/<folder>/, nothing in monthly/ except on the 1st
+# a nightly backup: daily/<folder>/; the month's first regular backup is also its monthly copy
 out=$(BACKUP_TIME='2026-11-14 01:17' ops/backup.sh "$URL_FILE" client9 2>&1) || bad "nightly: $out"
 grep -q 'No second copy' <<< "$out" || bad "no warning without a second copy: $out"
-[[ $(keys r2-test) == 'daily/client9/client9-2026-11-14-0117.dump.gpg' ]] || bad "keys: $(keys r2-test)"
+[[ $(keys r2-test) == $'daily/client9/client9-2026-11-14-0117.dump.gpg\nmonthly/client9/client9-2026-11-14-0117.dump.gpg' ]] || bad "keys: $(keys r2-test)"
 s3 s3 cp s3://r2-test/daily/client9/client9-2026-11-14-0117.dump.gpg "$T/a.gpg" --only-show-errors
 decrypt "$T/a.gpg" "$T/a.dump" && pg_restore --list "$T/a.dump" > "$T/a.list" && grep -q "TABLE DATA public invoices" "$T/a.list" || bad "the file does not open"
 ok "a nightly backup goes to daily/<folder>/ and opens with the passphrase; without a second copy it warns"
+out=$(BACKUP_TIME='2026-11-15 01:17' ops/backup.sh "$URL_FILE" client9 2>&1) || bad "second nightly: $out"
+[[ $(keys r2-test | grep -c '^monthly/client9/client9-2026-11-') == 1 ]] || bad "a second monthly copy in November: $(keys r2-test)"
+ok "the month's first backup becomes its monthly copy (here the 14th, so a late or missed 1st does not matter); later ones do not"
 
-# the 1st of the month, with a second copy: daily/ and monthly/, in both buckets, the same bytes
+# a new month, with a second copy: daily/ and monthly/, in both buckets, the same bytes
 out=$(BACKUP_TIME='2026-12-01 01:17' offsite ops/backup.sh "$URL_FILE" client9 2>&1) || bad "1st: $out"
 want=$'daily/client9/client9-2026-12-01-0117.dump.gpg\nmonthly/client9/client9-2026-12-01-0117.dump.gpg'
 [[ $(keys offsite-test) == "$want" ]] || bad "off-site keys: $(keys offsite-test)"
@@ -36,16 +39,21 @@ want=$'daily/client9/client9-2026-12-01-0117.dump.gpg\nmonthly/client9/client9-2
 s3 s3 cp s3://offsite-test/monthly/client9/client9-2026-12-01-0117.dump.gpg "$T/b.gpg" --only-show-errors
 s3 s3 cp s3://r2-test/monthly/client9/client9-2026-12-01-0117.dump.gpg "$T/c.gpg" --only-show-errors
 cmp -s "$T/b.gpg" "$T/c.gpg" || bad "the two copies differ"
-ok "on the 1st it also goes to monthly/<folder>/, and the second bucket gets the same files"
+ok "a new month's first backup also goes to monthly/<folder>/, and the second bucket gets the same files"
 
-# a backup with a label (before an update) is never the monthly one
+# a backup taken before a change is never the monthly one; nor a daytime one once the month has its copy
 out=$(BACKUP_TIME='2026-12-01 09:30' ops/backup.sh "$URL_FILE" client9 before-update 2>&1) || bad "label: $out"
-[[ $(keys r2-test | grep -c monthly/) == 1 ]] || bad "a labelled backup went to monthly/"
+[[ $(keys r2-test | grep -c monthly/) == 2 ]] || bad "a labelled backup went to monthly/: $(keys r2-test)"
 keys r2-test | grep -q '^daily/client9/client9-2026-12-01-0930-before-update.dump.gpg$' || bad "labelled key: $(keys r2-test)"
 out=$(BACKUP_TIME='2026-12-01 10:17' ops/backup.sh "$URL_FILE" client9 day 2>&1) || bad "daytime: $out"
 keys r2-test | grep -q '^daily/client9/client9-2026-12-01-1017-day.dump.gpg$' || bad "daytime key: $(keys r2-test)"
-[[ $(keys r2-test | grep -c monthly/) == 1 ]] || bad "a daytime backup went to monthly/"
-ok "a labelled backup (before an update, or a daytime one) goes to daily/ only"
+[[ $(keys r2-test | grep -c monthly/) == 2 ]] || bad "a second monthly copy in December: $(keys r2-test)"
+# a month whose nightly runs were all late or dropped: its first daytime backup is the monthly copy (another client)
+out=$(BACKUP_TIME='2027-01-02 15:17' ops/backup.sh "$URL_FILE" client7 day 2>&1) || bad "January daytime: $out"
+out=$(BACKUP_TIME='2027-01-02 22:40' ops/backup.sh "$URL_FILE" client7 before-zero-stock 2>&1) || bad "January label: $out"
+out=$(BACKUP_TIME='2027-01-03 01:17' ops/backup.sh "$URL_FILE" client7 2>&1) || bad "January nightly: $out"
+[[ $(keys r2-test | grep '^monthly/client7/') == 'monthly/client7/client7-2027-01-02-1517-day.dump.gpg' ]] || bad "January monthly: $(keys r2-test | grep client7)"
+ok "a backup before a change never becomes the monthly copy; a daytime one does when the month has none yet"
 
 # a half set up second copy stops before dumping; a failing second copy fails the job after R2 has its copy
 n=$(keys r2-test | wc -l)

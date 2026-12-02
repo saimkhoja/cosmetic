@@ -409,10 +409,10 @@ The live database keeps all data for ever: every invoice and voucher from the fi
   For a busy client, the **Point in Time Recovery** add-on (Dashboard → Database → Backups → PITR; a paid add-on, see Supabase pricing) can go back to any minute of the last days.
 - **The QuickSales nightly backup** (`.github/workflows/backup.yml`) keeps much more. Every night at 02:17 Kinshasa time it dumps every client's database (data, settings, logins) **and the control project** (the list of clients), encrypts each and stores it in Cloudflare R2, and in a second, off-site bucket:
   - **daily** copies (`daily/<backup name>/…`) for 31 days;
-  - the copy of the 1st of each month (`monthly/<backup name>/…`) for 7 years;
+  - each month's first backup (`monthly/<backup name>/…`) for 7 years;
   - copies are **locked**: nobody can delete or change them for 30 days (monthly ones: a year), not even with a leaked key;
   - optional **daytime** backups at 11:17 and 16:17 for the clients you choose, so a bad day loses hours, not a day;
-  - a **monitoring service** emails you if a night's backup fails *or never runs*;
+  - a **monitoring service** emails you if a whole day passes without a successful backup (failed, or never run);
   - every month (the 3rd) the **Restore test** restores each newest backup into a throwaway database and checks every table, so you know the backups really come back.
   - It costs a few cents a month; R2's first 10 GB are free.
 
@@ -440,7 +440,9 @@ The live database keeps all data for ever: every invoice and voucher from the fi
    ```
    Commit the two `.asc` files it puts in `ops/backup-keys/`. **Without your private key and its passphrase no backup can be opened, by you or anyone else.**
    Until there are keys, backups use the `BACKUP_PASSPHRASE` secret (a long passphrase, written down and kept off the computer). Keep that secret even after adding keys, as long as older backups are kept: it still opens them.
-5. **Monitoring.** At healthchecks.io (free), add a check **Backup**: period 1 day, grace 3 hours; copy its ping URL.
+5. **Monitoring.** At healthchecks.io (free), add a check **Backup**: **Cron** `17 1 * * *`, time zone UTC, grace time **18 hours**; copy its ping URL.
+   GitHub often starts scheduled runs hours late, so every successful run for all clients (nightly, by hand, or daytime with
+   `BACKUP_DAYTIME` = `all`) counts, and the check warns only when a day ends with none. A failed run is emailed by GitHub at once.
    Add a second check **Restore test**: cron `43 3 3 * *`, grace 1 day. Each emails you when a run fails, or when no run came at all.
 6. **GitHub secrets.** In the repository on GitHub, go to **Settings → Secrets and variables → Actions → New repository secret**, and add these:
 
