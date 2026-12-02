@@ -5,8 +5,8 @@ import { useCosts, useDeliveries, useProducts, useRanks, useRefresh, useSettings
 import { rpc } from '../lib/supabase';
 import { ctnTxt, hotSort, pcValue, stockValue } from '../lib/units';
 import { searchTexts } from '../lib/items';
-import { dt, fCDF, fUSD, sum, toCDF } from '../lib/format';
-import { deliveryNoteHTML, printHTML, stockCountHTML, stockValueHTML } from '../lib/print';
+import { dt, fCDF, fUSD, ld, sum, toCDF, today } from '../lib/format';
+import { deliveryNoteHTML, printHTML, stockCountHTML, stockReportHTML, stockValueHTML, type StockReportRow } from '../lib/print';
 import { Dual, Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
 import { QtyCell } from './Inventory';
 import { blankLine, entryItem, entryPcs, per, StockPicker, type Line } from '../components/StockPicker';
@@ -192,7 +192,7 @@ export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | 
 const ROWS = 200;
 export function ShopStockAll() {
   const shops = useShops(), products = useProducts(), stock = useStock(), settings = useSettings(), { profile } = useAuth();
-  const [q, setQ] = useState(''), [only, setOnly] = useState('all'), [send, setSend] = useState<{ pid: string; sid?: string } | null>(null), [count, setCount] = useState(false);
+  const [q, setQ] = useState(''), [only, setOnly] = useState('all'), [send, setSend] = useState<{ pid: string; sid?: string } | null>(null), [count, setCount] = useState(false), [report, setReport] = useState(false);
   const ranks = useRanks(only === 'all' ? null : only);
   // sorted, looked up and searched once per change of the data, not on every key typed
   const sorted = useMemo(() => hotSort((products.data ?? []).filter((p) => p.active), ranks.data), [products.data, ranks.data]);
@@ -217,7 +217,8 @@ export function ShopStockAll() {
   const noStore = useNoStore(), [stockIn, setStockIn] = useState(false);
   return (
     <>
-      <Head t="Shop stock" s={noStore ? 'What each shop has right now, best sellers of the last 30 days first. Add stock straight into the shops from here, typed or from an Excel file.' : 'What each outlet has right now, next to the central store, best sellers of the last 30 days first. Send stock from the store, or add stock straight into the shops, typed or from an Excel file.'} a={<><button className="btn ghost" onClick={() => setCount(true)}><Icon n="printer" /> Print stock count sheet</button>
+      <Head t="Shop stock" s={noStore ? 'What each shop has right now, best sellers of the last 30 days first. Add stock straight into the shops from here, typed or from an Excel file.' : 'What each outlet has right now, next to the central store, best sellers of the last 30 days first. Send stock from the store, or add stock straight into the shops, typed or from an Excel file.'} a={<>{isAdmin ? <button className="btn ghost" id="stockrep" onClick={() => setReport(true)}><Icon n="doc" /> Stock report</button> : null}
+          <button className="btn ghost" onClick={() => setCount(true)}><Icon n="printer" /> Print stock count sheet</button>
           {/* the Admin adds stock straight into the shops, with or without a central store */}
           {isAdmin ? <button className={`btn ${noStore ? 'primary' : 'ghost'}`} id="stockin" onClick={() => setStockIn(true)}><Icon n="plus" /> Add stock to shops</button> : null}
           {noStore ? null : <button className="btn primary" onClick={() => setSend({ pid: '' })}><Icon n="truck" /> New delivery</button>}</>} />
@@ -236,6 +237,7 @@ export function ShopStockAll() {
         </tbody></table>}</div></div>
       {send ? <DeliveryModal d={null} pid={send.pid || undefined} sid={send.sid} onClose={() => setSend(null)} /> : null}
       {stockIn ? <StockInModal sid={only !== 'all' ? only : undefined} onClose={() => setStockIn(false)} /> : null}
+      {report ? <StockReport first={only} cost={cost} onClose={() => setReport(false)} /> : null}
       {count ? <CountSheet onClose={() => setCount(false)} first={only} values={isAdmin} print={(where, sid, zero, values) => {
         const all = live.map((p) => ({ p, qty: qtyAt(sid, p) })).filter((r) => zero || r.qty !== 0).sort((a, b) => a.p.category.localeCompare(b.p.category) || a.p.name.localeCompare(b.p.name));
         printHTML(values ? stockValueHTML(settings.data?.company ?? {}, where, profile!.name, all, rate, (p) => cost.get(p.id) ?? 0) : stockCountHTML(settings.data?.company ?? {}, where, profile!.name, all)); setCount(false);
@@ -254,6 +256,47 @@ function CountSheet({ first, values, onClose, print }: { first: string; values: 
       <div className="field"><label>Where</label><select id="cntwhere" className="input" value={w} onChange={(e) => setW(e.target.value)}><option value="store">Central store</option>{(shops.data ?? []).filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
       <label className="switch"><input type="checkbox" checked={zero} onChange={(e) => setZero(e.target.checked)} /><span>Include items with no stock in the system</span></label>
       {values ? <label className="switch"><input id="cntvalue" type="checkbox" checked={val} onChange={(e) => setVal(e.target.checked)} /><span>Print the stock valuation instead: price per pc, value of each item, totals at selling price and at cost</span></label> : null}
+    </Modal>
+  );
+}
+
+interface StockReportData { rows: { product_id: string; in_qty: number; ret_qty: number; sold_qty: number; sold_usd: number }[] }
+/** The Admin's Stock report: for a shop (or every shop) and two dates, the stock that came in, and as ticked its value at
+ *  cost and at selling price, the goods sent back and the sales, all in USD, with the totals and the difference. */
+function StockReport({ first, cost, onClose }: { first: string; cost: Map<string, number>; onClose: () => void }) {
+  const shops = useShops(), products = useProducts(), settings = useSettings(), { profile } = useAuth(), a = useAction();
+  const d = new Date();
+  const [w, setW] = useState(first), [from, setFrom] = useState(ld(new Date(d.getFullYear(), d.getMonth(), 1))), [to, setTo] = useState(today());
+  const [o, setO] = useState({ sales: true, cost: true, price: true, returns: true });
+  const [html, setHtml] = useState('');
+  const flag = (k: keyof typeof o, t: string) => <label className="switch"><input id={'rep' + k} type="checkbox" checked={o[k]} onChange={(e) => { setO({ ...o, [k]: e.target.checked }); setHtml(''); }} /><span>{t}</span></label>;
+  const where = w === 'all' ? 'All shops' : shops.data?.find((s) => s.id === w)?.name ?? '';
+  const show = () => a.run(async () => {
+    if (!from || !to) throw new Error('Choose the start and end dates');
+    if (from > to) throw new Error('The start date is after the end date');
+    const res = await rpc<StockReportData>('stock_report', { p_from: from, p_to: to, p_shop: w === 'all' ? null : w });
+    const byId = new Map((products.data ?? []).map((p) => [p.id, p]));
+    const rows: StockReportRow[] = res.rows.flatMap((r) => { const p = byId.get(r.product_id); return p ? [{ p, inQty: Number(r.in_qty), retQty: Number(r.ret_qty), soldQty: Number(r.sold_qty), soldUsd: Number(r.sold_usd) }] : []; })
+      .filter((r) => r.inQty > 0 || (o.returns && r.retQty > 0) || (o.sales && r.soldQty > 0))
+      .sort((x, y) => x.p.category.localeCompare(y.p.category) || x.p.name.localeCompare(y.p.name));
+    setHtml(stockReportHTML(settings.data?.company ?? {}, { where, from, to, ...o }, rows, (p) => cost.get(p.id) ?? 0, profile!.name));
+  });
+  return (
+    <Modal title="Stock report" icon="doc" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Close</button>
+        {html ? <button className="btn" id="repprint" onClick={() => printHTML(html)}><Icon n="printer" /> Print</button> : null}
+        <button className="btn primary" id="repshow" disabled={a.busy} onClick={() => void show()}><Icon n="check" /> {html ? 'Refresh report' : 'Show report'}</button></>}>
+      <p>The stock that came into the shop between two dates: deliveries received, stock added straight in and goods received from a supplier. Amounts in USD.</p>
+      <div className="frow three">
+        <div className="field"><label>Shop</label><select id="repwhere" className="input" value={w} onChange={(e) => { setW(e.target.value); setHtml(''); }}><option value="all">All shops</option>{(shops.data ?? []).filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+        <div className="field"><label>Start date</label><input id="repfrom" type="date" className="input" value={from} max={today()} onChange={(e) => { setFrom(e.target.value); setHtml(''); }} /></div>
+        <div className="field"><label>End date</label><input id="repto" type="date" className="input" value={to} max={today()} onChange={(e) => { setTo(e.target.value); setHtml(''); }} /></div>
+      </div>
+      {flag('sales', 'Sales: what was sold, and the sales amount')}
+      {flag('cost', 'Amount at cost: the value of the stock at cost')}
+      {flag('price', 'Amount at selling price: the value of the stock at selling price')}
+      {flag('returns', 'Returned items: goods sent back from the shop, taken off the value that came in')}
+      <div className="lerr">{a.err}</div>
+      {html ? <div id="repdoc" style={{ marginTop: 12, overflow: 'auto', border: '1px solid var(--line, #D8DEE9)', borderRadius: 6 }} dangerouslySetInnerHTML={{ __html: html }} /> : null}
     </Modal>
   );
 }

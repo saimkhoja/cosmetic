@@ -379,3 +379,38 @@ export function cashBookHTML(cb: CashBook, c: Company, by: string) {
     <tr><th class="r">CDF</th><th class="r">USD</th><th class="r">CDF</th><th class="r">USD</th><th class="r">CDF</th><th class="r">USD</th></tr></thead><tbody>${body}</tbody></table>${S}`;
   return bookHTML(c, 'Daily cash report', `${cb.shop_name}, ${cb.from === cb.to ? d2(cb.from) : `${d2(cb.from)} to ${d2(cb.to)}`}`, table, by);
 }
+
+/** One item of the Stock report: what came into the shop over the period, what it sent back and what it sold. */
+export interface StockReportRow { p: Product; inQty: number; retQty: number; soldQty: number; soldUsd: number }
+export interface StockReportOpts { where: string; from: string; to: string; sales: boolean; cost: boolean; price: boolean; returns: boolean }
+/** The Stock report: stock that came into a shop between two dates, with (as chosen) its value at cost and at selling
+ *  price, the goods sent back and the sales. Every amount in USD. With an amount ticked, the totals at the bottom; with
+ *  returns too, the value returned and what stays after taking it off the value that came in. */
+export function stockReportHTML(c: Company, o: StockReportOpts, rows: StockReportRow[], costOf: (p: Product) => number, by: string) {
+  const q = (n: number, p: Product) => `${Math.round(n * 1000) / 1000} ${esc(p.stock_unit)}`;
+  const amt = (n: number) => (n ? fUSD(n) : '-');
+  const vals = (n: number, p: Product) => `${o.cost ? `<td class="r nw">${amt(costOf(p) * n)}</td>` : ''}${o.price ? `<td class="r nw">${amt(pcValue(p) * n)}</td>` : ''}`;
+  const heads = (w: string) => `${o.cost ? `<th class="r">${w}<br>at cost</th>` : ''}${o.price ? `<th class="r">${w} at<br>selling price</th>` : ''}`;
+  const tot = (f: (r: StockReportRow) => number, v: (p: Product) => number) => sum(rows, (r) => v(r.p) * f(r));
+  const inCost = tot((r) => r.inQty, costOf), inPrice = tot((r) => r.inQty, pcValue);
+  const retCost = tot((r) => r.retQty, costOf), retPrice = tot((r) => r.retQty, pcValue);
+  const salesUsd = sum(rows, (r) => r.soldUsd), any = o.cost || o.price;
+  const qcols = o.returns ? 3 : 1, vcols = (o.cost ? 1 : 0) + (o.price ? 1 : 0);
+  const cols = 2 + qcols + vcols * (o.returns ? 2 : 1) + (o.sales ? 2 : 0);
+  // quantities first (in, returned, what stays), then the values, then the sales
+  const body = `<table class="t"><thead><tr><th>#</th><th>Item</th><th class="r">Stock<br>in</th>${o.returns ? '<th class="r">Returned</th><th class="r">In less<br>returned</th>' : ''}${heads('In')}${o.returns ? heads('Returned') : ''}${o.sales ? '<th class="r">Sold</th><th class="r">Sales USD</th>' : ''}</tr></thead><tbody>
+  ${rows.map((r, i) => `<tr><td>${i + 1}</td><td style="min-width:190px"><b>${esc(r.p.name)}</b><br><small>${esc(r.p.sku)} · ${esc(r.p.category)}</small></td><td class="r nw">${r.inQty ? q(r.inQty, r.p) : '-'}</td>${o.returns ? `<td class="r nw">${r.retQty ? q(r.retQty, r.p) : '-'}</td><td class="r nw"><b>${q(r.inQty - r.retQty, r.p)}</b></td>` : ''}${vals(r.inQty, r.p)}${o.returns ? vals(r.retQty, r.p) : ''}${o.sales ? `<td class="r nw">${r.soldQty ? q(r.soldQty, r.p) : '-'}</td><td class="r nw">${amt(r.soldUsd)}</td>` : ''}</tr>`).join('') || `<tr><td colspan="${cols}">Nothing came in${o.returns ? ', went back' : ''}${o.sales ? ' or was sold' : ''} in this period</td></tr>`}
+  ${rows.length && (any || o.sales) ? `<tr><td colspan="${2 + qcols}"><b>Totals</b></td>${o.cost ? `<td class="r nw"><b>${fUSD(inCost)}</b></td>` : ''}${o.price ? `<td class="r nw"><b>${fUSD(inPrice)}</b></td>` : ''}${o.returns ? `${o.cost ? `<td class="r nw"><b>${fUSD(retCost)}</b></td>` : ''}${o.price ? `<td class="r nw"><b>${fUSD(retPrice)}</b></td>` : ''}` : ''}${o.sales ? `<td></td><td class="r nw"><b>${fUSD(salesUsd)}</b></td>` : ''}</tr>` : ''}
+  </tbody></table>`;
+  const line = (l: string, v: string, big = false) => `<tr><td>${big ? `<b>${l}</b>` : l}</td><td class="r nw">${big ? `<b>${v}</b>` : v}</td></tr>`;
+  const sumRows = [
+    ...(o.cost ? [line('Stock that came in, at cost', fUSD(inCost))] : []),
+    ...(o.price ? [line('Stock that came in, at selling price', fUSD(inPrice))] : []),
+    ...(o.returns && o.cost ? [line('Less returned from the shop, at cost', '-' + fUSD(retCost)), line('Difference at cost', fUSD(inCost - retCost), true)] : []),
+    ...(o.returns && o.price ? [line('Less returned from the shop, at selling price', '-' + fUSD(retPrice)), line('Difference at selling price', fUSD(inPrice - retPrice), true)] : []),
+    ...(o.sales ? [line('Sales in the period', fUSD(salesUsd), true)] : []),
+  ];
+  const summary = any || o.sales ? `<h3 style="margin:18px 0 6px">Summary (USD)</h3><table class="t" style="max-width:520px"><tbody>${sumRows.join('')}</tbody></table>` : '';
+  const note = `<p style="margin-top:12px">Stock in: deliveries received from the central store, stock added straight into the shop and goods received into it from a supplier or another shop.${o.returns ? ' Returned: goods the shop sent back (cancelled returns left out).' : ''}${any ? ' Stock values use each item\'s cost and selling price per pc today, in USD.' : ''}${o.sales ? ' Sales: what the shop sold in the period, in USD, after discounts.' : ''}</p>`;
+  return bookHTML(c, 'Stock report', `${o.where}, ${o.from} to ${o.to}`, body + summary + note, by);
+}
