@@ -131,7 +131,7 @@ export function Lock() {
   return (
     <div className="lockwrap"><form className="card" onSubmit={(e) => { e.preventDefault(); void a.run(async () => { await unlock(p); setP(''); }); }}>
       <h3><Icon n="lock" /> Screen locked</h3>
-      <p>Locked after 30 minutes without activity. {profile?.name}, enter your password to continue.</p>
+      <p>Locked after 1 hour without activity. {profile?.name}, enter your password to continue.</p>
       <div className="field"><label>Password</label><input className="input" type="password" autoComplete="current-password" value={p} onChange={(e) => setP(e.target.value)} autoFocus /></div>
       <div className="lerr">{a.err}</div>
       <button className="btn primary xl" disabled={a.busy}><Icon n="unlock" /> Unlock</button>
