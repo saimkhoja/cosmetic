@@ -2090,6 +2090,33 @@ select t.as('00000000-0000-0000-0000-00000000000a');
 select public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 1))));
 select t.ok((select count(*) from stock_arrivals) = t.get('arr0')::int + 3, 'goods into the central store tell no shop');
 reset role;
+-- the notice follows its receipt: corrected with it, deleted with it while not yet seen, marked when already seen
+update settings set features = features || '{"no_warehouse": true}' where id = 1;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('ag1', public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'shop_id', t.get('gom'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 3))))->>'id');
+select public.edit_grn(jsonb_build_object('id', t.get('ag1'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 2))));
+reset role;
+select t.ok((select i.qty from stock_arrivals a join stock_arrival_items i on i.arrival_id = a.id where a.grn_id = t.get('ag1')::uuid and a.seen_at is null) = 2,
+  'a receipt corrected before its notice is seen: the notice shows the corrected quantity');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.delete_grn(t.get('ag1')::uuid, 'Entered by mistake');
+reset role;
+select t.ok(not exists (select 1 from stock_arrivals where grn_id = t.get('ag1')::uuid) and not exists (select 1 from stock_arrivals where what like (select no from grns where id = t.get('ag1')::uuid) || ' from %'),
+  'a receipt deleted before the Shop Admin saw it: its notice goes too');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('ag2', public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'shop_id', t.get('gom'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 1))))->>'id');
+select t.as('00000000-0000-0000-0000-00000000000c');
+select public.stock_arrivals_seen(array(select id from stock_arrivals where seen_at is null));
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.delete_grn(t.get('ag2')::uuid, 'Wrong supplier');
+reset role;
+select t.ok((select what from stock_arrivals where grn_id = t.get('ag2')::uuid) like '% (receipt deleted afterwards)', 'one already seen stays in the history, marked as deleted afterwards');
+update settings set features = features - 'no_warehouse' where id = 1;
 
 -- ===== the till downloads the catalogue again only when an item changed: every change stamps the item =====
 update products set updated_at = now() - interval '1 day' where id = t.get('lotion')::uuid;
