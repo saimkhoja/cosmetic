@@ -2240,6 +2240,7 @@ update settings set features = features || '{"cash_promo": true}' where id = 1;
 select t.put('cp0', (select qty::text from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('cgel')::uuid));
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('cpslip0', t.slip_today(t.get('gom')::uuid)::text), t.put('cprep0', public.sales_report(current_date, current_date, t.get('gom')::uuid)::text);
 select t.put('cp1', public.give_cash_promo(jsonb_build_object('invoice_no', 'GOM-T2-000911', 'note', 'opening day', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'qty', 2))))::text);
 select t.put('cprep', public.promo_report(current_date)::text);
 reset role;
@@ -2248,6 +2249,14 @@ select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and p
   and exists (select 1 from voucher_lines l join vouchers v on v.id = l.voucher_id join accounts a on a.id = l.account_id
     where v.source_type = 'promo' and v.source_id = (t.get('cp1')::jsonb->>'id')::uuid and a.code = 'PROMO_EXP' and l.side = 'Dr'),
   'promo items with a cash sale leave the stock, at cost as a promotion expense, not invoiced');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('cpslip1', t.slip_today(t.get('gom')::uuid)::text), t.put('cprep1', public.sales_report(current_date, current_date, t.get('gom')::uuid)::text);
+reset role;
+select t.ok((t.get('cprep1')::jsonb->>'total') = (t.get('cprep0')::jsonb->>'total') and (t.get('cprep1')::jsonb->>'n') = (t.get('cprep0')::jsonb->>'n')
+  and (t.get('cprep1')::jsonb->'cash') = (t.get('cprep0')::jsonb->'cash')
+  and (t.get('cpslip1')::jsonb->>'collected') = (t.get('cpslip0')::jsonb->>'collected') and (t.get('cpslip1')::jsonb->>'value_fc') = (t.get('cpslip0')::jsonb->>'value_fc'),
+  'promo items given with a cash sale add nothing to the sales, the cash sales or the cash collected of the shift');
 select t.ok(exists (select 1 from jsonb_array_elements(t.get('cprep')::jsonb->'items') i where i->>'name' = 'Credit gel' and (i->>'cash_qty')::int = 2 and (i->>'credit_qty')::int = 0 and (i->>'qty')::int = 2)
   and jsonb_array_length(t.get('cprep')::jsonb->'cash_promos') = 1 and (t.get('cprep')::jsonb->>'cash_pcs')::int = 2,
   'the monthly promo report counts each item in all, from cash sales and from credit sales');
