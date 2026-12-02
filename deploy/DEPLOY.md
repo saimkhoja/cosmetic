@@ -83,8 +83,9 @@ Use an **empty** project (no tables of your own yet). There are two ways; pick o
    61. `supabase/migrations/20261214000001_credit_edit_switches.sql` (credit sales edited from Vendeurs and seen there without the passcode; cash and credit sales apart in the sales report; Settings switches "Enter the bill when goods are received" and "Sell only what is in stock"; changes no data)
    62. `supabase/migrations/20261215000001_shift_period_tills.sql` (shift end report: Change time prints the sales of a chosen period without closing the shift; tills shown by their till operator's username; changes no data)
    63. `supabase/migrations/20261216000001_promo_goods_credit_edit.sql` (promo items received from a supplier: in the stock, not on the bill; Settings switch "Edit credit sales from Vendeurs", on where Vendeurs is on; changes no data)
+   64. `supabase/migrations/20261217000001_stock_report.sql` (Stock report on the Shop stock page: stock that came into a shop over a period, its returns and sales, valued in USD; changes no data)
 
-   **Already running QuickSales?** Run only the files you have not run yet, in order (for example only 18 to 63). Run it **before** the new app goes live. They keep your data:
+   **Already running QuickSales?** Run only the files you have not run yet, in order (for example only 18 to 64). Run it **before** the new app goes live. They keep your data:
    - the categories your items already use are kept, so nothing breaks; edit or add more under **Inventory → Categories**;
    - the stock already in the store and in each shop is booked once, at cost, as the opening stock of the books (voucher OPN-00001). Sales, deliveries and expenses from before are not booked; the books start on the day you run file 6;
    - enter the opening balances (cash in hand, bank, capital, what you owe each supplier) under **Accounts → Ledgers** and **Accounts → Suppliers**.

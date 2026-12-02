@@ -57,5 +57,6 @@ select step, case when ok then 'done' else 'MISSING: run this file' end as statu
   (60, '20261213000001_short_barcodes.sql',      exists (select 1 from pg_constraint where conname = 'products_barcode_format')),
   (61, '20261214000001_credit_edit_switches.sql', exists (select 1 from pg_proc where proname = 'edit_vendeur_sale')),
   (62, '20261215000001_shift_period_tills.sql',  exists (select 1 from pg_proc where proname = 'shop_tills')),
-  (63, '20261216000001_promo_goods_credit_edit.sql', exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'grn_promo_items'))
+  (63, '20261216000001_promo_goods_credit_edit.sql', exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'grn_promo_items')),
+  (64, '20261217000001_stock_report.sql',       exists (select 1 from pg_proc where proname = 'stock_report'))
 ) as m(n, step, ok) order by n;
