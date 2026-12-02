@@ -12,7 +12,7 @@ interface Auth {
 }
 const Ctx = createContext<Auth>(null as never);
 export const useAuth = () => useContext(Ctx);
-const IDLE_MS = 30 * 60 * 1000, CACHE = 'sim.profile';
+const IDLE_MS = 60 * 60 * 1000, CACHE = 'sim.profile';
 
 function friendly(m: string) {
   if (/invalid login credentials/i.test(m)) return 'Username or password is wrong';
@@ -62,7 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { sub.subscription.unsubscribe(); removeEventListener('online', on); removeEventListener('offline', off); };
   }, [reload]);
 
-  // 30 minutes without activity locks the screen
+  // 1 hour without activity locks the screen
   useEffect(() => {
     const act = () => { last.current = Date.now(); };
     ['click', 'keydown', 'touchstart'].forEach((e) => addEventListener(e, act, { passive: true }));
