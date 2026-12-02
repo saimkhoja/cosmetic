@@ -11,8 +11,8 @@ import { rows, rpc, supabase } from '../lib/supabase';
 import { DeleteInvoice } from './Shop';
 import { getDevice, peekInvoiceNo, takeInvoiceNo } from '../offline/store';
 import { deviceFor } from '../offline/device';
-import { pcValue, unitLabel, unitsOf, type Unit } from '../lib/units';
-import { bookRate, dt, fCDF, fUSD, ld, sum, toCDF, today } from '../lib/format';
+import { unitLabel, unitsOf, type Unit } from '../lib/units';
+import { bookRate, dt, fCDF, fUSD, ld, sum, today } from '../lib/format';
 import { printHTML, promoReportHTML, receiptHTML, saleCopies, vendeurPaymentHTML, vendeurStatementHTML } from '../lib/print';
 import { Dual2, Empty, Head, Kpi, Modal, Note, num, useAction, useToast } from '../components/ui';
 import { creditWarnings, ddmm, saleLine, saleTotals, vendeurPayment } from '../lib/vendeurs';
@@ -31,24 +31,24 @@ export function VendeurChips({ v }: { v: VendeurState }) {
   </>);
 }
 
-/** Promo items picked from the shop's stock: search, then type how many pcs (or sets). Valued at the shop price. */
-export function PromoPicker({ products, stockOf, rate, lines, setLines }: { products: Product[]; stockOf: (id: string) => number; rate: number; lines: Record<string, string>; setLines: (l: Record<string, string>) => void }) {
+/** Promo items picked from the shop's stock: search, then type how many pcs (or sets). Free: only the quantities count,
+ *  never an amount (not invoiced, not in the cash collected). */
+export function PromoPicker({ products, stockOf, lines, setLines }: { products: Product[]; stockOf: (id: string) => number; rate?: number; lines: Record<string, string>; setLines: (l: Record<string, string>) => void }) {
   const [q, setQ] = useState('');
   const ql = q.trim().toLowerCase();
   const picked = products.filter((p) => (parseInt(lines[p.id]) || 0) > 0);
   const shown = ql ? products.filter((p) => !lines[p.id] && (p.name + ' ' + p.sku + ' ' + p.category).toLowerCase().includes(ql) && stockOf(p.id) > 0).slice(0, 8) : [];
-  const value = sum(picked, (p) => (parseInt(lines[p.id]) || 0) * toCDF(pcValue(p), rate));
+  const pcs = sum(picked, (p) => parseInt(lines[p.id]) || 0);
   return (
     <div className="promopick">
       <div className="search"><Icon n="search" /><input id="promoq" placeholder="Add a promo item: type its name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search promo items" /></div>
-      {shown.length ? <div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{shown.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{stockOf(p.id)} {p.stock_unit} in the shop · {fCDF(toCDF(pcValue(p), rate))} per {p.is_bundle ? 'set' : 'pc'}</div></td>
+      {shown.length ? <div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{shown.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{stockOf(p.id)} {p.stock_unit} in the shop</div></td>
         <td className="r"><button className="btn sm" onClick={() => { setLines({ ...lines, [p.id]: '1' }); setQ(''); }}><Icon n="plus" /> Add</button></td></tr>)}</tbody></table></div> : ql ? <div className="hint">No item in the shop's stock matches</div> : null}
-      {Object.keys(lines).length ? <div className="tw" style={{ marginTop: 8 }}><table className="t" style={{ fontSize: 13.5 }}><thead><tr><th>Promo item</th><th className="r">Qty</th><th className="r">Value</th><th /></tr></thead><tbody>
+      {Object.keys(lines).length ? <div className="tw" style={{ marginTop: 8 }}><table className="t" style={{ fontSize: 13.5 }}><thead><tr><th>Promo item</th><th className="r">Qty</th><th /></tr></thead><tbody>
         {products.filter((p) => p.id in lines).map((p) => { const n = parseInt(lines[p.id]) || 0, over = n > stockOf(p.id); return <tr key={p.id}><td><b>{p.name}</b><div className={`code ${over ? 'bad' : ''}`}>{stockOf(p.id)} {p.stock_unit} in the shop{over ? ', not enough' : ''}</div></td>
           <td className="r" style={{ width: 110 }}><input className="input" type="number" min="1" step="1" value={lines[p.id]} aria-label={`Promo quantity of ${p.name}`} onChange={(e) => setLines({ ...lines, [p.id]: e.target.value })} style={{ width: 90, textAlign: 'right' }} /><div className="code">{p.stock_unit}</div></td>
-          <td className="r nw">{fCDF(n * toCDF(pcValue(p), rate))}</td>
           <td style={{ width: 1 }}><button className="iconbtn" title="Remove" aria-label={`Remove ${p.name}`} onClick={() => { const x = { ...lines }; delete x[p.id]; setLines(x); }}><Icon n="x" /></button></td></tr>; })}
-        <tr><td colSpan={2}><b>Promo value, not invoiced</b></td><td className="r nw"><b>{fCDF(value)}</b></td><td /></tr></tbody></table></div> : null}
+        <tr><td><b>Promo items, free</b><div className="code">Not invoiced and not in the cash collected: only the quantities count, in the promo report</div></td><td className="r nw"><b>{pcs} pcs</b></td><td /></tr></tbody></table></div> : null}
     </div>
   );
 }
@@ -71,7 +71,7 @@ async function deleteVendeur(v: Vendeur, toast: (m: string, t?: 'ok' | 'bad' | '
 
 export default function Vendeurs() {
   const { profile } = useAuth();
-  const vend = useVendeurs(), shops = useShops(), refresh = useRefresh(), toast = useToast(), settings0 = useSettings();
+  const vend = useVendeurs(), shops = useShops(), refresh = useRefresh(), toast = useToast();
   const removeVendeur = (v: Vendeur) => deleteVendeur(v, toast, refresh);
   const [q, setQ] = useState(''), [showOff, setShowOff] = useState(false);
   const [edit, setEdit] = useState<Vendeur | 'new' | null>(null), [pay, setPay] = useState<Vendeur | null>(null), [promo, setPromo] = useState<Vendeur | null>(null);
@@ -80,7 +80,7 @@ export default function Vendeurs() {
   const rep = usePromoReport(thisMonth);
   const all = vend.data ?? [], ql = q.trim().toLowerCase();
   const list = all.filter((v) => (showOff || v.active) && (!ql || (v.name + ' ' + v.phone + ' ' + v.address).toLowerCase().includes(ql)));
-  const owed = sum(all, (v) => v.balance), overdue = all.filter((v) => v.overdue), promoOpen = sum(all, (v) => v.promo_open);
+  const owed = sum(all, (v) => v.balance), overdue = all.filter((v) => v.overdue), promoOpenN = sum(all, (v) => v.promo_open_n);
   // the month-end reminder: open promo items from a month that is over
   const last = prevMonth(thisMonth), oldest = rep.data?.oldest_open, due = !!oldest && oldest < thisMonth;
   const keptLast = rep.data?.reports.find((r) => r.month === monthOf(oldest ?? last) && r.status === 'kept');
@@ -96,7 +96,7 @@ export default function Vendeurs() {
       <div className="kpis">
         <Kpi i="wallet" l="Owed by vendeurs" tone={owed > 0 ? 'warn' : 'ok'}><Dual2 b={fUSD(owed)} s={`${all.filter((v) => v.balance > 0).length} of ${all.filter((v) => v.active).length} vendeurs`} /></Kpi>
         <Kpi i="alert" l="Payments overdue" tone={overdue.length ? 'bad' : ''}><Dual2 b={fUSD(sum(overdue, (v) => v.overdue_amount))} s={`${overdue.length} vendeur${overdue.length === 1 ? '' : 's'}`} /></Kpi>
-        <Kpi i="gift" l="Promo items open"><Dual2 b={fUSD(promoOpen / (bookRate(settings0.data) || 1))} s={`${fCDF(promoOpen)} at the shop price, not invoiced`} /></Kpi>
+        <Kpi i="gift" l="Promo items open"><Dual2 b={`${promoOpenN} given`} s="free: counted by quantity in the promo report, not invoiced" /></Kpi>
       </div>
       <div className="toolbar"><div className="search"><Icon n="search" /><input placeholder="Search vendeurs by name or phone" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <span className="chip">{list.length} vendeurs</span>
@@ -109,7 +109,7 @@ export default function Vendeurs() {
               <td className="r nw"><b>{fUSD(v.balance)}</b>{v.last_payment ? <div className="code">paid {fUSD(v.last_payment.amount)}, {dt(v.last_payment.at)}</div> : null}</td>
               <td className={`r nw ${v.available < 0 ? 'bad' : ''}`}>{fUSD(v.available)}</td>
               <td><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><VendeurChips v={v} /></div></td>
-              <td className="r nw">{v.promo_open ? <>{fCDF(v.promo_open)}<div className="code">{v.promo_open_n} given</div></> : '-'}</td>
+              <td className="r nw">{v.promo_open_n ? `${v.promo_open_n} given` : '-'}</td>
               <td><div className="act">
                 <button title="New sale on credit" aria-label={`New sale to ${v.name}`} disabled={!v.active} onClick={() => setSale(v)}><Icon n="cart" /></button>
                 <button title="Take a payment" aria-label={`Take a payment from ${v.name}`} disabled={v.balance <= 0} onClick={() => setPay(v)}><Icon n="cash" /></button>
@@ -236,7 +236,7 @@ function PromoModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
     const l = promoLines(lines);
     if (!l.length) throw new Error('Add the promo items');
     const r = await rpc<{ no: string; value: number }>('give_promo', { p: { vendeur_id: v.id, lines: l, note } });
-    await refresh('vendeurs', 'stock', 'audit'); toast(`Promo ${r.no} for ${v.name}: ${fCDF(r.value)} of items, not invoiced`); onClose();
+    await refresh('vendeurs', 'stock', 'audit'); toast(`Promo ${r.no} for ${v.name}: ${sum(l, (x) => x.qty)} pcs, free, not invoiced`); onClose();
   });
   return (
     <Modal title={`Promo items for ${v.name}`} icon="gift" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="vpromo" disabled={a.busy} onClick={() => void go()}><Icon n="check" /> Give promo items</button></>}>
@@ -267,7 +267,7 @@ function StatementModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
         {st.payments.length ? <><h3 style={{ marginTop: 16 }}><Icon n="cash" /> Payments</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{st.payments.map((x) => <tr key={x.id}><td className="nw">{x.no}<div className="code">{dt(x.at)}, {x.by_name}</div></td><td><div>{[x.paid_usd ? fUSD(x.paid_usd) : '', x.paid_cdf ? `${fCDF(x.paid_cdf)} at ${x.usd_rate ?? ''}` : ''].filter(Boolean).join(' + ')}{x.change_cdf ? `, ${fCDF(x.change_cdf)} given back` : ''}</div>{x.note}{x.status === 'cancelled' ? <div className="code bad">Cancelled: {x.cancel_reason}</div> : null}</td>
           <td className="r nw">{x.status === 'cancelled' ? <s>{fUSD(x.amount)}</s> : fUSD(x.amount)}</td><td style={{ width: 1 }}>{x.status === 'ok' ? <button className="btn sm" disabled={a.busy} onClick={() => cancelPay(x.id, x.no)}><Icon n="x" /> Cancel</button> : null}</td></tr>)}</tbody></table></div></> : null}
         {st.promos.length ? <><h3 style={{ marginTop: 16 }}><Icon n="gift" /> Promo items given (not owed)</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{st.promos.map((p) => <tr key={p.id}><td className="nw">{p.no}<div className="code">{ddmm(p.date)}{p.invoice ? `, with ${p.invoice}` : ''}</div></td>
-          <td>{(p.items ?? []).map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}{p.note ? <div className="code">{p.note}</div> : null}</td><td className="r nw">{fCDF(p.value)}</td>
+          <td>{(p.items ?? []).map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}{p.note ? <div className="code">{p.note}</div> : null}</td><td className="r nw">{sum(p.items ?? [], (i) => i.qty)} pcs</td>
           <td style={{ width: 1 }}>{p.status === 'settled' ? <span className="chip ok">Settled</span> : <button className="btn sm" disabled={a.busy} onClick={() => cancelPromo(p.id, p.no)}><Icon n="x" /> Cancel</button>}</td></tr>)}</tbody></table></div></> : null}
       </>}
       <div className="lerr">{a.err}</div>
@@ -306,7 +306,7 @@ export function PromoReportModal({ month: m0, shopName, onClose }: { month: stri
             <td className="r nw"><b>{i.qty}</b>{i.unit !== 'pcs' ? ` ${i.unit}` : ''}</td><td className="r nw">{i.cash_qty ?? '-'}</td><td className="r nw">{i.credit_qty ?? i.qty}</td></tr>)}
           <tr><td><b>Total</b></td><td className="r nw"><b>{shown.pcs}</b></td><td className="r nw"><b>{shown.cash_pcs ?? '-'}</b></td><td className="r nw"><b>{shown.credit_pcs ?? shown.pcs}</b></td></tr></tbody></table></div>}
       {!view && d?.cash_promos?.length ? <><h3 style={{ marginTop: 16 }}><Icon n="gift" /> Given with cash sales</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{d.cash_promos.map((p) => <tr key={p.id}>
-        <td className="nw">{p.no}<div className="code">{ddmm(p.date)}{p.invoice ? `, with ${p.invoice}` : ''}, {p.by_name}</div></td><td>{(p.items ?? []).map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}</td><td className="r nw">{fCDF(p.value)}</td>
+        <td className="nw">{p.no}<div className="code">{ddmm(p.date)}{p.invoice ? `, with ${p.invoice}` : ''}, {p.by_name}</div></td><td>{(p.items ?? []).map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}</td><td className="r nw">{sum(p.items ?? [], (i) => i.qty)} pcs</td>
         <td style={{ width: 1 }}><button className="btn sm" disabled={a.busy} onClick={() => cancelCash(p.id, p.no)}><Icon n="x" /> Cancel</button></td></tr>)}</tbody></table></div></> : null}
       {!view ? <Note i="gift" style={{ marginTop: 12 }}><b>Keep report</b> saves it as it is; its promos stay open and keep adding up into next month. <b>Settle</b> closes them: the promo count starts again at zero, and the settled report stays here to view and print.</Note> : null}
       {!view && d?.reports.length ? <><h3 style={{ marginTop: 16 }}><Icon n="doc" /> Reports kept and settled</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{d.reports.map((r) => <tr key={r.id}><td><b>{monthName(r.month)}</b><div className="code">{dt(r.at)}, {r.by_name}</div></td>
@@ -387,7 +387,7 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
       items: sold.map((l, i) => ({ line_no: i + 1, product_id: l.p.id, name: l.p.name, unit: unitKey(l.u), mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty, price: l.priceCdf, line: l.cdf, price_usd: l.u.usd, line_usd: l.usd })) };
     if (shop) printHTML(saleCopies(inv, settings.data?.company ?? {}, shop, false, !!settings.data?.features?.one_copy));
     await refresh('vendeurs', 'stock', 'invoices', 'audit', 'report');
-    toast(`Sale ${res.no} to ${v.name}: ${fUSD(res.credit_usd)} on credit, due ${ddmm(res.due_date)}.${res.promo ? ` Promo ${res.promo.no}: ${fCDF(res.promo.value)} of items, not invoiced.` : ''} Printing.`);
+    toast(`Sale ${res.no} to ${v.name}: ${fUSD(res.credit_usd)} on credit, due ${ddmm(res.due_date)}.${res.promo ? ` Promo ${res.promo.no}: ${sum(pl, (x) => x.qty)} pcs, free, not invoiced.` : ''} Printing.`);
     onClose();
   });
   return (

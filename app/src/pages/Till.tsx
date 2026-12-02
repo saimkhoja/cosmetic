@@ -337,7 +337,7 @@ export default function Till() {
       if (promo.length) {
         if (!navigator.onLine) toast(`Sale ${no} done. The promo items were not recorded: they need the internet connection. Give them again once online.`, 'warn');
         else void rpc<{ no: string; value: number }>('give_cash_promo', { p: { invoice_no: no, rate, lines: promo } })
-          .then((r) => toast(`Promo ${r.no} with ${no}: ${fCDF(r.value)} of items, free, not invoiced`))
+          .then((r) => toast(`Promo ${r.no} with ${no}: ${promo.reduce((a, l) => a + l.qty, 0)} pcs, free, not invoiced and not in the cash`))
           .catch((e: Error) => toast(`Sale ${no} done, but the promo items were not recorded: ${e.message}`, 'bad'));
       }
       const chg = inv.change > 0 ? ` Change ${changeText(inv)}.` : '';

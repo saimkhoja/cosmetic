@@ -3,12 +3,12 @@
 -- central store, stock added straight into the shop, goods received from a supplier into the shop, and goods sent on to it
 -- from another shop's return), the goods the shop sent back (returns, cancelled ones left out) and what it sold (pcs and
 -- USD). The screen values the stock at cost and at selling price in USD and works out the totals.
--- Already running QuickSales? Run this file once, after 20261216000001_promo_goods_credit_edit.sql. It changes no data.
+-- Already running QuickSales? Run this file once, after 20261217000001_grn_promo_edit.sql. It changes no data.
 
 -- stop at once if the update before this one was not run
 do $$ begin
-  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'grn_promo_items') then
-    raise exception 'Run supabase/migrations/20261216000001_promo_goods_credit_edit.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
+  if not exists (select 1 from pg_proc where proname = 'edit_grn_promo') then
+    raise exception 'Run supabase/migrations/20261217000001_grn_promo_edit.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
   end if;
 end $$;
 
