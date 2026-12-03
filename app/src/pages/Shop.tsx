@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
-import { useArrivals, useDeliveries, useInvoices, useOrders, useProducts, useRanks, useRefresh, useReport, useSettings, useShops, useStock, useStockRequests } from '../data/queries';
+import { useArrivals, useDeliveries, useInvoices, useInvoiceTotals, useOrders, useProducts, useRanks, useRefresh, useReport, useSettings, useShops, useStock, useStockRequests } from '../data/queries';
 import { rpc } from '../lib/supabase';
 import { ctnTxt, hotSet, hotSort, kgOf, lineAmount, pcValue, stockValue, totals, unitLabel, unitsOf, type Disc } from '../lib/units';
 import { TicketsModal } from '../components/Tickets';
@@ -123,23 +123,46 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
   const sid = profile!.shop_id!;
   // opened from the global search: every date, and the box holds the invoice number
   const [params] = useSearchParams();
-  const [f, setF] = useState<'today' | 'week' | 'all'>(params.get('f') === 'all' ? 'all' : 'today'), [s, setS] = useState(params.get('s') ?? ''), [view, setView] = useState<Invoice | null>(null), [edit, setEdit] = useState<Invoice | null>(null), [del, setDel] = useState<Invoice | null>(null);
-  const since = f === 'all' ? null : new Date(f === 'today' ? new Date(today() + 'T00:00:00').getTime() : Date.now() - 7 * 864e5).toISOString();
-  // a search looks through every invoice of the shop on the server, not only the newest ones loaded
+  const [f, setF] = useState<'today' | 'week' | 'all' | 'range'>(params.get('f') === 'all' ? 'all' : 'today'), [s, setS] = useState(params.get('s') ?? ''), [view, setView] = useState<Invoice | null>(null), [edit, setEdit] = useState<Invoice | null>(null), [del, setDel] = useState<Invoice | null>(null);
+  // a period of dates: Search shows from the start date to the end date; with no end date, the start date only
+  const [d1, setD1] = useState(''), [d2, setD2] = useState(''), [range, setRange] = useState<{ a: string; b: string } | null>(null), [rerr, setRerr] = useState('');
+  const dayStart = (d: string) => new Date(d + 'T00:00:00').toISOString(), nextDay = (d: string) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + 1); return x.toISOString(); };
+  // worked out once per choice (not on every render, which would load the list again each time)
+  const since = useMemo(() => (f === 'range' && range ? dayStart(range.a) : f === 'all' || f === 'range' ? null : new Date(f === 'today' ? new Date(today() + 'T00:00:00').getTime() : Date.now() - 7 * 864e5).toISOString()), [f, range]); // eslint-disable-line react-hooks/exhaustive-deps
+  const until = useMemo(() => (f === 'range' && range ? nextDay(range.b) : null), [f, range]); // eslint-disable-line react-hooks/exhaustive-deps
+  const searchDates = () => {
+    if (!d1) { setRerr('Choose the start date'); return; }
+    if (d2 && d2 < d1) { setRerr('The end date is before the start date'); return; }
+    setRerr(''); setRange({ a: d1, b: d2 || d1 }); setF('range');
+  };
+  // a search looks through every invoice of the shop on the server, not only the page loaded
   const [find, setFind] = useState(serverTerm(s));
   useEffect(() => { const t = setTimeout(() => setFind(serverTerm(s)), 300); return () => clearTimeout(t); }, [s]);
-  const inv = useInvoices(sid, since, find.length >= MIN_QUERY ? find : ''), shops = useShops(), settings = useSettings(), refresh = useRefresh(), toast = useToast();
+  // one page at a time, 50 invoices by default (up to 200): a long period loads fast and its totals still count all of it
+  const [page, setPage] = useState(0), [size, setSize] = useState(50);
+  const term = find.length >= MIN_QUERY ? find : '';
+  useEffect(() => setPage(0), [f, range, term, size]);
+  const inv = useInvoices(sid, since, until, term, page, size), tot = useInvoiceTotals(sid, since, until, term), shops = useShops(), settings = useSettings(), refresh = useRefresh(), toast = useToast();
+  const oneDay = f === 'today' || (f === 'range' && range?.a === range?.b);
+  // only an invoice of today can be edited; older ones are viewed, reprinted or deleted
+  const editable = (i: Invoice) => !!i.synced && ld(i.t) === today();
   const [waiting, setWaiting] = useState<Invoice[]>([]);
   useEffect(() => { const upd = () => void outboxAll().then((l) => setWaiting(l.flatMap((e) => (e.shop_id === sid && e.kind !== 'order' ? [e.invoice] : [])))); upd(); addEventListener('sim-outbox', upd); return () => removeEventListener('sim-outbox', upd); }, [sid]);
   const shop = shops.data?.find((x) => x.id === sid);
   const q = s.trim().toLowerCase();
-  const list = useMemo(() => {
-    const server = inv.data ?? [], ids = new Set(server.map((i) => i.id));
-    return [...waiting.filter((w) => !ids.has(w.id) && (f === 'all' || ld(w.t) >= ld(since!))), ...server].filter((i) => !q || i.no.toLowerCase().includes(q) || i.cashier_name.toLowerCase().includes(q) || (i.customer ?? '').toLowerCase().includes(q));
-  }, [inv.data, waiting, q, f, since]);
-  const pending = list.filter((i) => !i.synced).length, edited = list.filter((i) => i.edits?.length).length;
+  // invoices saved on this device and not sent yet: not on the server, so shown (and counted) apart, on the first page
+  const local = useMemo(() => {
+    const ids = new Set((inv.data ?? []).map((i) => i.id));
+    const at = (t: string) => new Date(t).getTime();
+    return waiting.filter((w) => !ids.has(w.id) && (!since || at(w.t) >= at(since)) && (!until || at(w.t) < at(until))
+      && (!q || w.no.toLowerCase().includes(q) || w.cashier_name.toLowerCase().includes(q) || (w.customer ?? '').toLowerCase().includes(q)));
+  }, [inv.data, waiting, q, since, until]);
+  const list = useMemo(() => [...(page === 0 ? local : []), ...(inv.data ?? [])], [local, inv.data, page]);
+  const pending = local.length, n = tot.data?.n ?? 0, pages = Math.max(1, Math.ceil(n / size));
   // an invoice in USD: a credit sale at what the vendeur owes, a cash sale at the rate the till took dollars
   const invUsd = (i: Invoice) => (i.credit_usd != null ? Number(i.credit_usd) : i.total / (Number(i.usd_rate || i.rate) || 1));
+  const T = { n: n + local.length, cdf: (tot.data?.total ?? 0) + sum(local, (i) => i.total), usd: Number(tot.data?.usd ?? 0) + sum(local, invUsd),
+    cash: (tot.data?.cash ?? 0) + sum(local.filter((i) => !i.vendeur_id), (i) => i.total), cashUsd: Number(tot.data?.cash_usd ?? 0) + sum(local.filter((i) => !i.vendeur_id), invUsd), edited: tot.data?.edited ?? 0 };
   const dup = async (i: Invoice) => {
     if (!shop || !settings.data) return;
     try { if (i.synced) await rpc('record_reprint', { p_id: i.id }); printHTML(receiptHTML(i, settings.data.company, shop, { copy: 'client', dup: true, cash: !!settings.data.features?.cash_change })); await refresh('invoices', 'audit'); }
@@ -147,26 +170,40 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
   };
   return (
     <>
-      <Head t="Invoices" s="Find any sale, edit it if something was wrong, or print a duplicate. The tab locks again when you leave it." a={<button className="btn ghost" id="invlockbtn" onClick={onLock}><Icon n="lock" /> Lock</button>} />
+      <Head t="Invoices" s="Find any sale, edit today's if something was wrong, or print a duplicate. Only today's invoices can be edited. The tab locks again when you leave it." a={<button className="btn ghost" id="invlockbtn" onClick={onLock}><Icon n="lock" /> Lock</button>} />
       <div className="toolbar"><div className="seg">{([['today', 'Today'], ['week', '7 days'], ['all', 'All']] as const).map(([k, l]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}</button>)}</div>
         <div className="search"><Icon n="search" /><input placeholder={`Invoice number or customer, e.g. ${shop?.code ?? 'GOM'}-T1-000005`} value={s} onChange={(e) => setS(e.target.value)} /></div></div>
+      <form className="toolbar" id="invdates" style={{ alignItems: 'flex-end', flexWrap: 'wrap', gap: 8 }} onSubmit={(e) => { e.preventDefault(); searchDates(); }}>
+        <div className="field" style={{ margin: 0 }}><label htmlFor="invd1">Start date</label><input id="invd1" className="input" type="date" max={today()} value={d1} onChange={(e) => setD1(e.target.value)} /></div>
+        <div className="field" style={{ margin: 0 }}><label htmlFor="invd2">End date <span className="code">(optional)</span></label><input id="invd2" className="input" type="date" min={d1 || undefined} max={today()} value={d2} onChange={(e) => setD2(e.target.value)} /></div>
+        <button className={`btn ${f === 'range' ? 'primary' : ''}`} id="invdgo"><Icon n="search" /> Search</button>
+        {f === 'range' && range ? <span className="chip ok">{range.a === range.b ? range.a.split('-').reverse().join('/') : `${range.a.split('-').reverse().join('/')} to ${range.b.split('-').reverse().join('/')}`}</span> : null}
+        {rerr ? <span className="lerr" style={{ margin: 0 }}>{rerr}</span> : null}
+      </form>
       <div className="kpis">
-        <Kpi i="receipt" l="Total"><Dual2 b={fUSD(sum(list, invUsd))} s={`${fCDF(sum(list, (i) => i.total))} · ${list.length} invoices`} /></Kpi>
-        <Kpi i="cash" l="Cash taken" tone="ok"><Dual2 b={fUSD(sum(list.filter((i) => !i.vendeur_id), invUsd))} s={`${fCDF(sum(list.filter((i) => !i.vendeur_id), (i) => i.total))} · cash only`} /></Kpi>
-        <Kpi i="edit" l="Edited" tone={edited ? 'warn' : ''}><Dual2 b={edited} s="you can edit and reprint" /></Kpi>
+        <Kpi i="receipt" l="Total"><Dual2 b={fUSD(T.usd)} s={`${fCDF(T.cdf)} · ${T.n} invoices`} /></Kpi>
+        <Kpi i="cash" l="Cash taken" tone="ok"><Dual2 b={fUSD(T.cashUsd)} s={`${fCDF(T.cash)} · cash only`} /></Kpi>
+        <Kpi i="edit" l="Edited" tone={T.edited ? 'warn' : ''}><Dual2 b={T.edited} s="only today's can be edited" /></Kpi>
         <Kpi i={pending ? 'clock' : 'cloud'} l="Sent to server" tone={pending ? 'warn' : 'ok'}><Dual2 b={pending ? pending + ' waiting' : 'All sent'} s={pending ? 'Will send when online' : 'Up to date'} /></Kpi>
       </div>
       <div className="card p0">{list.length ? <div className="tw"><table className="t"><thead><tr><th>Invoice</th><th>Time</th><th>Customer</th><th>Cashier</th><th className="r">Items</th><th className="r">Discount</th><th className="r">Total</th><th>Printing</th><th>Server</th><th /></tr></thead><tbody>
-        {list.slice(0, 300).map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.revised_from != null ? <> <span className="chip warn" title={`Printed at the till for ${fCDF(i.revised_from)}`}>Changed at approval</span></> : null}{i.edits?.length ? <> <span className="chip warn">Edited</span></> : null}</td><td style={{ whiteSpace: 'nowrap' }}>{f === 'today' ? tm(i.t) : dt(i.t)}</td><td>{i.customer || '-'}</td><td>{i.cashier_name}{i.prepared_by_name ? <div className="code">prepared by {i.prepared_by_name}</div> : null}</td><td className="r">{sum(i.items, (x) => x.qty)}</td>
+        {list.map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.revised_from != null ? <> <span className="chip warn" title={`Printed at the till for ${fCDF(i.revised_from)}`}>Changed at approval</span></> : null}{i.edits?.length ? <> <span className="chip warn">Edited</span></> : null}</td><td style={{ whiteSpace: 'nowrap' }}>{oneDay ? tm(i.t) : dt(i.t)}</td><td>{i.customer || '-'}</td><td>{i.cashier_name}{i.prepared_by_name ? <div className="code">prepared by {i.prepared_by_name}</div> : null}</td><td className="r">{sum(i.items, (x) => x.qty)}</td>
           <td className="r">{i.disc ? fCDF(i.disc) : '-'}</td><td className="r"><b>{fCDF(i.total)}</b></td>
           <td>{i.printed > (i.copies ?? 2) ? <span className="chip warn">{i.printed - (i.copies ?? 2)} duplicate{i.printed - (i.copies ?? 2) > 1 ? 's' : ''}</span> : <span className="chip"><Icon n="lock" /> {(i.copies ?? 2) === 1 ? '1 copy' : '2 copies'}</span>}</td>
           <td>{i.synced ? <span className="chip ok"><Icon n="cloud" /> Sent</span> : <span className="chip warn"><Icon n="clock" /> Waiting</span>}</td>
-          <td><div className="act"><button title="View invoice" onClick={() => setView(i)}><Icon n="eye" /></button>{i.synced ? <button title="Edit invoice" onClick={() => setEdit(i)}><Icon n="edit" /></button> : null}<button title="Print duplicate" onClick={() => void dup(i)}><Icon n="printer" /></button>{i.synced ? <button title="Delete invoice" onClick={() => setDel(i)}><Icon n="trash" /></button> : null}</div></td></tr>)}
-      </tbody></table></div> : <Empty i="receipt" t={inv.isLoading ? 'Loading' : 'No invoices for this period'} />}</div>
-      {view && shop && settings.data ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<><button className="btn" onClick={() => setView(null)}>Close</button>{view.synced ? <button className="btn ghost" onClick={() => { setEdit(view); setView(null); }}><Icon n="edit" /> Edit invoice</button> : null}<button className="btn primary" onClick={() => void dup(view)}><Icon n="printer" /> Print duplicate</button></>}>
+          <td><div className="act"><button title="View invoice" onClick={() => setView(i)}><Icon n="eye" /></button>{editable(i) ? <button title="Edit invoice" onClick={() => setEdit(i)}><Icon n="edit" /></button> : null}<button title="Print duplicate" onClick={() => void dup(i)}><Icon n="printer" /></button>{i.synced ? <button title="Delete invoice" onClick={() => setDel(i)}><Icon n="trash" /></button> : null}</div></td></tr>)}
+      </tbody></table></div> : <Empty i="receipt" t={inv.isLoading ? 'Loading' : 'No invoices for this period'} />}
+        {n > 0 ? <div id="invpager" style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', padding: '10px 16px', borderTop: '1px solid var(--line)' }}>
+          <span className="code">{page * size + 1}–{Math.min(n, page * size + size)} of {n}{inv.isFetching ? ' · loading' : ''}</span>
+          <label className="code" htmlFor="invsize">Per page</label><select id="invsize" className="input" style={{ width: 'auto', minHeight: 36, padding: '0 8px' }} value={size} onChange={(e) => setSize(Number(e.target.value))}>{[50, 100, 150, 200].map((k) => <option key={k} value={k}>{k}</option>)}</select>
+          <button className="btn sm" id="invprev" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+          <span className="code">Page {page + 1} of {pages}</span>
+          <button className="btn sm" id="invnext" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Next</button></div> : null}</div>
+      {view && shop && settings.data ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<><button className="btn" onClick={() => setView(null)}>Close</button>{editable(view) ? <button className="btn ghost" onClick={() => { setEdit(view); setView(null); }}><Icon n="edit" /> Edit invoice</button> : null}<button className="btn primary" onClick={() => void dup(view)}><Icon n="printer" /> Print duplicate</button></>}>
         <div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, settings.data.company, shop, { copy: 'client', dup: true, cash: !!settings.data.features?.cash_change }) }} />
         {view.revised_from != null ? <Note i="edit" warn>Changed by the shop admin before approving it: the till printed {fCDF(view.revised_from)}{view.prepared_by_name ? ` (prepared by ${view.prepared_by_name})` : ''}, the sale is {fCDF(view.total)}. The copy printed at the till is void.</Note> : null}
         {view.edits?.length ? <Note i="edit" warn>Edited {view.edits.length} time{view.edits.length > 1 ? 's' : ''}. Last change by {view.edits.at(-1)!.by_name} on {dt(view.edits.at(-1)!.at)}: {view.edits.at(-1)!.reason}</Note> : null}
+        {view.synced && !editable(view) ? <Note i="lock">Only today's invoices can be edited. This one can still be reprinted or deleted with a reason.</Note> : null}
         {!view.synced ? <Note i="clock" warn>Saved on this device. It will be sent to the server when the internet is available; it can be edited after that.</Note> : null}
       </Modal> : null}
       {edit ? <EditInvoice inv={edit} onClose={() => setEdit(null)} /> : null}

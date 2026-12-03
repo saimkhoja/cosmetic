@@ -237,7 +237,21 @@ select t.ok((t.get('rep')::jsonb->'top'->0->>'name') is not null, 'best sellers 
 select t.ok((t.get('rep')::jsonb->'invoices'->0->>'customer') in ('Walk-in', 'Mama Nzuzi'), 'report lists the customer');
 select t.ok((t.get('rep')::jsonb->'profit_usd') = 'null'::jsonb, 'shop admin does not get profit (cost) figures');
 select public.record_reprint(t.get('inv1')::uuid);
+-- the Invoices tab: one page at a time, with the totals of the whole period
+select t.ok((public.invoice_totals(t.get('gom')::uuid)->>'n')::int = 2 and (public.invoice_totals(t.get('gom')::uuid)->>'edited')::int = 1
+  and (public.invoice_totals(t.get('gom')::uuid)->>'total')::bigint = (select sum(total) from invoices),
+  'the invoice totals count the shop''s invoices, what they come to, and those edited');
+select t.ok((public.invoice_totals(t.get('gom')::uuid, now() - interval '1 day', now() + interval '1 day', (select no from invoices where id = t.get('inv1')::uuid))->>'n')::int = 1
+  and (public.invoice_totals(t.get('gom')::uuid, now() + interval '1 day', null, '')->>'n')::int = 0,
+  'the totals follow the period and the search');
 reset role;
+-- only today's invoices can be edited
+update invoices set t = t - interval '2 days' where id = t.get('inv2')::uuid;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.edit_invoice('%s', '[{"line_no":1,"qty":1}]', 0, 'Too late now')$$, t.get('inv2')), 'only today''s invoices can be edited', 'an invoice of an earlier day cannot be edited');
+reset role;
+update invoices set t = t + interval '2 days' where id = t.get('inv2')::uuid;
 
 -- ===== another shop's admin =====
 set role authenticated;
