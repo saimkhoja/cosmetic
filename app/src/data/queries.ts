@@ -1,5 +1,5 @@
 // Server reads, cached with TanStack Query. Rows are already filtered by role on the server (RLS).
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase, rows, rpc } from '../lib/supabase';
 import type { Category, Cost, Delivery, Grn, Invoice, Ledger, Product, Profile, Rank, SaleOrder, Settings, Shop, ShopReturn, PromoReport, StockArrival, StockRequest, StockRow, Supplier, SupplierReturn, SupplierReturnValue, Vendeur } from '../lib/types';
 import { asSold } from '../lib/units';
@@ -32,18 +32,24 @@ export const useDeliveries = (shopId?: string | null, enabled = true) => useQuer
   queryKey: ['deliveries', shopId ?? 'all'], enabled, refetchInterval: 30000,
   queryFn: async () => { let q = supabase.from('deliveries').select('*, delivery_items(product_id,qty,price_usd,received_qty), delivery_edits(at,by_name,reason)').order('created_at', { ascending: false }).limit(400); if (shopId) q = q.eq('shop_id', shopId); return rows<Delivery>(await q); },
 });
-/** A shop's newest 500 invoices (since a date, if given); with a search, the newest 500 whose number, customer or
- *  sales person has it, however old, so an old invoice can still be found. */
-export const useInvoices = (shopId: string, sinceISO: string | null, find = '') => useQuery({
-  queryKey: ['invoices', shopId, sinceISO, find],
+/** One page of a shop's invoices, newest first, from fromISO (included) to toISO (not included), either left open; with a
+ *  search, only those whose number, customer or sales person has it. The page is size invoices long (50 to 200). */
+export const useInvoices = (shopId: string, fromISO: string | null, toISO: string | null, find = '', page = 0, size = 50) => useQuery({
+  queryKey: ['invoices', shopId, fromISO, toISO, find, page, size], placeholderData: keepPreviousData,
   queryFn: async () => {
-    let q = supabase.from('invoices').select('*, items:invoice_items(line_no,product_id,name,unit,mult,piece,qty,price,line,price_usd,line_usd), edits:invoice_edits(at,by_name,reason,from_total,to_total)').eq('shop_id', shopId).order('t', { ascending: false }).limit(500);
-    if (sinceISO) q = q.gte('t', sinceISO);
+    let q = supabase.from('invoices').select('*, items:invoice_items(line_no,product_id,name,unit,mult,piece,qty,price,line,price_usd,line_usd), edits:invoice_edits(at,by_name,reason,from_total,to_total)').eq('shop_id', shopId);
+    if (fromISO) q = q.gte('t', fromISO);
+    if (toISO) q = q.lt('t', toISO);
     if (find) q = q.or(`no.ilike.%${find}%,customer.ilike.%${find}%,cashier_name.ilike.%${find}%`);
-    const list = rows<Invoice>(await q);
+    const list = rows<Invoice>(await q.order('t', { ascending: false }).order('id').range(page * size, page * size + size - 1));
     list.forEach((i) => { i.items.sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0)); i.edits?.sort((a, b) => a.at.localeCompare(b.at)); i.synced = true; });
     return list;
   },
+});
+/** The count and totals of the invoices useInvoices pages through (the same period and search), for the whole period. */
+export const useInvoiceTotals = (shopId: string, fromISO: string | null, toISO: string | null, find = '') => useQuery({
+  queryKey: ['invoices', 'totals', shopId, fromISO, toISO, find], placeholderData: keepPreviousData,
+  queryFn: () => rpc<{ n: number; total: number; usd: number; cash: number; cash_usd: number; edited: number }>('invoice_totals', { p_shop: shopId, p_from: fromISO, p_to: toISO, p_find: find }),
 });
 export const useUsers = (enabled: boolean) => useQuery({ queryKey: ['users'], enabled, queryFn: async () => rows<Profile>(await supabase.from('profiles').select('*').order('created_at')) });
 export type PasscodeKind = 'invoices' | 'day_end' | 'discount';
