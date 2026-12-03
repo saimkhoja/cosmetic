@@ -88,7 +88,7 @@ Use an **empty** project (no tables of your own yet). There are two ways; pick o
    66. `supabase/migrations/20261219000001_arrivals_follow_receipts.sql` (the Shop Admin's new-stock notice follows its supplier receipt: deleted with it when not yet seen, corrected with it; changes no stock)
    67. `supabase/migrations/20261220000001_promo_report_dates.sql` (the promo report for any period, from a start date to an end date, kept or settled for that period; changes no data)
    68. `supabase/migrations/20261221000001_arrivals_corrected.sql` (a corrected supplier receipt always shows its latest quantities to the Shop Admin, and its notice shows again; changes no stock)
-   69. `supabase/migrations/20261222000001_invoice_pages.sql` (Invoices tab: one page at a time with the totals of the period, and a period of dates; only today's invoices can be edited; changes no data)
+   69. `supabase/migrations/20261222000001_invoice_pages.sql` (Invoices tab: one page at a time with the totals of the period, and a period of dates; only today's cash sales can be edited (credit sales at any time); changes no data)
 
    **Already running QuickSales?** Run only the files you have not run yet, in order (for example only 18 to 69). Run it **before** the new app goes live. They keep your data:
    - the categories your items already use are kept, so nothing breaks; edit or add more under **Inventory → Categories**;

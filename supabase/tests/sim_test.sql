@@ -249,7 +249,7 @@ reset role;
 update invoices set t = t - interval '2 days' where id = t.get('inv2')::uuid;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
-select t.fails(format($$select public.edit_invoice('%s', '[{"line_no":1,"qty":1}]', 0, 'Too late now')$$, t.get('inv2')), 'only today''s invoices can be edited', 'an invoice of an earlier day cannot be edited');
+select t.fails(format($$select public.edit_invoice('%s', '[{"line_no":1,"qty":1}]', 0, 'Too late now')$$, t.get('inv2')), 'only today''s cash sales can be edited', 'a cash sale of an earlier day cannot be edited');
 reset role;
 update invoices set t = t + interval '2 days' where id = t.get('inv2')::uuid;
 
@@ -1693,7 +1693,16 @@ select t.ok(t.logged('Invoice GOM-T2-000903 for Papa Jean, on credit at 2850, du
 select t.ok((select jsonb_array_length(x->'lines') = 5 and (x->>'closing')::numeric = 8 and x->>'currency' = 'USD' and jsonb_array_length(x->'promos') = 1
   from public.vendeur_statement(t.get('v1')::uuid, current_date - 30, current_date) x), 'the statement lists the opening balance, the goods and the payment; the promo apart');
 -- the Shop Admin corrects goods on credit: the vendeur owes the new total, still nothing is cash
+-- (a credit sale can still be edited on a later day: only cash sales are limited to their day)
+reset role;
+update invoices set t = t - interval '2 days' where id = t.get('cinv2')::uuid;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
 select public.edit_invoice(t.get('cinv2')::uuid, '[{"line_no":1,"qty":1}]', 0, 'Vendeur took one back');
+reset role;
+update invoices set t = t + interval '2 days' where id = t.get('cinv2')::uuid;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
 select t.ok((select tendered = 0 and change = 0 and total = 5700 from invoices where id = t.get('cinv2')::uuid) and (t.vstate('Papa Jean')->>'balance')::numeric = 6,
   'a corrected invoice on credit changes what the vendeur owes');
 select public.delete_invoice(t.get('cinv3')::uuid, 'entered twice');

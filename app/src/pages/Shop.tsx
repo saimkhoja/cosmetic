@@ -144,8 +144,8 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
   useEffect(() => setPage(0), [f, range, term, size]);
   const inv = useInvoices(sid, since, until, term, page, size), tot = useInvoiceTotals(sid, since, until, term), shops = useShops(), settings = useSettings(), refresh = useRefresh(), toast = useToast();
   const oneDay = f === 'today' || (f === 'range' && range?.a === range?.b);
-  // only an invoice of today can be edited; older ones are viewed, reprinted or deleted
-  const editable = (i: Invoice) => !!i.synced && ld(i.t) === today();
+  // a cash sale can be edited only on its day (older ones are viewed, reprinted or deleted); a credit sale at any time
+  const editable = (i: Invoice) => !!i.synced && (!!i.vendeur_id || ld(i.t) === today());
   const [waiting, setWaiting] = useState<Invoice[]>([]);
   useEffect(() => { const upd = () => void outboxAll().then((l) => setWaiting(l.flatMap((e) => (e.shop_id === sid && e.kind !== 'order' ? [e.invoice] : [])))); upd(); addEventListener('sim-outbox', upd); return () => removeEventListener('sim-outbox', upd); }, [sid]);
   const shop = shops.data?.find((x) => x.id === sid);
@@ -170,7 +170,7 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
   };
   return (
     <>
-      <Head t="Invoices" s="Find any sale, edit today's if something was wrong, or print a duplicate. Only today's invoices can be edited. The tab locks again when you leave it." a={<button className="btn ghost" id="invlockbtn" onClick={onLock}><Icon n="lock" /> Lock</button>} />
+      <Head t="Invoices" s="Find any sale, edit it if something was wrong, or print a duplicate. Cash sales can be edited only on the day they were made; credit sales at any time. The tab locks again when you leave it." a={<button className="btn ghost" id="invlockbtn" onClick={onLock}><Icon n="lock" /> Lock</button>} />
       <div className="toolbar"><div className="seg">{([['today', 'Today'], ['week', '7 days'], ['all', 'All']] as const).map(([k, l]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}</button>)}</div>
         <div className="search"><Icon n="search" /><input placeholder={`Invoice number or customer, e.g. ${shop?.code ?? 'GOM'}-T1-000005`} value={s} onChange={(e) => setS(e.target.value)} /></div></div>
       <form className="toolbar" id="invdates" style={{ alignItems: 'flex-end', flexWrap: 'wrap', gap: 8 }} onSubmit={(e) => { e.preventDefault(); searchDates(); }}>
@@ -183,7 +183,7 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
       <div className="kpis">
         <Kpi i="receipt" l="Total"><Dual2 b={fUSD(T.usd)} s={`${fCDF(T.cdf)} · ${T.n} invoices`} /></Kpi>
         <Kpi i="cash" l="Cash taken" tone="ok"><Dual2 b={fUSD(T.cashUsd)} s={`${fCDF(T.cash)} · cash only`} /></Kpi>
-        <Kpi i="edit" l="Edited" tone={T.edited ? 'warn' : ''}><Dual2 b={T.edited} s="only today's can be edited" /></Kpi>
+        <Kpi i="edit" l="Edited" tone={T.edited ? 'warn' : ''}><Dual2 b={T.edited} s="cash sales: today's only" /></Kpi>
         <Kpi i={pending ? 'clock' : 'cloud'} l="Sent to server" tone={pending ? 'warn' : 'ok'}><Dual2 b={pending ? pending + ' waiting' : 'All sent'} s={pending ? 'Will send when online' : 'Up to date'} /></Kpi>
       </div>
       <div className="card p0">{list.length ? <div className="tw"><table className="t"><thead><tr><th>Invoice</th><th>Time</th><th>Customer</th><th>Cashier</th><th className="r">Items</th><th className="r">Discount</th><th className="r">Total</th><th>Printing</th><th>Server</th><th /></tr></thead><tbody>
@@ -203,7 +203,7 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
         <div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, settings.data.company, shop, { copy: 'client', dup: true, cash: !!settings.data.features?.cash_change }) }} />
         {view.revised_from != null ? <Note i="edit" warn>Changed by the shop admin before approving it: the till printed {fCDF(view.revised_from)}{view.prepared_by_name ? ` (prepared by ${view.prepared_by_name})` : ''}, the sale is {fCDF(view.total)}. The copy printed at the till is void.</Note> : null}
         {view.edits?.length ? <Note i="edit" warn>Edited {view.edits.length} time{view.edits.length > 1 ? 's' : ''}. Last change by {view.edits.at(-1)!.by_name} on {dt(view.edits.at(-1)!.at)}: {view.edits.at(-1)!.reason}</Note> : null}
-        {view.synced && !editable(view) ? <Note i="lock">Only today's invoices can be edited. This one can still be reprinted or deleted with a reason.</Note> : null}
+        {view.synced && !editable(view) ? <Note i="lock">Only today's cash sales can be edited. This one can still be reprinted or deleted with a reason.</Note> : null}
         {!view.synced ? <Note i="clock" warn>Saved on this device. It will be sent to the server when the internet is available; it can be edited after that.</Note> : null}
       </Modal> : null}
       {edit ? <EditInvoice inv={edit} onClose={() => setEdit(null)} /> : null}

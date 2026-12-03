@@ -1,9 +1,9 @@
--- QuickSales: a faster Invoices tab for the Shop Admin, and only today's invoices can be edited.
+-- QuickSales: a faster Invoices tab for the Shop Admin, and only today's cash sales can be edited.
 -- - invoice_totals: the count and totals of the invoices the Invoices tab shows for a period (and a search), so the tab
 --   loads one page of invoices at a time (50 by default, up to 200) and still shows the totals of the whole period.
 --   It reads the invoices as the person asking may see them (the same rules as the list).
--- - edit_invoice: an invoice is edited only on the day it was made (the shop's day, in the time zone of Settings).
---   Older invoices can still be viewed, reprinted and deleted with a reason.
+-- - edit_invoice: a cash sale is edited only on the day it was made (the shop's day, in the time zone of Settings).
+--   Older cash sales can still be viewed, reprinted and deleted with a reason. Credit sales (to vendeurs) are not limited.
 -- Already running QuickSales? Run this file once, after 20261221000001_arrivals_corrected.sql. It changes no data.
 
 -- stop at once if the update before this one was not run
@@ -38,9 +38,10 @@ declare u public.profiles := app.req('shopadmin'); inv public.invoices; it recor
 begin
   select * into inv from invoices where id = p_id and shop_id = u.shop_id for update;
   if not found then raise exception 'Invoice not found'; end if;
-  -- only on the day it was made (the shop's day): older invoices are viewed, reprinted or deleted, not edited
-  if (inv.t at time zone (select tz from settings where id = 1))::date <> (now() at time zone (select tz from settings where id = 1))::date then
-    raise exception 'Invoice % is from %: only today''s invoices can be edited', inv.no, to_char((inv.t at time zone (select tz from settings where id = 1))::date, 'DD/MM/YYYY');
+  -- a cash sale only on the day it was made (the shop's day): older ones are viewed, reprinted or deleted, not edited.
+  -- A credit sale (to a vendeur) can still be edited later
+  if inv.vendeur_id is null and (inv.t at time zone (select tz from settings where id = 1))::date <> (now() at time zone (select tz from settings where id = 1))::date then
+    raise exception 'Invoice % is from %: only today''s cash sales can be edited', inv.no, to_char((inv.t at time zone (select tz from settings where id = 1))::date, 'DD/MM/YYYY');
   end if;
   if length(btrim(coalesce(p_reason,''))) < 4 then raise exception 'Write a short reason for the change'; end if;
   if dp < 0 or dp > 30 or p_disc_amount < 0 then raise exception 'Discount must be between 0%% and 30%%'; end if;
