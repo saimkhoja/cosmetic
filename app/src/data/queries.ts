@@ -75,8 +75,14 @@ export const useRanks = (shopId?: string | null) => useQuery({ queryKey: ['ranks
 export const useSuppliers = (enabled = true) => useQuery({ queryKey: ['suppliers'], enabled, queryFn: async () => rows<Supplier>(await supabase.from('suppliers').select('*, supplier_items(product_id)').order('name')) });
 export const useGrns = (enabled = true) => useQuery({ queryKey: ['grns'], enabled, queryFn: async () => rows<Grn>(await supabase.from('grns').select('*, grn_items(product_id,qty,std_cost_usd,in_cartons), grn_promo_items(product_id,qty)').order('received_at', { ascending: false }).limit(300)) });
 /** Stock that came into the Shop Admin's shop (no central store), newest first; unseen ones show as a notice. */
-export const useArrivals = (enabled = true) => useQuery({ queryKey: ['arrivals'], enabled, refetchInterval: 30000, queryFn: async () => rows<StockArrival>(await supabase.from('stock_arrivals')
-  .select('*, stock_arrival_items(product_id,qty)').order('at', { ascending: false }).limit(40)) });
+export const useArrivals = (enabled = true) => useQuery({ queryKey: ['arrivals'], enabled, refetchInterval: 30000, queryFn: async () => {
+  // the newest ones, and every one not seen yet (an older notice shows again when its receipt is corrected)
+  const [recent, unseen] = await Promise.all([
+    supabase.from('stock_arrivals').select('*, stock_arrival_items(product_id,qty)').order('at', { ascending: false }).limit(40),
+    supabase.from('stock_arrivals').select('*, stock_arrival_items(product_id,qty)').is('seen_at', null).order('at', { ascending: false }).limit(40)]);
+  const all = new Map([...rows<StockArrival>(recent), ...rows<StockArrival>(unseen)].map((x) => [x.id, x]));
+  return [...all.values()].sort((a, b) => b.at.localeCompare(a.at));
+} });
 export const useReturns = (enabled = true) => useQuery({ queryKey: ['returns'], enabled, refetchInterval: 30000, queryFn: async () => rows<ShopReturn>(await supabase.from('shop_returns').select('*, return_items(product_id,qty,received_qty)').order('created_at', { ascending: false }).limit(300)) });
 /** Returns to suppliers and claims for goods billed but not received (no values: the warehouse sees no costs). */
 export const useSupplierReturns = (enabled = true) => useQuery({ queryKey: ['sreturns'], enabled, staleTime: 0, refetchInterval: 30000, queryFn: async () => rows<SupplierReturn>(await supabase.from('supplier_returns')
