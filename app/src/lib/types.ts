@@ -149,6 +149,8 @@ export interface ShopReturn {
 /** Stock added straight into a shop (no central store): the Shop Admin is told what came in. */
 export interface StockArrival {
   id: string; shop_id: string; kind: 'stock_in' | 'goods_in'; what: string; note: string; by_name: string; at: string; seen_at: string | null; seen_by_name: string | null;
+  /** when its supplier receipt was corrected: the quantities are the corrected ones */
+  corrected_at?: string | null;
   stock_arrival_items: { product_id: string; qty: number }[];
 }
 export type Cur = 'USD' | 'FC';

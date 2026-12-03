@@ -38,7 +38,7 @@ export function ArrivalNotice() {
       <button className="arrival-body" onClick={() => setOpen(unseen)} aria-label="New stock arrived. Open to see the items">
         <span className="arrival-ic" aria-hidden="true"><Icon n="box" /><i className="spark s1" /><i className="spark s2" /><i className="spark s3" /></span>
         <span className="arrival-txt">
-          <b>{one ? 'New stock arrived' : `${unseen.length} new stock arrivals`}</b>
+          <b>{one ? (one.corrected_at ? 'Stock receipt corrected' : 'New stock arrived') : `${unseen.length} new stock arrivals${unseen.some((x) => x.corrected_at) ? ' or corrections' : ''}`}</b>
           <span>{t.items} item{t.items === 1 ? '' : 's'}, {fNum(t.units)} units{one ? `, added by ${one.by_name} ${ago(one.at)}` : ''}</span>
           <span className="arrival-go">See what came in <Icon n="eye" /></span>
         </span>
@@ -69,6 +69,7 @@ export function ArrivalsModal({ list, fresh, onClose }: { list: StockArrival[]; 
           <div className="arrival-head">
             <span className="chip ok"><Icon n={x.kind === 'goods_in' ? 'truck' : 'download'} /> {x.kind === 'goods_in' ? 'From a supplier' : 'Added by the Admin'}</span>
             <b>{dt(x.at)}</b><span style={{ color: 'var(--muted)' }}>by {x.by_name}{x.what && x.what !== 'by hand' ? `, ${x.what}` : ''}</span>
+            {x.corrected_at ? <span className="chip warn" title="The Admin corrected this receipt: these are the corrected quantities"><Icon n="edit" /> Corrected {dt(x.corrected_at)}</span> : null}
             {x.seen_at ? <span className="code" style={{ marginLeft: 'auto' }}>Seen by {x.seen_by_name}</span> : !fresh ? <span className="chip warn" style={{ marginLeft: 'auto' }}>New</span> : null}
           </div>
           {x.note ? <div className="note" style={{ margin: '0 0 8px' }}><Icon n="doc" /><div>{x.note}</div></div> : null}

@@ -2156,6 +2156,23 @@ select t.as('00000000-0000-0000-0000-00000000000a');
 select public.delete_grn(t.get('ag2')::uuid, 'Wrong supplier');
 reset role;
 select t.ok((select what from stock_arrivals where grn_id = t.get('ag2')::uuid) like '% (receipt deleted afterwards)', 'one already seen stays in the history, marked as deleted afterwards');
+-- a receipt corrected after the Shop Admin saw its notice: the notice takes the corrected quantities and shows again
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('ag3', public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'shop_id', t.get('gom'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 4))))->>'id');
+select t.as('00000000-0000-0000-0000-00000000000c');
+select public.stock_arrivals_seen(array(select id from stock_arrivals where seen_at is null));
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.edit_grn(jsonb_build_object('id', t.get('ag3'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 6))));
+reset role;
+select t.ok((select i.qty = 6 and a.seen_at is null and a.corrected_at is not null from stock_arrivals a join stock_arrival_items i on i.arrival_id = a.id where a.grn_id = t.get('ag3')::uuid),
+  'a receipt corrected after its notice was seen: the notice shows the corrected quantity, marked corrected, and shows again');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.edit_grn(jsonb_build_object('id', t.get('ag3'), 'ref', 'same goods', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 6))));
+reset role;
+select t.ok((select count(*) from stock_arrivals where grn_id = t.get('ag3')::uuid) = 1, 'a correction that changes no quantity leaves the notice as it is');
 update settings set features = features - 'no_warehouse' where id = 1;
 
 -- ===== the till downloads the catalogue again only when an item changed: every change stamps the item =====
