@@ -369,7 +369,8 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
           {[...bad, ...newRows].map((r) => { const o = r.row.o; return <tr key={r.n}><td className="code">{r.n}</td><td><b>{r.name || '(no name)'}</b><div className="code">{o.category}{r.row.sku ? ' · ' + r.row.sku : ''}</div></td>
             <td className="nw">{isNaN(o.carton_cost) ? '-' : fUSD(o.carton_cost)}{!isNaN(o.net_cost) ? <div className="code">net {fUSD(o.net_cost)}</div> : null}<div className="code">{isNaN(o.per_carton) ? '-' : o.per_carton} pcs</div></td>
             <td className="r nw">{o.pc ? fUSD(o.pc) : '-'}</td><td className="r nw">{o.dzn ? fUSD(o.dzn) : '-'}</td><td className="r nw">{o.ctn ? fUSD(o.ctn) : '-'}</td><td className="r nw">{r.kind === 'new' ? `${r.qty} pcs` : ''}</td>
-            <td>{r.kind === 'new' ? <span className="chip ok">New item</span> : <span className="chip bad">{r.msg}</span>}</td></tr>; })}
+            <td>{r.kind === 'new' ? <span className="chip ok">New item</span> : <span className="chip bad">{r.msg}</span>}
+              {r.kind === 'new' && r.row.below ? <div><span className="chip bad" title={r.row.below}><Icon n="alert" /> Below cost</span><div className="code" style={{ color: 'var(--bad)' }}>{r.row.below}</div></div> : null}</td></tr>; })}
         </tbody></table></div> : null}
       </div></div> : null}
       <StockPicker all={all} qty={{ lines, setLine, pcsOf }} codes={!!settings.data?.features?.barcode} repeat

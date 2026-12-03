@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fCDF, toCDF, up50 } from './format';
 import { cashNotes, ctnTxt, hotSort, marginPct, overLimit, payment, pcValue, pctOf, stockValue, takeLocal, totals, unitsOf, usdNotes } from './units';
-import { barcodesOf, costThatCounts, custName, findByCode, itemProblem, pickList, scanInQty, splitBarcodes } from './items';
+import { barcodesOf, costThatCounts, custName, findByCode, itemBelowCost, itemProblem, pickList, scanInQty, splitBarcodes } from './items';
 import { crc32, impParse, inum, readCSV } from './xlsx';
 import type { Product } from './types';
 
@@ -87,11 +87,13 @@ describe('units', () => {
 describe('item validation', () => {
   const base = { name: 'A', category: 'B', is_bundle: false, carton_cost: 24, per_carton: 24, pc: 1.5, half: 0, dzn: 16, ctn: 30, set_cost: 0, set_price: 0, pcs: 0, piece: 0 };
   it('accepts a good carton item', () => expect(itemProblem(base)).toBeNull());
-  it('refuses a price below cost', () => {
-    expect(itemProblem({ ...base, pc: 0.5 })).toBe('Price per pc is below the cost of one pc ($1.00)');
-    expect(itemProblem({ ...base, dzn: 10 })).toMatch(/dozen is below/);
-    expect(itemProblem({ ...base, ctn: 20 })).toMatch(/carton cannot be below/);
-    expect(itemProblem({ ...base, half: 5 })).toMatch(/half dozen is below/);
+  it('allows a price below cost, flagged', () => {
+    expect(itemProblem({ ...base, pc: 0.5 })).toBeNull();
+    expect(itemBelowCost({ ...base, pc: 0.5 })).toEqual(['Price per pc is below the cost of one pc ($1.00)']);
+    expect(itemBelowCost({ ...base, dzn: 10 })[0]).toMatch(/dozen is below/);
+    expect(itemBelowCost({ ...base, ctn: 20 })[0]).toMatch(/carton is below the carton cost/);
+    expect(itemBelowCost({ ...base, half: 5 })[0]).toMatch(/half dozen is below/);
+    expect(itemBelowCost(base)).toEqual([]);
   });
   it('every price is optional, but one is needed', () => {
     expect(itemProblem({ ...base, ctn: 0, half: 0, dzn: 0 })).toBeNull();
@@ -101,21 +103,23 @@ describe('item validation', () => {
   it('takes one pc per carton, priced per pc or per carton', () => {
     const one = { ...base, carton_cost: 2, per_carton: 1, pc: 0, dzn: 0, ctn: 3 };
     expect(itemProblem(one)).toBeNull();
-    expect(itemProblem({ ...one, ctn: 1.5 })).toMatch(/pc is below/);
+    expect(itemProblem({ ...one, ctn: 1.5 })).toBeNull();
+    expect(itemBelowCost({ ...one, ctn: 1.5 })[0]).toMatch(/pc is below/);
     expect(itemProblem({ ...one, per_carton: 0 })).toMatch(/1 or more/);
   });
   it('a net cost, when given, is the cost the prices are checked against', () => {
     // gross 24 a carton of 24 ($1 a pc); net 12 ($0.50 a pc)
-    expect(itemProblem({ ...base, pc: 0.8 })).toMatch(/pc is below/);
-    expect(itemProblem({ ...base, pc: 0.8, net_cost: 12 })).toBeNull();
-    expect(itemProblem({ ...base, pc: 0.4, net_cost: 12 })).toBe('Price per pc is below the cost of one pc ($0.50)');
-    expect(itemProblem({ ...base, ctn: 20, net_cost: 12 })).toBeNull();
-    expect(itemProblem({ ...base, pc: 0, dzn: 0, ctn: 30, net_cost: 36 })).toMatch(/carton cannot be below/);
+    expect(itemBelowCost({ ...base, pc: 0.8 })[0]).toMatch(/pc is below/);
+    expect(itemBelowCost({ ...base, pc: 0.8, net_cost: 12 })).toEqual([]);
+    expect(itemBelowCost({ ...base, pc: 0.4, net_cost: 12 })).toEqual(['Price per pc is below the cost of one pc ($0.50)']);
+    expect(itemBelowCost({ ...base, ctn: 20, net_cost: 12 })).toEqual([]);
+    expect(itemBelowCost({ ...base, pc: 0, dzn: 0, ctn: 30, net_cost: 36 })[0]).toMatch(/carton is below/);
     expect(itemProblem({ ...base, net_cost: NaN })).toBeNull();   // empty: the gross cost counts
     expect(itemProblem({ ...base, net_cost: -1 })).toMatch(/net cost cannot be negative/);
     const set = { ...base, is_bundle: true, set_cost: 10, set_price: 8, pcs: 12, piece: 1 };
-    expect(itemProblem(set)).toMatch(/Set price cannot be below/);
-    expect(itemProblem({ ...set, net_cost: 7 })).toBeNull();
+    expect(itemProblem(set)).toBeNull();
+    expect(itemBelowCost(set)[0]).toMatch(/set is below/);
+    expect(itemBelowCost({ ...set, net_cost: 7 })).toEqual([]);
   });
   it('the cost that counts is the net cost if given, else the gross cost', () => {
     expect(costThatCounts(24, 12)).toBe(12);
@@ -136,16 +140,17 @@ describe('import', () => {
   it('reads an optional net carton cost', () => {
     const rows = [['Name', 'Category', 'Gross carton cost USD', 'Net carton cost USD', 'Pcs per carton', 'Price per pc USD'], ['Net one', 'X', 24, 12, 24, 0.8], ['Gross one', 'X', 24, '', 24, 1.5], ['Bad net', 'X', 24, 'abc', 24, 1.5], ['Under net', 'X', 24, 12, 24, 0.4]];
     const r = impParse(rows, [], []);
-    expect(r.map((x) => x.status)).toEqual(['ok', 'ok', 'bad', 'bad']);
+    expect(r.map((x) => x.status)).toEqual(['ok', 'ok', 'bad', 'ok']);
     expect(r[0].o.net_cost).toBe(12);
     expect(r[1].o.net_cost).toBeNaN();
     expect(r[2].msg).toMatch(/Net carton cost must be a number/);
-    expect(r[3].msg).toMatch(/pc is below/);
+    expect(r[3].below).toMatch(/pc is below/);   // allowed, flagged
   });
   it('updates items already in the catalogue, makes new ones and flags bad rows', () => {
     const rows = [['Name', 'Category', 'Carton cost USD', 'Pcs per carton', 'Price per pc USD', 'Price per carton USD', 'Opening cartons'], ['Shea lotion', 'Skin', 76, 24, 5, 108, 2], ['Cheap', 'X', 100, 10, 5, 90], ['New one', 'X', 10, 10, 2, 15], ['New one', 'X', 10, 10, 2, 15]];
     const r = impParse(rows, ['shea lotion'], []);
-    expect(r.map((x) => x.status)).toEqual(['update', 'bad', 'ok', 'bad']);
+    expect(r.map((x) => x.status)).toEqual(['update', 'ok', 'ok', 'bad']);
+    expect(r[1].below).toMatch(/below the cost/);   // priced below cost: allowed, flagged
     expect([r[0].qty, r[0].msg, r[3].msg]).toEqual([48, 'In the catalogue: details updated, 48 pcs added', 'This name is in the file twice']);
   });
   it('parses numbers written the French way', () => { expect(inum('1,80')).toBe(1.8); expect(inum('$1 500')).toBe(1500); });

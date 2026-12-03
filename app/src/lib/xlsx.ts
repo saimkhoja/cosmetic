@@ -1,5 +1,5 @@
 // Excel (.xlsx) and CSV reading/writing with no outside library, so import works offline.
-import { barcodesOf, itemProblem, MAX_BARCODES, splitBarcodes } from './items';
+import { barcodesOf, itemBelowCost, itemProblem, MAX_BARCODES, splitBarcodes } from './items';
 
 export const IMPCOLS = ['Name', 'Category', 'Gross carton cost USD', 'Net carton cost USD', 'Pcs per carton', 'Cost per pc USD', 'Price per pc USD', 'Price per half dozen USD', 'Price per dozen USD', 'Price per carton USD', 'Opening cartons', 'Opening pcs', 'Reorder at (pcs)', 'SKU', 'Barcode'];
 const IMPKEYS: Record<string, string[]> = {
@@ -125,6 +125,8 @@ export function templateXlsx(): Blob {
 export interface ImportRow {
   /** ok: a new item; update: an item already in the catalogue, whose details the row updates and whose stock it adds to */
   n: number; status: 'ok' | 'update' | 'bad' | 'skip'; msg: string; sku: string; barcode: string; qty: number;
+  /** a selling price below the cost: allowed, flagged in red */
+  below?: string;
   o: { name: string; category: string; carton_cost: number; net_cost: number; per_carton: number; pc: number; half: number; dzn: number; ctn: number; open_cartons: number; open_pcs: number; reorder: number | null };
 }
 /** Turns sheet rows into checked import rows; names, codes and barcodes already in the catalogue are skipped. */
@@ -170,6 +172,7 @@ export function impParse(rows: Cell[][], existingNames: string[], existingSkus: 
     else if (isNaN(o.net_cost) && isNaN(inum(g(r, 'netCost'))) && String(g(r, 'netCost')).trim() !== '') { row.status = 'bad'; row.msg = 'Net carton cost must be a number, or left empty'; }
     else {
       const p = itemProblem({ ...o, is_bundle: false, set_cost: 0, set_price: 0, pcs: 0, piece: 0 });
+      const bc = p ? [] : itemBelowCost({ ...o, is_bundle: false, set_cost: 0, set_price: 0, pcs: 0, piece: 0 }); if (bc.length) row.below = bc.join('; ');
       if (p) { row.status = 'bad'; row.msg = p === 'Enter the cost of one carton' && col.pcCost !== undefined ? 'Enter the cost per pc (or the gross carton cost)' : p; }
       else if (oc < 0 || op < 0 || ro < 0) { row.status = 'bad'; row.msg = 'Stock and reorder cannot be negative'; }
       else if ([oc, op, ro].some((x) => !isNaN(x) && x % 1)) { row.status = 'bad'; row.msg = 'Stock and reorder must be whole numbers'; }

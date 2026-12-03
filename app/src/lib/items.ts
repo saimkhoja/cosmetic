@@ -18,7 +18,6 @@ export function itemProblem(o: ItemInput): string | null {
   if (hasNet(o.net_cost) && o.net_cost < 0) return 'The net cost cannot be negative';
   if (o.is_bundle) {
     if (!(o.set_cost >= 0) || !(o.set_price > 0)) return 'Enter the cost and selling price of one set';
-    if (o.set_price < costThatCounts(o.set_cost, o.net_cost)) return 'Set price cannot be below its cost';
     if (!(o.pcs > 1) || o.pcs % 1 || !(o.piece > 0)) return 'For a mixed set, enter the pieces per set and the last price for one piece';
     return null;
   }
@@ -28,14 +27,28 @@ export function itemProblem(o: ItemInput): string | null {
   const pc = o.pc || (o.per_carton === 1 ? o.ctn || 0 : 0);
   if (pc < 0 || (o.dzn || 0) < 0 || (o.half || 0) < 0 || (o.ctn || 0) < 0) return 'Prices cannot be negative';
   // a carton of 12 (or 6) is the dozen (or half dozen): that price is the carton price, as on the server
-  const eff = costThatCounts(o.carton_cost, o.net_cost), cpc = eff / o.per_carton, dzn = o.per_carton === 12 ? 0 : o.dzn || 0, half = o.per_carton === 6 ? 0 : o.half || 0;
+  const dzn = o.per_carton === 12 ? 0 : o.dzn || 0, half = o.per_carton === 6 ? 0 : o.half || 0;
   const ctn = o.per_carton === 1 ? 0 : o.ctn || (o.per_carton === 12 ? o.dzn || 0 : o.per_carton === 6 ? o.half || 0 : 0);
   if (!pc && !half && !dzn && !ctn) return 'Enter at least one selling price: per pc, half dozen, dozen or carton';
-  if (pc > 0 && pc < cpc - 1e-9) return `Price per pc is below the cost of one pc (${fUSD(cpc)})`;
-  if (half > 0 && half < cpc * 6 - 1e-9) return `Price per half dozen is below the cost of 6 pcs (${fUSD(cpc * 6)})`;
-  if (dzn > 0 && dzn < cpc * 12 - 1e-9) return `Price per dozen is below the cost of 12 pcs (${fUSD(cpc * 12)})`;
-  if (ctn > 0 && ctn < eff) return 'Price per carton cannot be below the carton cost';
   return null;
+}
+/** Selling prices set below the cost: allowed (an item can be sold at a loss), but flagged in red. One line each. */
+export function itemBelowCost(o: ItemInput): string[] {
+  const out: string[] = [];
+  if (o.is_bundle) {
+    const c = costThatCounts(o.set_cost, o.net_cost);
+    if (o.set_price > 0 && c >= 0 && o.set_price < c - 1e-9) out.push(`Price per set is below the cost of one set (${fUSD(c)})`);
+    return out;
+  }
+  if (!(o.carton_cost >= 0) || !(o.per_carton >= 1)) return out;
+  const pc = o.pc || (o.per_carton === 1 ? o.ctn || 0 : 0);
+  const eff = costThatCounts(o.carton_cost, o.net_cost), cpc = eff / o.per_carton, dzn = o.per_carton === 12 ? 0 : o.dzn || 0, half = o.per_carton === 6 ? 0 : o.half || 0;
+  const ctn = o.per_carton === 1 ? 0 : o.ctn || (o.per_carton === 12 ? o.dzn || 0 : o.per_carton === 6 ? o.half || 0 : 0);
+  if (pc > 0 && pc < cpc - 1e-9) out.push(`Price per pc is below the cost of one pc (${fUSD(cpc)})`);
+  if (half > 0 && half < cpc * 6 - 1e-9) out.push(`Price per half dozen is below the cost of 6 pcs (${fUSD(cpc * 6)})`);
+  if (dzn > 0 && dzn < cpc * 12 - 1e-9) out.push(`Price per dozen is below the cost of 12 pcs (${fUSD(cpc * 12)})`);
+  if (ctn > 0 && ctn < eff - 1e-9) out.push(`Price per carton is below the carton cost (${fUSD(eff)})`);
+  return out;
 }
 const CATICON: Record<string, string> = { all: 'grid', skin: 'lotion', hair: 'comb', make: 'lipstick', lip: 'lipstick', frag: 'perfume', perf: 'perfume', bath: 'soap', soap: 'soap', body: 'soap', acc: 'mirror', brush: 'mirror', school: 'doc', station: 'doc', gift: 'gift' };
 /** Icon for a category the Admin named: matched on the first word. */
