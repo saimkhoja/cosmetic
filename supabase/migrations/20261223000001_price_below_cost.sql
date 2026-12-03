@@ -1,12 +1,12 @@
 -- QuickSales: a selling price may be set below the cost.
 -- The item form, the Excel import and Add stock to shops refused a price below the cost of the unit. Now it is allowed
 -- (an item can be sold at a loss, a clearance or a promotion), and the app flags it in red so it is never set by mistake.
--- Already running QuickSales? Run this file once, after 20261221000001_arrivals_corrected.sql. It changes no data.
+-- Already running QuickSales? Run this file once, after 20261222000001_invoice_pages.sql. It changes no data.
 
 -- stop at once if the update before this one was not run
 do $$ begin
-  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'stock_arrivals' and column_name = 'corrected_at') then
-    raise exception 'Run supabase/migrations/20261221000001_arrivals_corrected.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
+  if not exists (select 1 from pg_proc where proname = 'invoice_totals') then
+    raise exception 'Run supabase/migrations/20261222000001_invoice_pages.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
   end if;
 end $$;
 

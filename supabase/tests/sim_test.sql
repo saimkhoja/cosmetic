@@ -240,7 +240,21 @@ select t.ok((t.get('rep')::jsonb->'top'->0->>'name') is not null, 'best sellers 
 select t.ok((t.get('rep')::jsonb->'invoices'->0->>'customer') in ('Walk-in', 'Mama Nzuzi'), 'report lists the customer');
 select t.ok((t.get('rep')::jsonb->'profit_usd') = 'null'::jsonb, 'shop admin does not get profit (cost) figures');
 select public.record_reprint(t.get('inv1')::uuid);
+-- the Invoices tab: one page at a time, with the totals of the whole period
+select t.ok((public.invoice_totals(t.get('gom')::uuid)->>'n')::int = 2 and (public.invoice_totals(t.get('gom')::uuid)->>'edited')::int = 1
+  and (public.invoice_totals(t.get('gom')::uuid)->>'total')::bigint = (select sum(total) from invoices),
+  'the invoice totals count the shop''s invoices, what they come to, and those edited');
+select t.ok((public.invoice_totals(t.get('gom')::uuid, now() - interval '1 day', now() + interval '1 day', (select no from invoices where id = t.get('inv1')::uuid))->>'n')::int = 1
+  and (public.invoice_totals(t.get('gom')::uuid, now() + interval '1 day', null, '')->>'n')::int = 0,
+  'the totals follow the period and the search');
 reset role;
+-- only today's invoices can be edited
+update invoices set t = t - interval '2 days' where id = t.get('inv2')::uuid;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.edit_invoice('%s', '[{"line_no":1,"qty":1}]', 0, 'Too late now')$$, t.get('inv2')), 'only today''s cash sales can be edited', 'a cash sale of an earlier day cannot be edited');
+reset role;
+update invoices set t = t + interval '2 days' where id = t.get('inv2')::uuid;
 
 -- ===== another shop's admin =====
 set role authenticated;
@@ -1682,7 +1696,16 @@ select t.ok(t.logged('Invoice GOM-T2-000903 for Papa Jean, on credit at 2850, du
 select t.ok((select jsonb_array_length(x->'lines') = 5 and (x->>'closing')::numeric = 8 and x->>'currency' = 'USD' and jsonb_array_length(x->'promos') = 1
   from public.vendeur_statement(t.get('v1')::uuid, current_date - 30, current_date) x), 'the statement lists the opening balance, the goods and the payment; the promo apart');
 -- the Shop Admin corrects goods on credit: the vendeur owes the new total, still nothing is cash
+-- (a credit sale can still be edited on a later day: only cash sales are limited to their day)
+reset role;
+update invoices set t = t - interval '2 days' where id = t.get('cinv2')::uuid;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
 select public.edit_invoice(t.get('cinv2')::uuid, '[{"line_no":1,"qty":1}]', 0, 'Vendeur took one back');
+reset role;
+update invoices set t = t + interval '2 days' where id = t.get('cinv2')::uuid;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
 select t.ok((select tendered = 0 and change = 0 and total = 5700 from invoices where id = t.get('cinv2')::uuid) and (t.vstate('Papa Jean')->>'balance')::numeric = 6,
   'a corrected invoice on credit changes what the vendeur owes');
 select public.delete_invoice(t.get('cinv3')::uuid, 'entered twice');
