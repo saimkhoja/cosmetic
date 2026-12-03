@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { useCategories, useCosts, useProducts, useRanks, useRefresh, useSettings, useStock } from '../data/queries';
 import { rpc } from '../lib/supabase';
 import { ctnTxt, hotSet, hotSort, marginPct, pcValue, unitLabel, unitsOf } from '../lib/units';
-import { barcodesOf, costThatCounts, searchTexts, hasNet, itemProblem, MAX_BARCODES, MONTHS, type ItemInput } from '../lib/items';
+import { barcodesOf, costThatCounts, searchTexts, hasNet, itemBelowCost, itemProblem, MAX_BARCODES, MONTHS, type ItemInput } from '../lib/items';
 import { ReceiveGoodsModal, useNoStore } from './Stores';
 import { bookRate, fCDF, fUSD, roundedBy, toCDF } from '../lib/format';
 import { Dual, Empty, Head, Modal, Note, num, Rounded, useAction, useToast } from '../components/ui';
@@ -115,7 +115,9 @@ function ItemModal({ p, cost, rate, barcodes, onClose, onCats }: { p: Product | 
     set_cost: num(f.set_cost), set_price: num(f.set_price), pcs: num(f.pcs), piece: num(f.piece), net_cost: num(f.net) };
   // the cost that counts, of one carton or one set: the net cost if given, else the gross cost
   const ctnCost = costThatCounts(o.carton_cost, o.net_cost), setCost = costThatCounts(o.set_cost, o.net_cost);
-  const problem0 = itemProblem(o), problem = problem0 === 'Enter the cost of one carton' ? 'Enter the cost per pc (or of one carton)' : problem0, below = !!problem && /below/.test(problem);
+  const problem0 = itemProblem(o), problem = problem0 === 'Enter the cost of one carton' ? 'Enter the cost per pc (or of one carton)' : problem0;
+  // a selling price below the cost is allowed (sold at a loss), flagged in red
+  const belowList = problem ? [] : itemBelowCost(o), below = belowList.length > 0;
   const row = (u: string, price: number, c: number) => (price > 0 ? <tr key={u}><td><b>{u}</b></td><td className="r nw"><b>{fCDF(toCDF(price, rate))}</b><Rounded by={roundedBy(price, rate)} /></td><td className="r">{fUSD(price)}</td><td className="r">{c >= 0 ? fUSD(c) : '-'}</td><td className="r">{c >= 0 ? <span className={`chip ${price < c ? 'bad' : 'ok'}`}>{marginPct(price, c) ?? '-'}{c > 0 ? '%' : ''}</span> : null}</td></tr> : null);
   const cpc = ctnCost >= 0 && o.per_carton >= 1 ? ctnCost / o.per_carton : -1;
   const rows = o.is_bundle ? [row('1 set', o.set_price, setCost), row('1 piece', o.piece, setCost >= 0 && o.pcs > 1 ? setCost / o.pcs : -1)]
@@ -167,8 +169,8 @@ function ItemModal({ p, cost, rate, barcodes, onClose, onCats }: { p: Product | 
           <div className="field"><label>Last price for one piece (USD)</label><input id="ippu" className="input" type="number" min="0" step="0.01" value={f.piece} onChange={set('piece')} /></div></div>
         <Note i="gift">The shop can sell the whole set, or one piece at the last price you set here. Only you can change this price.</Note>
       </>}
-      <div id="iprev" className={`note ${below ? 'warn' : ''}`}><Icon n={below ? 'alert' : 'lock'} /><div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ marginBottom: 6 }}>Shops sell at these prices, locked. 1 USD = {fCDF(rate)}.{below ? <b> {problem}.</b> : null}</div>
+      <div id="iprev" className={`note ${below ? 'bad' : ''}`}><Icon n={below ? 'alert' : 'lock'} /><div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ marginBottom: 6 }}>Shops sell at these prices, locked. 1 USD = {fCDF(rate)}.{below ? <><br /><b id="ibelow">Selling below cost: {belowList.join('; ')}. It can still be saved: the item is sold at a loss.</b></> : null}</div>
         {rows.some(Boolean) ? <div className="tw"><table className="t" style={{ fontSize: 13.5 }}><thead><tr><th>Unit</th><th className="r">Shop price</th><th className="r">USD</th><th className="r">Cost</th><th className="r" title="Mark-up on cost: cost + margin % = selling price">Margin on cost</th></tr></thead><tbody>{rows}</tbody></table></div> : 'Enter prices to see the shop price in Francs.'}
       </div></div>
       {p ? <Note i="box">Currently {p.wh_qty} {p.stock_unit} in the store{ctnTxt(p, p.wh_qty) ? `, ${ctnTxt(p, p.wh_qty)}` : ''}. New stock comes in through <b>Receive from supplier</b>; a counting error is corrected with the stock count button.</Note>
@@ -237,12 +239,13 @@ function ImportModal({ products, rate, onClose }: { products: Product[]; rate: n
       </div>
       {reading ? <Empty i="refresh" t={`Reading ${file}`} /> : null}
       {rowsIn.length ? <>
-        <div className="toolbar"><span className="chip ok"><Icon n="check" /> {fresh.length} new</span>{upd.length ? <span className="chip"><Icon n="refresh" /> {upd.length} to update</span> : null}{bad.length ? <span className="chip bad"><Icon n="alert" /> {bad.length} with errors</span> : null}{skip.length ? <span className="chip warn">{skip.length} skipped, already in the catalogue</span> : null}</div>
+        <div className="toolbar"><span className="chip ok"><Icon n="check" /> {fresh.length} new</span>{upd.length ? <span className="chip"><Icon n="refresh" /> {upd.length} to update</span> : null}{bad.length ? <span className="chip bad"><Icon n="alert" /> {bad.length} with errors</span> : null}{ok.some((r) => r.below) ? <span className="chip bad" title="Allowed: these items are sold at a loss">{ok.filter((r) => r.below).length} priced below cost</span> : null}{skip.length ? <span className="chip warn">{skip.length} skipped, already in the catalogue</span> : null}</div>
         <div className="tw" style={{ maxHeight: '44vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}><table className="t" style={{ fontSize: 13.5 }}><thead><tr><th>Row</th><th>Item</th><th>Carton</th><th className="r">Per pc</th><th className="r">Half dozen</th><th className="r">Per dozen</th><th className="r">Per carton</th><th className="r">Opening</th><th>Status</th></tr></thead><tbody>
           {rowsIn.slice(0, 500).map((r) => <tr key={r.n}><td className="code">{r.n}</td><td><b>{r.o.name || '(no name)'}</b><div className="code">{r.o.category}{r.sku ? ' · ' + r.sku : ''}{r.barcode ? ' · ' + r.barcode.split(';').join(', ') : ''}</div></td>
             <td className="nw">{isNaN(r.o.carton_cost) ? '-' : fUSD(r.o.carton_cost)}{hasNet(r.o.net_cost) ? <div className="code">net {fUSD(r.o.net_cost)}</div> : null}<div className="code">{isNaN(r.o.per_carton) ? '-' : r.o.per_carton} pcs{r.o.per_carton > 0 && r.o.carton_cost > 0 ? `, ${fUSD(r.o.carton_cost / r.o.per_carton)} a pc` : ''}</div></td>
             <td className="r nw">{fp(r.o.pc)}</td><td className="r nw">{r.o.per_carton === 6 ? <span className="code">= carton</span> : fp(r.o.half)}</td><td className="r nw">{r.o.per_carton === 12 ? <span className="code">= carton</span> : fp(r.o.dzn)}</td><td className="r nw">{fp(r.o.ctn)}</td><td className="r nw">{r.status === 'ok' ? r.qty + ' pcs' : ''}</td>
-            <td>{r.status === 'ok' ? <span className="chip ok">New item</span> : r.status === 'update' ? <span className="chip">{r.msg}</span> : <span className={`chip ${r.status === 'skip' ? 'warn' : 'bad'}`}>{r.msg}</span>}</td></tr>)}
+            <td>{r.status === 'ok' ? <span className="chip ok">New item</span> : r.status === 'update' ? <span className="chip">{r.msg}</span> : <span className={`chip ${r.status === 'skip' ? 'warn' : 'bad'}`}>{r.msg}</span>}
+              {r.below && r.status !== 'bad' ? <div><span className="chip bad" title={r.below}><Icon n="alert" /> Below cost</span><div className="code" style={{ color: 'var(--bad)' }}>{r.below}</div></div> : null}</td></tr>)}
         </tbody></table></div>
         {bad.length ? <Note i="alert" warn style={{ marginTop: 12 }}>Rows with errors are left out; the others are imported. Fix those rows in Excel and choose the file again: items already in the catalogue are then updated, not made twice.</Note> : null}
       </> : null}

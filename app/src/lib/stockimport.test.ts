@@ -22,8 +22,8 @@ describe('adding stock from the item template', () => {
   it('flags new rows with errors, archived items and rows with nothing to add', () => {
     const r = impStock([IMPCOLS, row('Cheap', 'Face', 24, '', 12, 1), row('Soap', '', '', '', '', '', '', '', '', 1, 0, '', 'SK-3'), row('Shea body lotion 400 ml', '', '', '', '', '', '', '', '', 0, 0),
       row('Twice', 'Face', 12, '', 12, 2), row('Twice', 'Face', 12, '', 12, 2)], known);
-    expect(r.map((x) => x.kind)).toEqual(['bad', 'bad', 'none', 'new', 'bad']);
-    expect(r[0].msg).toMatch(/below the cost/);
+    expect(r.map((x) => x.kind)).toEqual(['new', 'bad', 'none', 'new', 'bad']);
+    expect(r[0].row.below).toMatch(/below the cost/);   // priced below cost: allowed, flagged
     expect(r[1].msg).toMatch(/archived/);
     expect(r[4].msg).toMatch(/twice/);
   });

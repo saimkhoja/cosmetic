@@ -26,6 +26,9 @@ create function t.as(u uuid) returns void language sql as $$
   select set_config('request.jwt.claim.sub', coalesce(u::text,''), false),
          set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, false);
 $$;
+-- an item's fields as the item form saves them (prices checked), without saving anything
+create function t.pf(p jsonb) returns jsonb language sql security definer set search_path = public as $$ select app.product_fields(p) $$;
+grant execute on function t.pf(jsonb) to authenticated;
 create table t.v (k text primary key, v text);
 grant all on t.v to anon, authenticated, service_role;
 create function t.put(k text, v text) returns void language sql as $$ insert into t.v values (k, v) on conflict (k) do update set v = excluded.v $$;
@@ -87,17 +90,17 @@ select t.put('lotion', public.save_product('{"name":"Test lotion","category":"Sk
 select t.ok((select wh_qty from products where id = t.get('lotion')::uuid) = 51, 'opening stock 2 cartons + 3 pcs = 51 pcs');
 select t.ok((select cost_usd from product_costs where product_id = t.get('lotion')::uuid) = 1, 'cost per pc = carton cost / pcs');
 select t.ok((select count(*) from shop_stock where product_id = t.get('lotion')::uuid) = 2, 'new item is listed in every shop at 0');
-select t.fails($$select public.save_product('{"name":"Bad","category":"X","carton_cost":24,"per_carton":24,"pc":0.5,"ctn":30}')$$, 'below the cost of one pc', 'price below cost is refused');
+select t.ok((t.pf('{"name":"Below","category":"Skin care","carton_cost":24,"per_carton":24,"pc":0.5,"ctn":30}')->>'price_usd')::numeric = 0.5, 'a price below cost is allowed (the app flags it)');
 select t.fails($$select public.save_product('{"name":"test LOTION","category":"X","carton_cost":24,"per_carton":24,"pc":2,"ctn":30}')$$, 'already exists', 'duplicate name refused (any case)');
 select t.put('brush', public.save_product('{"name":"Brush set","category":"Accessories","is_bundle":true,"set_cost":6,"set_price":14,"pcs":12,"piece":1.8,"qty_loose":10}')::text);
 select public.save_product(jsonb_build_object('id', t.get('lotion'), 'name','Test lotion','category','Skin care','carton_cost',24,'per_carton',24,'pc',1.6,'dzn',16,'ctn',30,'reorder',20));
 select t.ok(exists (select 1 from audit_log where action like 'Prices changed for Test lotion%'), 'price change is logged');
-select t.fails(format($$select public.save_product('{"id":"%s","name":"Test lotion","category":"Skin care","carton_cost":24,"per_carton":24,"pc":1.6,"half":5,"dzn":16,"ctn":30}')$$, t.get('lotion')), 'half dozen is below', 'half dozen price below the cost of 6 pcs is refused');
+select t.ok((t.pf('{"name":"Below half","category":"Skin care","carton_cost":24,"per_carton":24,"pc":1.6,"half":5,"dzn":16,"ctn":30}')->>'half_dozen_usd')::numeric = 5, 'a half dozen price below the cost of 6 pcs is allowed');
 select public.save_product(jsonb_build_object('id', t.get('lotion'), 'name','Test lotion','category','Skin care','carton_cost',24,'per_carton',24,'pc',1.6,'half',8.5,'dzn',16,'ctn',30,'reorder',20,'qty_loose',99));
 select t.ok((select half_dozen_usd from products where id = t.get('lotion')::uuid) = 8.5 and (select wh_qty from products where id = t.get('lotion')::uuid) = 51, 'half dozen price saved; editing an item does not add stock');
 select t.put('soap', public.save_product('{"name":"Soap","category":"Skin care","carton_cost":48,"per_carton":48,"pc":1.5,"dzn":13}')::text);
 select t.ok((select carton_usd from products where id = t.get('soap')::uuid) = 0, 'carton price is optional');
-select t.fails($$select public.save_product('{"name":"Soap 2","category":"Skin care","carton_cost":48,"per_carton":48,"pc":1.5,"ctn":40}')$$, 'below the carton cost', 'a carton price, when given, cannot be below the carton cost');
+select t.ok((t.pf('{"name":"Soap 2","category":"Skin care","carton_cost":48,"per_carton":48,"pc":1.5,"ctn":40}')->>'carton_usd')::numeric = 40, 'a carton price below the carton cost is allowed');
 -- supplier with credit terms, opening balance owed and the items it supplies
 select t.put('sup', public.save_supplier(jsonb_build_object('name','Beauty Import SARL','phone','+243 810 000 000','credit_days',30,
   'opening_amount',100,'opening_side','Cr','items',jsonb_build_array(t.get('lotion'))))::text);
@@ -109,7 +112,7 @@ select t.ok((public.import_products('[{"row":2,"name":"Aloe gel","category":"Ski
   'import adds new rows');
 select t.ok((select wh_qty from products where name='Aloe gel') = 120 and (select reorder from products where name='Aloe gel') = 24, 'import opening stock and default reorder');
 select t.ok(exists (select 1 from categories where name = 'Hair care'), 'import creates a category it does not know');
-select t.fails($$select public.import_products('[{"row":2,"name":"Fine","category":"X","carton_cost":10,"per_carton":10,"pc":2,"ctn":15},{"row":3,"name":"Cheap","category":"X","carton_cost":100,"per_carton":10,"pc":5,"ctn":90}]')$$,
+select t.fails($$select public.import_products('[{"row":2,"name":"Fine","category":"X","carton_cost":10,"per_carton":10,"pc":2,"ctn":15},{"row":3,"name":"Cheap","category":"X","carton_cost":100,"per_carton":0,"pc":5,"ctn":90}]')$$,
   'Nothing was imported', 'an invalid row stops the whole import');
 select t.ok(not exists (select 1 from products where name = 'Fine'), 'nothing from the failed import was saved');
 select t.fails($$update public.products set price_usd = 1$$, 'permission denied', 'admin cannot write tables directly either');
@@ -1529,7 +1532,7 @@ select t.ok((select carton_cost_usd || ':' || net_cost_usd || ':' || cost_usd fr
   'gross and net cost are both kept; the cost per pc is the net cost / pcs');
 select t.ok((select l.amount from voucher_lines l join vouchers v on v.id = l.voucher_id where v.type = 'opening' and v.narration like '%Net soap%' and l.side = 'Dr') = 12,
   'opening stock is booked at the net cost (24 pcs x 0.50)');
-select t.fails($$select public.save_product('{"name":"Net soap 2","category":"Skin care","carton_cost":24,"net_cost":12,"per_carton":24,"pc":0.4}')$$, 'below the cost of one pc ($0.50)', 'prices are checked against the net cost');
+select t.ok((t.pf('{"name":"Net soap 2","category":"Skin care","carton_cost":24,"net_cost":12,"per_carton":24,"pc":0.4}')->>'cost_usd')::numeric = 0.5, 'a price below the net cost is allowed; the cost that counts is the net one');
 select t.fails($$select public.save_product('{"name":"Net soap 2","category":"Skin care","carton_cost":24,"net_cost":-1,"per_carton":24,"pc":2}')$$, 'net cost cannot be negative', 'a negative net cost is refused');
 select t.fails($$select public.save_product('{"name":"Net soap 2","category":"Skin care","carton_cost":24,"net_cost":"abc","per_carton":24,"pc":2}')$$, 'valid net cost', 'a net cost that is not a number is refused');
 select t.put('gross1', public.save_product('{"name":"Gross soap","category":"Skin care","carton_cost":24,"net_cost":"","per_carton":24,"pc":1.5}')::text);
@@ -1986,8 +1989,8 @@ select t.put('sin_gom0', (select qty::text from shop_stock where shop_id = t.get
 select t.put('sin_lim0', (select coalesce((select qty from shop_stock where shop_id = t.get('lim')::uuid and product_id = t.get('cgel')::uuid), 0)::text));
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
-select t.fails(format($$select public.stock_in_shops(array['%s']::uuid[], '[]', '[{"row":2,"name":"Import mask","category":"Face","carton_cost":24,"per_carton":12,"pc":1,"open_cartons":1}]')$$, t.get('gom')),
-  'Nothing was added', 'a new item priced below its cost stops the whole import');
+select t.fails(format($$select public.stock_in_shops(array['%s']::uuid[], '[]', '[{"row":2,"name":"Import mask","category":"Face","carton_cost":24,"per_carton":0,"pc":1,"open_cartons":1}]')$$, t.get('gom')),
+  'Nothing was added', 'a new item with an error stops the whole import');
 select t.ok(not exists (select 1 from products where name = 'Import mask') and not exists (select 1 from categories where name = 'Face'), 'nothing of the failed import was saved');
 select t.fails(format($$select public.stock_in_shops(array['%s']::uuid[], '[]', '[{"row":2,"name":"credit GEL","category":"Skin care","carton_cost":24,"per_carton":24,"pc":2,"open_pcs":1}]')$$, t.get('gom')),
   'already exists', 'a row for an item already in the catalogue cannot make it again');
