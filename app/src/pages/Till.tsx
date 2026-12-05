@@ -57,11 +57,18 @@ const changedFrom = (o: SaleOrder, lines: Priced[], disc: number) => {
 
 /** Loads the shop's catalogue from the server and keeps it on the device for offline selling. A big catalogue is
  *  downloaded again only when an item changed (or was added, turned off or deleted), and at least every 30 minutes; the
- *  stock, prices' rate and Settings are fresh every time. Pages come four at a time. */
+ *  stock, prices' rate and Settings are fresh every time. Pages come four at a time.
+ *  Which catalogue it is: the catalogue version, raised with every change to the items (migration 73); a database without
+ *  it yet: how many items and the newest change. */
+export async function catalogVersion(): Promise<string> {
+  const cv = await supabase.from('catalog_version').select('v').eq('id', 1).maybeSingle();
+  if (!cv.error && cv.data) return 'v' + String((cv.data as { v: number }).v);
+  const ver = await supabase.from('products').select('updated_at', { count: 'exact' }).eq('active', true).order('updated_at', { ascending: false }).limit(1);
+  return `${ver.count ?? ''}|${rows<{ updated_at: string }>(ver)[0]?.updated_at ?? ''}`;
+}
 export async function refreshSnapshot(shopId: string): Promise<Snapshot> {
   const prev = await getSnapshot(shopId).catch(() => undefined);
-  const ver = await supabase.from('products').select('updated_at', { count: 'exact' }).eq('active', true).order('updated_at', { ascending: false }).limit(1);
-  const pv = `${ver.count ?? ''}|${rows<{ updated_at: string }>(ver)[0]?.updated_at ?? ''}`;
+  const pv = await catalogVersion();
   const keep = !!prev && prev.pv === pv && prev.products.length > 0 && Date.now() - (prev.full_at ?? 0) < 30 * 60_000;
   const [st, sh, pr, cats, ranks, stockRows] = await Promise.all([
     supabase.from('settings').select('*'), supabase.from('shops').select('*').eq('id', shopId),
@@ -142,13 +149,19 @@ export default function Till() {
     void load(); startSync(); loadOutbox();
     const fresh = () => { if (navigator.onLine) void refreshSnapshot(shopId).then(setSnap).catch(() => {}); };
     const t = setInterval(fresh, 120000);
+    // a change to the items (a new price…) is heard at once and the items come again within seconds; each till waits a
+    // moment of its own so they do not all download at the same instant, and a burst of changes downloads once
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const live = supabase.channel('catalog-' + shopId)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'catalog_version' }, () => { clearTimeout(soon); soon = setTimeout(fresh, 1000 + Math.random() * 2000); })
+      .subscribe();
     // back on the till's tab: prices and Settings (the invoice message too) as they are now
     const seen = () => { if (document.visibilityState === 'visible') fresh(); };
     document.addEventListener('visibilitychange', seen);
     const on = () => void load();
     const upd = () => { loadOutbox(); void orders.refetch(); };
     addEventListener('online', on); addEventListener('sim-outbox', upd);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', seen); removeEventListener('online', on); removeEventListener('sim-outbox', upd); };
+    return () => { clearInterval(t); clearTimeout(soon); void supabase.removeChannel(live); document.removeEventListener('visibilitychange', seen); removeEventListener('online', on); removeEventListener('sim-outbox', upd); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load, loadOutbox, shopId]);
   // switches from Settings: walk-in sales without a name, and barcode scanning
