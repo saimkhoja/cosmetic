@@ -566,7 +566,7 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
 reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000d');
@@ -585,11 +585,11 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings)));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb,
   'saving settings without the switches leaves them as they were, so an older app cannot turn one off');
 -- sending a switch as off does turn it off
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":false,"barcode":false}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb,
   'and sending it as off does turn it off');
 reset role;
 
@@ -2393,7 +2393,8 @@ select t.fails($$select public.import_products('[{"row":2,"name":"Upd item","cat
   'more than one row', 'an item on two rows of one file is refused');
 -- a row that leaves the cost, prices, pcs per carton and category empty: the item keeps them, and only gets its stock
 select t.put('keepc', (select count(*)::text from audit_log));
-select t.ok((public.import_products('[{"row":2,"name":"Upd item","category":null,"carton_cost":null,"net_cost":null,"per_carton":null,"pc":null,"half":null,"dzn":null,"ctn":null,"keep":["category","per_carton","carton_cost","net_cost","pc","half","dzn","ctn"],"open_cartons":1,"open_pcs":2}]')->>'stock')::int = 26
+select t.put('keepr', public.import_products('[{"row":2,"name":"Upd item","category":null,"carton_cost":null,"net_cost":null,"per_carton":null,"pc":null,"half":null,"dzn":null,"ctn":null,"keep":["category","per_carton","carton_cost","net_cost","pc","half","dzn","ctn"],"open_cartons":1,"open_pcs":2}]')::text);
+select t.ok((t.get('keepr')::jsonb->>'stock')::int = 26
   and (select p.category = 'Hair care' and p.per_carton = 24 and p.price_usd = 2.5 and p.carton_usd = 55 and p.wh_qty = 24 + 51 + 26 and c.cost_usd = 2 and c.carton_cost_usd = 48
        from products p join product_costs c on c.product_id = p.id where lower(p.name) = 'upd item'),
   'an empty cost, price, pcs per carton or category keeps what the item has; the cartons are counted with its own pcs per carton');
@@ -2501,6 +2502,35 @@ select t.ok(t.get('rgs') = 'settled'
        from public.promo_report_range(current_date - 30, current_date) x),
   'settling a period closes its open promo items; they still count as given out, and the settled report lists its dates');
 select t.fails($$select public.close_promo_range(current_date - 30, current_date, 'settle')$$, 'no open promo items', 'nothing left to settle in those dates');
+reset role;
+
+-- ===== a new selling price per pc typed while receiving goods =====
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('pr0', (select price_usd from products where id = t.get('argan')::uuid)::text);
+select t.fails(format($$select public.receive_goods('{"supplier_id":"%s","lines":[{"product_id":"%s","qty":1}],"prices":[{"product_id":"%s","price":9}]}')$$, t.get('sup'), t.get('argan'), t.get('argan')),
+  'turned off', 'with the switch off a new price is refused (and nothing is received)');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'book_rate', (select book_rate from settings), 'vat', (select vat from settings),
+  'company', (select company from settings), 'features', jsonb_build_object('price_on_receive', true)));
+select t.ok((select (features->>'price_on_receive')::boolean from settings), 'the Admin turns on new prices at goods in');
+select t.fails(format($$select public.receive_goods('{"supplier_id":"%s","lines":[{"product_id":"%s","qty":1}],"prices":[{"product_id":"%s","price":9}]}')$$, t.get('sup'), t.get('argan'), t.get('lotion')),
+  'only for an item received', 'a new price only for an item on the receipt');
+select t.fails(format($$select public.receive_goods('{"supplier_id":"%s","lines":[{"product_id":"%s","qty":1}],"prices":[{"product_id":"%s","price":0}]}')$$, t.get('sup'), t.get('argan'), t.get('argan')),
+  'above 0', 'a new price must be above 0');
+select t.put('wh0', (select wh_qty from products where id = t.get('argan')::uuid)::text);
+select t.put('cost0', (select cost_usd from product_costs where product_id = t.get('argan')::uuid)::text);
+select public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('argan'), 'qty', 2)),
+  'prices', jsonb_build_array(jsonb_build_object('product_id', t.get('argan'), 'price', 9.25))));
+select t.ok((select price_usd from products where id = t.get('argan')::uuid) = 9.25
+  and (select wh_qty from products where id = t.get('argan')::uuid) = t.get('wh0')::int + 2
+  and (select cost_usd from product_costs where product_id = t.get('argan')::uuid) = t.get('cost0')::numeric
+  and exists (select 1 from audit_log where action like 'Prices changed for % at GRN-%'),
+  'the new price per pc is saved with the goods; the cost stays as it was');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'book_rate', (select book_rate from settings), 'vat', (select vat from settings),
+  'company', (select company from settings), 'features', jsonb_build_object('price_on_receive', false)));
+select t.as('00000000-0000-0000-0000-00000000000b');
+select t.fails(format($$select public.receive_goods('{"supplier_id":"%s","lines":[{"product_id":"%s","qty":1}],"prices":[{"product_id":"%s","price":9}]}')$$, t.get('sup'), t.get('argan'), t.get('argan')),
+  'turned off', 'the warehouse cannot send new prices');
 reset role;
 
 \echo ALL TESTS PASSED

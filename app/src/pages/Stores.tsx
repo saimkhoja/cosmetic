@@ -60,19 +60,33 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const up = (p: Product) => { const v = price[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
   const amountOf = (p: Product) => { const u = up(p); return u === null || isNaN(u) ? null : Math.round(u * nOf(p) * 100) / 100; };
   const pricedN = chosen.filter((p) => up(p) !== null).length, billTotal = Math.round(sum(chosen, (p) => amountOf(p) ?? 0) * 100) / 100;
+  // with "Update selling prices when goods are received" on, the Admin may type a new selling price per pc on a line: it
+  // becomes the item's price when the goods are saved (an empty box keeps the price it has)
+  const sellOn = profile?.role === 'admin' && !!settings.data?.features?.price_on_receive, [sell, setSell] = useState<Record<string, string>>({});
+  const newSell = (p: Product) => { const v = sell[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
+  const sellCols = sellOn ? [
+    { th: 'New price per pc (USD)', td: (p: Product) => (p.is_bundle ? <span className="code">-</span> : <input className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={sell[p.id] ?? ''}
+        placeholder={Number(p.price_usd).toFixed(2)} onChange={(e) => setSell((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`New price per pc ${p.name}`} title={`Now ${fUSD(Number(p.price_usd))} per ${p.stock_unit}. Empty: kept`} />) },
+  ] : [];
+  const sellN = chosen.filter((p) => newSell(p) !== null && !p.is_bundle).length;
   const priceCols = isAdmin ? [
     { th: 'Unit price (USD)', td: (p: Product) => <input className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={price[p.id] ?? ''}
         placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}`} /> },
     { th: 'Amount', td: (p: Product) => { const v = amountOf(p); return nOf(p) && v !== null ? <b className="nw">{fUSD(v)}</b> : <span className="code">-</span>; } },
   ] : [];
+  const afterCols = [...sellCols, ...priceCols];
+  const pricesTxt = sellN ? `; new selling price for ${sellN} item${sellN === 1 ? '' : 's'}` : '';
   const save = () => a.run(async () => {
     if (!sup) throw new Error('Choose the supplier first');
     if (noStore && !sid) throw new Error('Choose the shop the goods go into');
     if (!chosen.length) throw new Error(promoChosen.length ? 'Promo items come with goods on the bill: enter the quantity of at least one item received' : 'Enter a quantity for at least one item');
     if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without), or leave all prices empty to enter the bill later`);
     if (pricedN && chosen.some((p) => (up(p) ?? 0) < 0 || isNaN(up(p) ?? 0))) throw new Error('A unit price cannot be negative');
+    const bad = chosen.find((p) => !p.is_bundle && newSell(p) !== null && !((newSell(p) ?? 0) > 0));
+    if (bad) throw new Error(`The new price of ${bad.name} must be a number above 0, or left empty`);
     if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices, or leave them all empty');
     const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })),
+      ...(sellN ? { prices: chosen.filter((p) => !p.is_bundle && newSell(p) !== null).map((p) => ({ product_id: p.id, price: newSell(p) })) } : {}),
       ...(promoChosen.length ? { promo: promoChosen.map((p) => ({ product_id: p.id, qty: promoQty.pcsOf(p) })) } : {}) } });
     const where = noStore ? open.find((x) => x.id === sid)?.name ?? 'the shop' : 'the store';
     // the prices typed: the supplier's bill for the total, entered now (its number: the supplier's, or the receipt's)
@@ -80,19 +94,19 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
       try {
         await rpc('enter_bill', { p: { grn_id: r.id, supplier_id: sup, bill_no: ref.trim() || r.no, bill_date: today(), amount: billTotal, vat: 0, currency: 'USD', narration: '' } });
         await refresh('products', 'stock', 'grns', 'suppliers', 'audit');
-        toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}; bill ${ref.trim() || r.no} of ${fUSD(billTotal)} entered for ${s?.name}.`); onClose(); return;
+        toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}${pricesTxt}; bill ${ref.trim() || r.no} of ${fUSD(billTotal)} entered for ${s?.name}.`); onClose(); return;
       } catch (e) {
         await refresh('products', 'stock', 'grns', 'audit');
-        toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}, but the bill was not entered (${(e as Error).message}). Enter it from Goods in.`, 'warn'); onClose(); return;
+        toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}${pricesTxt}, but the bill was not entered (${(e as Error).message}). Enter it from Goods in.`, 'warn'); onClose(); return;
       }
     }
     await refresh('products', 'stock', 'grns', 'audit');
     // with "Enter the bill when goods are received" on, the Admin enters the supplier's bill now
     if (billNow) {
       const g = await supabase.from('grns').select('*, grn_items(product_id,qty,std_cost_usd,in_cartons)').eq('id', r.id).single();
-      if (!g.error && g.data) { toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}. Enter the supplier's bill (the promo items are not on it).`); setBillFor(g.data as Grn); return; }
+      if (!g.error && g.data) { toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}${pricesTxt}. Enter the supplier's bill (the promo items are not on it).`); setBillFor(g.data as Grn); return; }
     }
-    toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}. The Admin enters the bill.`); onClose();
+    toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}${pricesTxt}. The Admin enters the bill.`); onClose();
   });
   if (billFor) return <BillModal grn={billFor} onClose={onClose} />;
   return (
@@ -110,7 +124,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
             cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Promo (free)" aria={(p) => `Promo quantity ${p.name}`}
             badge={(p) => (pcsOf(p) > 0 ? <> <span className="chip">also on the bill</span></> : null)} sideTitle="Promo items" sideNote="Free: in the stock, not on the bill" />
         : <StockPicker key="bill" all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={qty} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
-        cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Received" aria={(p) => `Quantity ${p.name}`} after={priceCols}
+        cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Received" aria={(p) => `Quantity ${p.name}`} after={afterCols}
         badge={(p) => (theirs.has(p.id) ? <> <span className="chip ok">from this supplier</span></> : null)} sideTitle="To receive" sideNote={s ? `From ${s.name}${ref ? `, ${ref}` : ''}` : 'Choose the supplier'} />}
       <div className="field" style={{ marginTop: 12 }}><label>Note (optional)</label><input className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. 2 cartons damaged, refused" /></div>
       {isAdmin ? (pricedN

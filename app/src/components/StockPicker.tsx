@@ -78,7 +78,19 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
     if (!p) { setMiss(/^\d{6,}$/.test(code) ? `No item has the barcode ${code}` : 'No item matches'); return; }
     setQ(''); setMiss(''); add(p);
   };
-  // Enter in a quantity box goes back to the scan box; a barcode scanned into it by mistake is handled as a scan
+  // Enter goes to the next box on the line (Receive goods: the new price, the unit price), and from the last one back to
+  // the scan box
+  const next = (from: HTMLInputElement) => {
+    const ins = [...(from.closest('tr')?.querySelectorAll<HTMLInputElement>('td.pafter input') ?? [])], nx = ins[ins.indexOf(from) + 1];
+    if (nx) { nx.focus(); nx.select(); return; }
+    setOn(null); scanIn.current?.focus();
+  };
+  const afterKey = (e: React.KeyboardEvent<HTMLTableCellElement>) => {
+    if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault(); next(e.target);
+  };
+  // Enter in a quantity box goes to the next box on the line, or back to the scan box; a barcode scanned into it by
+  // mistake is handled as a scan
   const qtyKey = (p: Product, key = p.id) => (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -88,7 +100,7 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
       if (hit.p.id === p.id && !repeat) { setLine(p, { n: String((parseInt(kept) || 0) + 1) }); focusQty(p); } else { setLine(p, { n: kept }, key); add(hit.p); }
       return;
     }
-    setOn(null); scanIn.current?.focus();
+    next(e.currentTarget);
   };
   const entryRow = (p: Product, key: string, dup: boolean) => { const l = lines[key] ?? blankLine(p); return (
     <tr key={key} className={`${on === key ? 'on' : ''} ${dup ? 'dup' : ''}`}><td><b>{p.name}</b>{dup ? null : badge?.(p)}<div className="code">{p.sku}{per(p) ? ` · ${per(p)} pcs per carton` : ''}</div></td>
@@ -96,7 +108,7 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
       <td><div className="pqty"><input id={'pq-' + key} className="input" type="number" min="0" inputMode="numeric" placeholder="0" value={l.n} aria-label={aria(p)}
         onFocus={(e) => { before.current = e.target.value; setOn(key); }} onChange={(e) => setLine(p, { n: e.target.value }, key)} onKeyDown={qtyKey(p, key)} />
         {per(p) ? <select className="input" value={l.u} onChange={(e) => setLine(p, { u: e.target.value as Line['u'] }, key)} aria-label={`Unit ${p.name}`}><option value="ctn">ctn</option><option value="pcs">pcs</option></select> : <span className="code">{p.stock_unit}</span>}</div></td>
-      {after.map((c, i) => <td key={'a' + i} className="r">{dup ? null : c.td(p)}</td>)}</tr>); };
+      {after.map((c, i) => <td key={'a' + i} className="r pafter" onKeyDown={afterKey}>{dup ? null : c.td(p)}</td>)}</tr>); };
   // an item's row, then the entries made by scanning it again (highlighted); an emptied one goes once left
   const row = (p: Product) => [entryRow(p, p.id, false), ...extras(p).filter((k) => on === k || entryPcs(p, lines[k]) > 0).map((k) => entryRow(p, k, true))];
   const units = picked.reduce((s, p) => s + pcsOf(p), 0);
