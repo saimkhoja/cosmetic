@@ -2533,4 +2533,24 @@ select t.fails(format($$select public.receive_goods('{"supplier_id":"%s","lines"
   'turned off', 'the warehouse cannot send new prices');
 reset role;
 
+-- ===== the catalogue version the tills watch =====
+select t.put('cv0', (select v from catalog_version)::text);
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.receive_goods(jsonb_build_object('supplier_id', t.get('sup'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('argan'), 'qty', 1))));
+reset role;
+select t.ok((select v from catalog_version) = t.get('cv0')::bigint, 'goods into the central store alone do not change the catalogue the tills download');
+select t.put('cvp', (select price_usd from products where id = t.get('argan')::uuid)::text);
+update products set price_usd = price_usd + 1 where id = t.get('argan')::uuid;
+select t.ok((select v from catalog_version) = t.get('cv0')::bigint + 1, 'a new price raises the catalogue version, in the same transaction');
+update products set price_usd = t.get('cvp')::numeric where id = t.get('argan')::uuid;
+update products set price_usd = price_usd where false;
+update products set price_usd = price_usd where id = t.get('argan')::uuid;
+select t.ok((select v from catalog_version) = t.get('cv0')::bigint + 2, 'one raise per change; a statement that changes nothing the tills show does not raise it');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.ok((select count(*) from catalog_version) = 1, 'a till can read the catalogue version');
+select t.fails($$update catalog_version set v = 0$$, 'permission', 'nobody changes it by hand');
+reset role;
+
 \echo ALL TESTS PASSED

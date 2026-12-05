@@ -1,4 +1,4 @@
--- QuickSales: which database updates (migrations 10 to 72) this installation has.
+-- QuickSales: which database updates (migrations 10 to 73) this installation has.
 -- Paste it into the Supabase SQL Editor and click Run. It only reads; it changes nothing.
 -- Each "MISSING" file must be run, in order. A migration re-creates functions from the newest version it knows, so
 -- after running a missing older file, run every later file again too (they are safe to run twice). For example,
@@ -66,5 +66,6 @@ select step, case when ok then 'done' else 'MISSING: run this file' end as statu
   (69, '20261222000001_invoice_pages.sql',        exists (select 1 from pg_proc where proname = 'invoice_totals')),
   (70, '20261223000001_price_below_cost.sql',    exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'product_fields' and pg_get_functiondef(p.oid) like '%sold at a loss%')),
   (71, '20261224000001_import_keeps_blanks.sql',  exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'import_fill')),
-  (72, '20261225000001_price_on_receive.sql',    exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'receive_prices'))
+  (72, '20261225000001_price_on_receive.sql',    exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'receive_prices')),
+  (73, '20261226000001_live_prices.sql',          exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'catalog_version'))
 ) as m(n, step, ok) order by n;
