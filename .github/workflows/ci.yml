@@ -16,7 +16,9 @@ jobs:
       - run: npx vite build
         env: { VITE_SUPABASE_URL: http://localhost:54321, VITE_SUPABASE_ANON_KEY: ci }
   database:
-    runs-on: ubuntu-latest
+    # not ubuntu-latest: its 26.04 image has libgcrypt 1.12.0, whose gpg now and then cannot open a backup with the right
+    # passphrase (GnuPG T8094, fixed in libgcrypt 1.12.1). Move back once the image has the fix.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       # the runner image already has psql; install it only if it is missing, so a mirror outage does not fail the tests
