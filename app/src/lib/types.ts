@@ -11,6 +11,7 @@ export interface Features { customer_optional?: boolean; barcode?: boolean; till
   stock_only?: boolean;
   /** the Admin enters the supplier's bill straight after receiving goods */
   bill_on_receive?: boolean;
+  price_on_receive?: boolean;
   /** the Shop Admin may edit credit sales from Vendeurs */
   credit_edit?: boolean;
   /** the shop admin keeps vendeurs: goods on credit, their payments, promo items and the monthly promo report */

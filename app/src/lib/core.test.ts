@@ -153,6 +153,19 @@ describe('import', () => {
     expect(r[1].below).toMatch(/below the cost/);   // priced below cost: allowed, flagged
     expect([r[0].qty, r[0].msg, r[3].msg]).toEqual([48, 'In the catalogue: details updated, 48 pcs added', 'This name is in the file twice']);
   });
+  it('an item already in the catalogue keeps what its row leaves empty; a new item still needs its cost', () => {
+    const rows = [['Name', 'Category', 'Carton cost USD', 'Cost per pc USD', 'Pcs per carton', 'Price per pc USD', 'Opening cartons', 'Opening pcs'],
+      ['Shea lotion', '', '', '', '', '', 1, 5], ['Rose mist', '', '', 1.5, '', 4, '', ''], ['Brand new', 'X', '', '', 12, 2, '', ''], ['Shea body', '', 'abc', '', '', '', '', '']];
+    const r = impParse(rows, ['shea lotion', 'rose mist', 'shea body'], []);
+    expect(r.map((x) => x.status)).toEqual(['update', 'update', 'bad', 'bad']);
+    expect(r[0].keep).toEqual(['category', 'per_carton', 'net_cost', 'pc', 'half', 'dzn', 'ctn', 'carton_cost']);
+    expect(r[0].msg).toBe('In the catalogue: details kept, 1 ctn + 5 pcs added, cost kept');
+    expect(r[1].keep).toContain('carton_cost');
+    expect(r[1].keep).not.toContain('pc');
+    expect(r[1].pc_cost).toBe(1.5);
+    expect(r[2].msg).toMatch(/cost/i);
+    expect(r[3].msg).toMatch(/cost must be a number/);
+  });
   it('parses numbers written the French way', () => { expect(inum('1,80')).toBe(1.8); expect(inum('$1 500')).toBe(1500); });
   it('crc32 matches the standard value', () => expect(crc32(new TextEncoder().encode('123456789'))).toBe(0xcbf43926));
 });
