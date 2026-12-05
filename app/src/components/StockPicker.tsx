@@ -56,15 +56,31 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
   const onP = onId && !found.hits.some((p) => p.id === onId) && !rest.some((p) => p.id === onId) ? byId.get(onId) : undefined;
   const hits = onP ? [onP, ...found.hits] : found.hits;
   // the cursor goes to the entry's quantity box; only the list scrolls to its row
+  const reveal = (el: HTMLInputElement) => {
+    const b = box.current; if (!b) return;
+    const r = el.closest('tr')!.getBoundingClientRect(), c = b.getBoundingClientRect(), head = 44;
+    if (r.top < c.top + head) b.scrollTop -= c.top + head - r.top; else if (r.bottom > c.bottom) b.scrollTop += r.bottom - c.bottom;
+    el.focus({ preventScroll: true }); el.select();
+  };
   const focusQty = (p: Product, key = p.id) => {
     setOn(key);
-    setTimeout(() => {
-      const el = document.getElementById('pq-' + key) as HTMLInputElement | null, b = box.current; if (!el || !b) return;
-      const r = el.closest('tr')!.getBoundingClientRect(), c = b.getBoundingClientRect(), head = 44;
-      if (r.top < c.top + head) b.scrollTop -= c.top + head - r.top; else if (r.bottom > c.bottom) b.scrollTop += r.bottom - c.bottom;
-      el.focus({ preventScroll: true }); el.select();
-    }, 30);
+    setTimeout(() => { const el = document.getElementById('pq-' + key) as HTMLInputElement | null; if (el) reveal(el); }, 30);
   };
+  // the Down and Up arrows go to the same box of the next or previous item in the list
+  const arrows = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !(e.target instanceof HTMLInputElement)) return;
+    const td = e.target.closest('td'); let tr = td?.closest('tr') ?? null; if (!td || !tr) return;
+    e.preventDefault();
+    const ci = td.cellIndex;
+    for (;;) {
+      tr = (e.key === 'ArrowDown' ? tr.nextElementSibling : tr.previousElementSibling) as HTMLTableRowElement | null;
+      if (!tr) return;
+      const el = tr.cells[ci]?.querySelector('input');
+      if (el) { const k = tr.querySelector<HTMLInputElement>('input[id^="pq-"]')?.id.slice(3); if (k) setOn(k); reveal(el); return; }
+    }
+  };
+  // Down in the scan box: to the quantity of the first item in the list
+  const firstQty = () => { const el = box.current?.querySelector<HTMLInputElement>('input[id^="pq-"]'); if (el) { setOn(el.id.slice(3)); reveal(el); } };
   // a scan (or Enter on a search) puts 1 in the item's unit, or adds 1 when it already has a quantity; with `repeat`, an
   // item that already has a quantity gets a new entry of 1 instead, so the quantity typed before stays as it is
   const add = (p: Product) => {
@@ -126,10 +142,10 @@ export function StockPicker({ all, base, qty, cols, qtyHead, aria, sideTitle, si
       <div className="pleft">
         <div className="search pscan"><Icon n="search" /><input id="pscan" ref={scanIn} autoFocus autoComplete="off" spellCheck={false} aria-label="Scan or search items" value={q}
           placeholder={codes ? 'Scan a barcode, or search by name, code or category' : 'Search by name, code or category, then press Enter'}
-          onChange={(e) => { setQ(e.target.value); setMiss(''); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scan(); } }} />
+          onChange={(e) => { setQ(e.target.value); setMiss(''); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scan(); } else if (e.key === 'ArrowDown') { e.preventDefault(); firstQty(); } }} />
           {q ? <button className="hclear" onClick={() => { setQ(''); scanIn.current?.focus(); }} aria-label="Clear the search"><Icon n="x" /></button> : null}</div>
         {miss ? <div className="lerr" role="alert">{miss}</div> : null}
-        <div className="tw plist" ref={box}>{table}</div>
+        <div className="tw plist" ref={box} onKeyDown={arrows}>{table}</div>
       </div>
       <aside className="pside" id="picked" aria-label={sideTitle}>
         <div className="psh"><b>{sideTitle}</b><span className="chip">{picked.length}</span></div>
