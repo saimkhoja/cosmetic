@@ -2391,6 +2391,23 @@ select t.ok((t.get('updres')::jsonb->>'imported')::int = 1 and (t.get('updres'):
   'an item already in the catalogue takes the row''s category, prices, cost and new barcode, keeps its name, and gets its stock added at cost');
 select t.fails($$select public.import_products('[{"row":2,"name":"Upd item","category":"X","carton_cost":24,"per_carton":24,"pc":1.5},{"row":3,"name":"Upd item","category":"X","carton_cost":24,"per_carton":24,"pc":1.6}]')$$,
   'more than one row', 'an item on two rows of one file is refused');
+-- a row that leaves the cost, prices, pcs per carton and category empty: the item keeps them, and only gets its stock
+select t.put('keepc', (select count(*)::text from audit_log));
+select t.ok((public.import_products('[{"row":2,"name":"Upd item","category":null,"carton_cost":null,"net_cost":null,"per_carton":null,"pc":null,"half":null,"dzn":null,"ctn":null,"keep":["category","per_carton","carton_cost","net_cost","pc","half","dzn","ctn"],"open_cartons":1,"open_pcs":2}]')->>'stock')::int = 26
+  and (select p.category = 'Hair care' and p.per_carton = 24 and p.price_usd = 2.5 and p.carton_usd = 55 and p.wh_qty = 24 + 51 + 26 and c.cost_usd = 2 and c.carton_cost_usd = 48
+       from products p join product_costs c on c.product_id = p.id where lower(p.name) = 'upd item'),
+  'an empty cost, price, pcs per carton or category keeps what the item has; the cartons are counted with its own pcs per carton');
+-- one new value: only that changes (a new price per pc), the cost stays
+select public.import_products('[{"row":2,"name":"Upd item","category":null,"carton_cost":null,"per_carton":null,"pc":3,"half":null,"dzn":null,"ctn":null,"keep":["category","per_carton","carton_cost","net_cost","half","dzn","ctn"]}]');
+select t.ok((select p.price_usd = 3 and p.carton_usd = 55 and c.cost_usd = 2 from products p join product_costs c on c.product_id = p.id where lower(p.name) = 'upd item'),
+  'a row with only a new price changes that price and keeps the cost and the other prices');
+-- a cost per pc with the pcs per carton kept: times the item's own pcs per carton
+select public.import_products('[{"row":2,"name":"Upd item","category":null,"carton_cost":null,"per_carton":null,"pc":null,"half":null,"dzn":null,"ctn":null,"pc_cost":2.5,"keep":["category","per_carton","carton_cost","net_cost","pc","half","dzn","ctn"]}]');
+select t.ok((select c.carton_cost_usd = 60 and c.cost_usd = 2.5 from products p join product_costs c on c.product_id = p.id where lower(p.name) = 'upd item'),
+  'a cost per pc alone is multiplied by the item''s own pcs per carton');
+-- a new item still needs its cost
+select t.fails($$select public.import_products('[{"row":2,"name":"Brand new no cost","category":"Skin care","carton_cost":null,"per_carton":12,"pc":2}]')$$,
+  'Enter the cost', 'a new item without a cost is still refused');
 reset role;
 select t.ok(t.unbalanced() = 0, 'the import keeps the books balanced');
 

@@ -125,20 +125,25 @@ export function templateXlsx(): Blob {
 export interface ImportRow {
   /** ok: a new item; update: an item already in the catalogue, whose details the row updates and whose stock it adds to */
   n: number; status: 'ok' | 'update' | 'bad' | 'skip'; msg: string; sku: string; barcode: string; qty: number;
+  /** an item already in the catalogue: the details left empty on its row, which keep what the item has (cost, prices...) */
+  keep?: ImportKeep[];
+  /** its cost per pc, when only that was given and its pcs per carton are kept: the server makes the carton cost from it */
+  pc_cost?: number;
   /** a selling price below the cost: allowed, flagged in red */
   below?: string;
   o: { name: string; category: string; carton_cost: number; net_cost: number; per_carton: number; pc: number; half: number; dzn: number; ctn: number; open_cartons: number; open_pcs: number; reorder: number | null };
 }
 /** Turns sheet rows into checked import rows; names, codes and barcodes already in the catalogue are skipped. */
+/** The details of a row that an item already in the catalogue keeps when they are left empty. */
+export type ImportKeep = 'category' | 'per_carton' | 'carton_cost' | 'net_cost' | 'pc' | 'half' | 'dzn' | 'ctn';
 export function impParse(rows: Cell[][], existingNames: string[], existingSkus: string[], existingBarcodes: string[] = []): ImportRow[] {
   const hi = rows.findIndex((r) => r && r.some((c) => IMPKEYS.name.includes(hkey(c))));
   if (hi < 0) throw new Error('No header row found. The first row needs column names such as Name, Category, Carton cost USD. Download the template to see them.');
   const col: Record<string, number> = {};
   rows[hi].forEach((h, i) => { const k = hkey(h); Object.entries(IMPKEYS).forEach(([f, al]) => { if (col[f] === undefined && al.includes(k)) col[f] = i; }); });
-  const label: Record<string, string> = { name: 'Name', cartonCost: 'Carton cost USD (or Cost per pc USD)', perCarton: 'Pcs per carton' };
-  // the cost comes as a gross carton cost, or as a cost per pc
-  const miss = Object.keys(label).filter((f) => col[f] === undefined && !(f === 'cartonCost' && col.pcCost !== undefined));
-  if (miss.length) throw new Error('Missing columns: ' + miss.map((f) => label[f]).join(', '));
+  // only the name column is needed: an item already in the catalogue keeps what a row leaves out (its cost, prices,
+  // pcs per carton, category), and a new item's row says which of them it is missing
+
   const g = (r: Cell[], f: string) => (col[f] === undefined ? '' : r[col[f]] ?? '');
   // what the catalogue has, and what the rows above already used
   const names0 = new Set(existingNames.map((n) => n.trim().toLowerCase())), skus0 = new Set(existingSkus.map((s) => s.toLowerCase())), codes0 = new Set(existingBarcodes);
@@ -160,10 +165,20 @@ export function impParse(rows: Cell[][], existingNames: string[], existingSkus: 
       if (o.net_cost === 0) o.net_cost = NaN;
     }
     const row: ImportRow = { n: hi + i + 2, o, sku, barcode, status: 'ok', msg: '', qty: 0 };
-    if (pccBad) { row.status = 'bad'; row.msg = 'Cost per pc must be a number, or left empty'; out.push(row); return; }
-    if (!isNaN(pcc) && o.per_carton > 0 && Math.abs(o.carton_cost / o.per_carton - pcc) > 0.005) { row.status = 'bad'; row.msg = `The gross carton cost and the cost per pc do not agree (${o.carton_cost} / ${o.per_carton} pcs is not ${pcc} a pc)`; out.push(row); return; }
     // an item already in the catalogue (by its code, name or a barcode) is updated from the row and gets its stock
     const known = (!!sku && skus0.has(sku.toLowerCase())) || (!!name && names0.has(name.toLowerCase())) || bl.some((b) => codes0.has(b));
+    // what its row leaves empty, it keeps: its cost, prices, pcs per carton and category stay as they are
+    const empty = (f: string) => col[f] === undefined || String(g(r, f)).trim() === '';
+    const keep: ImportKeep[] = !known ? [] : ([['category', 'category'], ['per_carton', 'perCarton'], ['net_cost', 'netCost'], ['pc', 'pc'], ['half', 'half'], ['dzn', 'dzn'], ['ctn', 'ctn']] as const)
+      .filter(([, f]) => empty(f)).map(([k]) => k as ImportKeep);
+    if (known && empty('cartonCost') && (empty('pcCost') || keep.includes('per_carton'))) {
+      keep.push('carton_cost');
+      // a cost per pc with the pcs per carton kept: the server multiplies it by the item's own pcs per carton
+      if (!empty('pcCost') && !pccBad) row.pc_cost = pcc;
+    }
+    if (keep.length) row.keep = keep;
+    if (pccBad) { row.status = 'bad'; row.msg = 'Cost per pc must be a number, or left empty'; out.push(row); return; }
+    if (!isNaN(pcc) && o.per_carton > 0 && o.carton_cost > 0 && Math.abs(o.carton_cost / o.per_carton - pcc) > 0.005) { row.status = 'bad'; row.msg = `The gross carton cost and the cost per pc do not agree (${o.carton_cost} / ${o.per_carton} pcs is not ${pcc} a pc)`; out.push(row); return; }
     if (name && names.has(name.toLowerCase())) { row.status = 'bad'; row.msg = 'This name is in the file twice'; }
     else if (sku && skus.has(sku.toLowerCase())) { row.status = 'bad'; row.msg = 'This code is in the file twice'; }
     else if (bl.some((b) => codes.has(b))) { row.status = 'bad'; row.msg = `This barcode is in the file twice (${bl.find((b) => codes.has(b))})`; }
@@ -171,14 +186,22 @@ export function impParse(rows: Cell[][], existingNames: string[], existingSkus: 
     else if (bl.length > MAX_BARCODES) { row.status = 'bad'; row.msg = `At most ${MAX_BARCODES} barcodes per item`; }
     else if (isNaN(o.net_cost) && isNaN(inum(g(r, 'netCost'))) && String(g(r, 'netCost')).trim() !== '') { row.status = 'bad'; row.msg = 'Net carton cost must be a number, or left empty'; }
     else {
-      const p = itemProblem({ ...o, is_bundle: false, set_cost: 0, set_price: 0, pcs: 0, piece: 0 });
-      const bc = p ? [] : itemBelowCost({ ...o, is_bundle: false, set_cost: 0, set_price: 0, pcs: 0, piece: 0 }); if (bc.length) row.below = bc.join('; ');
+      // a row that keeps some of the item's details is checked for what it gives; the server checks the whole item
+      const given = (k: ImportKeep, v: number) => keep.includes(k) || (!isNaN(v) && v >= 0);
+      const p = keep.length
+        ? (!given('carton_cost', o.carton_cost) ? 'The cost must be a number, or left empty'
+          : !keep.includes('per_carton') && !(o.per_carton >= 1 && o.per_carton % 1 === 0) ? 'Pcs per carton must be a whole number of 1 or more, or left empty'
+          : (['pc', 'half', 'dzn', 'ctn'] as const).some((k) => !keep.includes(k) && (isNaN(inum(g(r, k))) || inum(g(r, k)) < 0)) ? 'Prices must be numbers of 0 or more, or left empty'
+          : null)
+        : itemProblem({ ...o, is_bundle: false, set_cost: 0, set_price: 0, pcs: 0, piece: 0 });
+      const bc = p || keep.length ? [] : itemBelowCost({ ...o, is_bundle: false, set_cost: 0, set_price: 0, pcs: 0, piece: 0 }); if (bc.length) row.below = bc.join('; ');
       if (p) { row.status = 'bad'; row.msg = p === 'Enter the cost of one carton' && col.pcCost !== undefined ? 'Enter the cost per pc (or the gross carton cost)' : p; }
       else if (oc < 0 || op < 0 || ro < 0) { row.status = 'bad'; row.msg = 'Stock and reorder cannot be negative'; }
       else if ([oc, op, ro].some((x) => !isNaN(x) && x % 1)) { row.status = 'bad'; row.msg = 'Stock and reorder must be whole numbers'; }
       else {
-        row.qty = o.open_cartons * o.per_carton + o.open_pcs; if (row.o.reorder === null && !known) row.o.reorder = o.per_carton;
-        if (known) { row.status = 'update'; row.msg = row.qty > 0 ? `In the catalogue: details updated, ${row.qty} pcs added` : 'In the catalogue: details updated'; }
+        row.qty = keep.includes('per_carton') ? (o.open_cartons ? NaN : o.open_pcs) : o.open_cartons * o.per_carton + o.open_pcs; if (row.o.reorder === null && !known) row.o.reorder = o.per_carton;
+        const added = isNaN(row.qty) ? `${o.open_cartons} ctn${o.open_pcs ? ` + ${o.open_pcs} pcs` : ''} added` : row.qty > 0 ? `${row.qty} pcs added` : '';
+        if (known) { row.status = 'update'; row.msg = `In the catalogue: ${keep.length === 8 ? 'details kept' : 'details updated'}${added ? ', ' + added : ''}${keep.includes('carton_cost') ? ', cost kept' : ''}`; }
         names.add(name.toLowerCase()); if (sku) skus.add(sku.toLowerCase()); bl.forEach((b) => codes.add(b));
       }
     }
