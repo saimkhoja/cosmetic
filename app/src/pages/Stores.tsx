@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
-import { useCosts, useGrns, useLedgers, useProducts, useRefresh, useReturns, useSettings, useShops, useStock, useSupplierReturns, useSupplierReturnValues, useSuppliers } from '../data/queries';
+import { useCategories, useCosts, useGrns, useLedgers, useProducts, useRefresh, useReturns, useSettings, useShops, useStock, useSupplierReturns, useSupplierReturnValues, useSuppliers } from '../data/queries';
 
 /** With no central store, goods from a supplier go straight into a shop. */
 export const useNoStore = () => !!useSettings().data?.features?.no_warehouse;
@@ -108,6 +108,15 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     }
     toast(`${r.no} saved: ${units} units${promoTxt} added to ${where}${pricesTxt}. The Admin enters the bill.`); onClose();
   });
+  // with "Update selling prices when goods are received" on, the Admin makes new items here too (Ctrl+N or the button):
+  // they are created at once and come onto the receipt with their quantity
+  const [newOpen, setNewOpen] = useState(false);
+  useEffect(() => {
+    if (!sellOn || newOpen || billFor || promoMode) return;
+    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.altKey) && !e.metaKey && e.code === 'KeyN') { e.preventDefault(); setNewOpen(true); } };
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k);
+  }, [sellOn, newOpen, billFor, promoMode]);
+  const added = (made: { id: string; qty: number }[]) => made.forEach((m) => qty.setLine({ id: m.id, per_carton: 1, is_bundle: false, by_weight: false } as Product, { n: String(m.qty), u: 'pcs' }));
   if (billFor) return <BillModal grn={billFor} onClose={onClose} />;
   return (
     <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{promoUnits ? ` + ${promoUnits} promo` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
@@ -118,7 +127,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
       {promoMode
         ? <div className="note" id="promobar" style={{ alignItems: 'center' }}><Icon n="gift" /><div style={{ flex: 1 }}><b>Promo items</b>: free goods from the supplier. They are added to the stock with the goods, but are <b>not on the bill</b>.</div>
             <button type="button" className="btn primary sm" id="promodone" onClick={() => setPromoMode(false)}><Icon n="check" /> Done: back to the goods</button></div>
-        : <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}><button type="button" className="btn ghost sm" id="promobtn" onClick={() => setPromoMode(true)}><Icon n="gift" /> {promoChosen.length ? `Promo items: ${promoChosen.length} item${promoChosen.length === 1 ? '' : 's'}, ${promoUnits} units` : 'Add promo items'}</button></div>}
+        : <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 8 }}>{sellOn ? <button type="button" className="btn ghost sm" id="newitembtn" onClick={() => setNewOpen(true)} title="Ctrl+N"><Icon n="plus" /> Add new item <span className="code">Ctrl+N</span></button> : null}<button type="button" className="btn ghost sm" id="promobtn" onClick={() => setPromoMode(true)}><Icon n="gift" /> {promoChosen.length ? `Promo items: ${promoChosen.length} item${promoChosen.length === 1 ? '' : 's'}, ${promoUnits} units` : 'Add promo items'}</button></div>}
       {promoMode
         ? <StockPicker key="promo" all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={promoQty} codes={!!settings.data?.features?.barcode}
             cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Promo (free)" aria={(p) => `Promo quantity ${p.name}`}
@@ -131,6 +140,74 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
           ? <div className="note" id="gbill" style={{ alignItems: 'center' }}><Icon n="receipt" /><div style={{ flex: 1 }}>Supplier's bill, entered with the goods: <b>{pricedN} of {chosen.length}</b> item{chosen.length === 1 ? '' : 's'} priced. Bill no. {ref.trim() || 'the goods receipt number'}, today, in USD.</div><b style={{ fontSize: 20 }}>{fUSD(billTotal)}</b></div>
           : <Note>Type the supplier's <b>unit price</b> (per carton or pc, as received) on each line: the amount shows, and the supplier's bill for the total is entered with the goods. Leave the prices empty to enter the bill later.</Note>)
         : <Note>No prices here: the Admin enters the supplier's bill and its amounts.</Note>}
+      <div className="lerr">{a.err}</div>
+      {newOpen ? <NewItemsModal all={products.data ?? []} onAdded={added} onClose={() => { setNewOpen(false); setTimeout(() => document.getElementById('pscan')?.focus(), 50); }} /> : null}
+    </Modal>
+  );
+}
+
+type NewRow = { name: string; cat: string; qty: string; cost: string; price: string };
+const NEW_COLS = ['name', 'cat', 'qty', 'cost', 'price'] as const;
+const blankNew = (cat = ''): NewRow => ({ name: '', cat, qty: '', cost: '', price: '' });
+/** New items made while receiving goods: name, category, quantity received (pcs), cost and selling price per pc. Enter goes
+ * to the next box, from the price to a new line; Enter on an empty name makes the items and puts them on the receipt. */
+function NewItemsModal({ all, onAdded, onClose }: { all: Product[]; onAdded: (made: { id: string; qty: number }[]) => void; onClose: () => void }) {
+  const cats = useCategories(), refresh = useRefresh(), toast = useToast(), a = useAction();
+  const [rows, setRows] = useState<NewRow[]>([blankNew()]);
+  const box = (r: number, c: number) => document.getElementById(`ni-${r}-${c}`) as HTMLInputElement | HTMLSelectElement | null;
+  const go = (r: number, c: number) => setTimeout(() => { const el = box(r, c); if (el) { el.focus(); if (el instanceof HTMLInputElement) el.select(); } }, 20);
+  useEffect(() => { go(0, 0); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (r: number, k: keyof NewRow, v: string) => setRows((x) => x.map((y, i) => (i === r ? { ...y, [k]: v } : y)));
+  const finish = () => a.run(async () => {
+    const list = rows.map((x, i) => ({ ...x, i })).filter((x) => x.name.trim());
+    if (!list.length) { onClose(); return; }
+    const names = new Set(all.filter((p) => p.active).map((p) => p.name.trim().toLowerCase()));
+    const seen = new Set<string>();
+    for (const x of list) {
+      const n = x.name.trim().replace(/\s+/g, ' '), at = `Line ${x.i + 1} (${n})`;
+      if (names.has(n.toLowerCase())) { go(x.i, 0); throw new Error(`${at}: an item with this name exists already. Search for it in the list instead`); }
+      if (seen.has(n.toLowerCase())) { go(x.i, 0); throw new Error(`${at}: this name is on two lines`); }
+      seen.add(n.toLowerCase());
+      if (!x.cat) { go(x.i, 1); throw new Error(`${at}: choose the category`); }
+      if (!/^\d+$/.test(x.qty.trim()) || !(Number(x.qty) > 0)) { go(x.i, 2); throw new Error(`${at}: enter the quantity received, in pcs`); }
+      if (x.cost.trim() === '' || !(Number(x.cost) >= 0)) { go(x.i, 3); throw new Error(`${at}: enter the cost price per pc`); }
+      if (!(Number(x.price) > 0)) { go(x.i, 4); throw new Error(`${at}: enter the selling price per pc`); }
+    }
+    const made: { id: string; qty: number }[] = [], done = new Set<number>();
+    try {
+      for (const x of list) {
+        const id = await rpc<string>('save_product', { p: { id: null, name: x.name.trim().replace(/\s+/g, ' '), category: x.cat, is_bundle: false, carton_cost: Number(x.cost), per_carton: 1, pc: Number(x.price), half: 0, dzn: 0, ctn: 0,
+          set_cost: 0, set_price: 0, pcs: 0, piece: 0, net_cost: null, qty_cartons: 0, qty_loose: 0, reorder: 0, barcode: '' } });
+        made.push({ id, qty: Number(x.qty) }); done.add(x.i);
+      }
+    } finally {
+      if (made.length) { await refresh('products', 'costs', 'audit'); onAdded(made); }
+      if (done.size && done.size < list.length) setRows((r) => r.filter((_, i) => !done.has(i)));
+    }
+    toast(`${made.length} new item${made.length === 1 ? '' : 's'} made and put on the receipt`);
+    onClose();
+  });
+  const key = (r: number, c: number) => (e: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (c === 0 && !rows[r].name.trim()) { void finish(); return; }
+    if (c < NEW_COLS.length - 1) { go(r, c + 1); return; }
+    if (r === rows.length - 1) setRows((x) => [...x, blankNew(rows[r].cat)]);
+    go(r + 1, 0);
+  };
+  const filled = rows.filter((x) => x.name.trim()).length;
+  return (
+    <Modal title="New items received" icon="plus" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="nidone" disabled={a.busy} onClick={() => void finish()}><Icon n="check" /> Make {filled} item{filled === 1 ? '' : 's'} and put them on the receipt</button></>}>
+      <Note>Type each box and press <b>Enter</b> to go to the next; after the selling price, Enter starts a new line. <b>Enter on an empty name</b> makes the items and puts them on the receipt. Quantities, cost and price are per pc (pcs per carton, barcode and other prices can be added later in Inventory).</Note>
+      <div className="tw"><table className="t" id="newitems"><thead><tr><th>#</th><th>Item name</th><th>Category</th><th className="r">Received (pcs)</th><th className="r">Cost price per pc (USD)</th><th className="r">Selling price per pc (USD)</th><th /></tr></thead><tbody>
+        {rows.map((x, r) => <tr key={r}><td className="code">{r + 1}</td>
+          <td><input id={`ni-${r}-0`} className="input" maxLength={60} value={x.name} onChange={(e) => set(r, 'name', e.target.value)} onKeyDown={key(r, 0)} aria-label={`Name, line ${r + 1}`} /></td>
+          <td><select id={`ni-${r}-1`} className="input" value={x.cat} onChange={(e) => set(r, 'cat', e.target.value)} onKeyDown={key(r, 1)} aria-label={`Category, line ${r + 1}`}><option value="">Choose</option>{(cats.data ?? []).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}</select></td>
+          <td className="r"><input id={`ni-${r}-2`} className="input" type="number" min="1" inputMode="numeric" style={{ width: 100 }} value={x.qty} onChange={(e) => set(r, 'qty', e.target.value)} onKeyDown={key(r, 2)} aria-label={`Received, line ${r + 1}`} /></td>
+          <td className="r"><input id={`ni-${r}-3`} className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ width: 110 }} value={x.cost} onChange={(e) => set(r, 'cost', e.target.value)} onKeyDown={key(r, 3)} aria-label={`Cost price, line ${r + 1}`} /></td>
+          <td className="r"><input id={`ni-${r}-4`} className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ width: 110 }} value={x.price} onChange={(e) => set(r, 'price', e.target.value)} onKeyDown={key(r, 4)} aria-label={`Selling price, line ${r + 1}`} /></td>
+          <td>{rows.length > 1 ? <button className="btn sm" onClick={() => setRows((y) => y.filter((_, i) => i !== r))} aria-label={`Remove line ${r + 1}`}><Icon n="x" /></button> : null}</td></tr>)}
+      </tbody></table></div>
       <div className="lerr">{a.err}</div>
     </Modal>
   );
