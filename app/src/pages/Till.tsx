@@ -1,7 +1,8 @@
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Icon } from '../lib/icons';
+import { useItemSearch } from '../lib/useItemSearch';
 import { useAuth } from '../auth/AuthProvider';
 import { rpc, rows, supabase } from '../lib/supabase';
 import { asSold, CARTON_PARTS, cartPriced, lineAmount, cashNotes, hotSet, hotSort, overLimit, payment, takeLocal, totals, unitLabel, unitNote, unitsOf, usdNotes, type CartLine, type Disc, type PayIn } from '../lib/units';
@@ -188,8 +189,8 @@ export default function Till() {
   }, [snap?.products, snap?.categories]);
   const names = useMemo(() => sorted.map((p) => (p.name + ' ' + p.category).toLowerCase()), [sorted]);
   // the tiles follow the search a moment after the keys (typing never waits for them); a barcode being scanned (digits
-  // only) does not filter them at all, it goes straight into the sale on Enter
-  const qd = useDeferredValue(q), ql = codes && /^\d+$/.test(qd.trim()) ? '' : qd.trim().toLowerCase();
+  // only) goes straight into the sale on Enter without filtering them, digits typed by hand ("2025") filter after a pause
+  const ql = useItemSearch(q, codes).trim().toLowerCase();
   const list = useMemo(() => sorted.filter((p, i) => (cat === 'All' || p.category === cat) && (!ql || names[i].includes(ql))), [sorted, names, cat, ql]);
   // only the first tiles are drawn (a big catalogue would take seconds); "Show more" draws more, a search finds any item
   const [shown, setShown] = useState(TILES);
