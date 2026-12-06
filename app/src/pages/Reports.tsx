@@ -13,6 +13,7 @@ import { CategoryChart, unitsText } from '../components/CategoryChart';
 import { PromoReportModal } from './Vendeurs';
 import { ExcelBtn, ItemSalesModal } from '../components/AdminReports';
 import { monthEnd, monthsBack, monthsIn } from '../lib/reports';
+import { OpenSalesModal } from '../components/OpenSales';
 
 export default function Reports() {
   const { profile } = useAuth();
@@ -20,7 +21,7 @@ export default function Reports() {
   // opened from the global search on an invoice: that day and that shop
   const [params] = useSearchParams(), day = /^\d{4}-\d{2}-\d{2}$/.test(params.get('day') ?? '') ? params.get('day')! : null;
   const [from, setFrom] = useState(day ?? ld(Date.now() - 6 * 864e5)), [to, setTo] = useState(day ?? today()), [shop, setShop] = useState(params.get('shop') ?? 'all');
-  const [doc, setDoc] = useState<{ title: string; html: string; slip: boolean } | null>(null), [cat, setCat] = useState<CategorySales | null>(null), [avg, setAvg] = useState(false);
+  const [doc, setDoc] = useState<{ title: string; html: string; slip: boolean } | null>(null), [cat, setCat] = useState<CategorySales | null>(null), [avg, setAvg] = useState(false), [openSales, setOpenSales] = useState(false);
   const settings = useSettings(), shops = useShops(), cats = useCategories();
   const sid = isAdmin ? (shop === 'all' ? null : shop) : profile!.shop_id;
   const rep = useReport(from <= to ? from : to, from <= to ? to : from, sid);
@@ -91,7 +92,7 @@ export default function Reports() {
   };
   return (
     <>
-      <Head t="Sales report" s={isAdmin ? 'Pick the dates, then print. A single day, such as Today, prints the day end report for the shop. Choose a shop for its cash report: sales, credit collections, exchanges and expenses, in CDF and USD.' : 'Pick the dates, then print. A single day, such as Today, prints the shift end report for the shop, with the passcode the Admin gave you.'} a={<>{isAdmin ? <button className="btn ghost" id="avgsales" onClick={() => setAvg(true)}><Icon n="chart" /> Stock and average sales</button> : null}{isAdmin && sid ? <><button className="btn" disabled={!r} onClick={print}><Icon n="printer" /> {single ? 'Day end slip' : 'Sales report'}</button><button className="btn primary" id="cashrep" disabled={cb.busy} onClick={() => void printCash()}><Icon n="printer" /> Print cash report</button></>
+      <Head t="Sales report" s={isAdmin ? 'Pick the dates, then print. A single day, such as Today, prints the day end report for the shop. Choose a shop for its cash report: sales, credit collections, exchanges and expenses, in CDF and USD.' : 'Pick the dates, then print. A single day, such as Today, prints the shift end report for the shop, with the passcode the Admin gave you.'} a={<><button className="btn ghost" id="opensales" onClick={() => setOpenSales(true)} title="Sales open or parked at the tills, and sales cleared without being sold"><Icon n="lock" /> Not finished and cleared</button>{isAdmin ? <button className="btn ghost" id="avgsales" onClick={() => setAvg(true)}><Icon n="chart" /> Stock and average sales</button> : null}{isAdmin && sid ? <><button className="btn" disabled={!r} onClick={print}><Icon n="printer" /> {single ? 'Day end slip' : 'Sales report'}</button><button className="btn primary" id="cashrep" disabled={cb.busy} onClick={() => void printCash()}><Icon n="printer" /> Print cash report</button></>
         : <>{promoOn ? <button className="btn ghost" id="promorep2" onClick={() => setPromo(true)}><Icon n="gift" /> Promo report</button> : null}<button className="btn primary" disabled={!r} onClick={print}><Icon n="printer" /> {single ? 'Print day end report' : 'Print or save as PDF'}</button></>}</>} />
       <div className="card"><div className="rangebar">
         <div className="field"><label>From</label><input type="date" className="input" value={from} max={today()} onChange={(e) => setFrom(e.target.value)} /></div>
@@ -158,6 +159,7 @@ export default function Reports() {
         <div className="lerr">{pa.err}</div>
         <Note i="shield">It needs the connection.</Note>
       </Modal> : null}
+      {openSales ? <OpenSalesModal from={from <= to ? from : to} to={from <= to ? to : from} shop={sid} onClose={() => setOpenSales(false)} /> : null}
       {avg ? <ItemSalesModal init={{ from: from <= to ? from : to, to: from <= to ? to : from, shop }} onClose={() => setAvg(false)} /> : null}
       {doc ? <Modal title={doc.title} icon="doc" wide={!doc.slip} onClose={() => setDoc(null)} foot={<><button className="btn" onClick={() => setDoc(null)}>Close</button>{doc.slip ? null : <ExcelBtn html={doc.html} name={doc.title} />}<button className="btn primary" onClick={() => printHTML(doc.html)}><Icon n="printer" /> Print</button></>}>
         <div className={doc.slip ? 'rwrap' : ''} id="slips" style={doc.slip ? { display: 'grid', gap: 14 } : undefined} dangerouslySetInnerHTML={{ __html: doc.html }} /></Modal> : null}

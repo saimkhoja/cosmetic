@@ -2594,4 +2594,45 @@ select t.ok(abs((select sum((x->>'usd')::numeric) from jsonb_array_elements(t.ge
   and abs((select sum((x->>'usd')::numeric) from jsonb_array_elements(t.get('screp')::jsonb->'invoices') x where x->>'vendeur_id' is not null) - (t.get('screp')::jsonb#>>'{credit,usd}')::numeric) < 0.05,
   'sales report: the invoices in USD add up to the cash and the credit totals');
 
+-- sales not finished: the till sends its open, parked, finished and cleared sales; the Shop Admin and the Admin see them
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('os1', gen_random_uuid()::text), t.put('os2', gen_random_uuid()::text), t.put('os3', gen_random_uuid()::text);
+select public.open_sales_sync(jsonb_build_array(
+  jsonb_build_object('id', t.get('os1'), 'status', 'open', 't', now(), 'customer', 'Open one', 'device_id', t.get('dev1'), 'total', 9200, 'items', 2,
+    'lines', jsonb_build_array(jsonb_build_object('pid', t.get('lotion'), 'ui', 0, 'qty', 2, 'name', 'Test lotion', 'unit', 'pcs', 'price', 4600, 'line', 9200))),
+  jsonb_build_object('id', t.get('os2'), 'status', 'parked', 't', now(), 'customer', 'Parked one', 'device_id', t.get('dev1'), 'total', 4600, 'items', 1,
+    'lines', jsonb_build_array(jsonb_build_object('pid', t.get('lotion'), 'ui', 0, 'qty', 1, 'name', 'Test lotion', 'unit', 'pcs', 'price', 4600, 'line', 4600))),
+  jsonb_build_object('id', t.get('os3'), 'status', 'open', 't', now(), 'customer', 'Sold one', 'total', 4600, 'items', 1,
+    'lines', jsonb_build_array(jsonb_build_object('pid', t.get('lotion'), 'ui', 0, 'qty', 1, 'name', 'Test lotion', 'unit', 'pcs', 'price', 4600, 'line', 4600)))));
+select t.put('osmine', public.open_sales_mine(t.get('dev1')::uuid)::text);
+-- the third is sold, the first is cleared at the till
+select public.open_sales_sync(jsonb_build_array(jsonb_build_object('id', t.get('os3'), 'status', 'done'),
+  jsonb_build_object('id', t.get('os1'), 'status', 'cleared', 't', now(), 'customer', 'Open one', 'total', 9200, 'items', 2,
+    'lines', jsonb_build_array(jsonb_build_object('pid', t.get('lotion'), 'ui', 0, 'qty', 2, 'name', 'Test lotion', 'unit', 'pcs', 'price', 4600, 'line', 9200)))));
+-- a cleared sale is never opened again; the till is told it is closed
+select t.put('osagain', public.open_sales_sync(jsonb_build_array(jsonb_build_object('id', t.get('os1'), 'status', 'open', 'customer', 'Open one', 'total', 1, 'items', 1,
+  'lines', jsonb_build_array(jsonb_build_object('pid', t.get('lotion'), 'ui', 0, 'qty', 1))))) ::text);
+select t.put('oslist', public.open_sales_list(current_date, current_date)::text);
+reset role;
+select t.ok(jsonb_array_length(t.get('osmine')::jsonb) = 3 and (select count(*) from jsonb_array_elements(t.get('osmine')::jsonb) x where x->>'status' = 'parked') = 1,
+  'open sales: the till operator gets their open and parked sales back');
+select t.ok(not exists (select 1 from open_sales where id = t.get('os3')::uuid) and (select status from open_sales where id = t.get('os1')::uuid) = 'cleared'
+  and (select total from open_sales where id = t.get('os1')::uuid) = 9200 and t.get('osagain')::jsonb->'closed' ? t.get('os1'),
+  'open sales: a sold sale is forgotten, a cleared one stays cleared');
+select t.ok(exists (select 1 from audit_log where action like 'At the till: sale for Open one cleared without being sold%2 pcs Test lotion%'), 'a cleared sale goes in the activity log with its items');
+select t.ok(jsonb_array_length(t.get('oslist')::jsonb->'open') = 1 and t.get('oslist')::jsonb#>>'{open,0,customer}' = 'Parked one'
+  and t.get('oslist')::jsonb#>>'{open,0,till}' = 'T1' and jsonb_array_length(t.get('oslist')::jsonb->'closed') = 1,
+  'the Shop Admin sees the sales not finished and the ones cleared');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.open_sale_abandon(t.get('os2')::uuid, 'Till operator went home');
+select t.fails(format($$select public.open_sale_abandon('%s', 'again')$$, t.get('os2')), 'no longer open', 'a closed sale cannot be closed again');
+reset role;
+select t.ok((select status from open_sales where id = t.get('os2')::uuid) = 'abandoned', 'the Admin closes a sale left parked');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.ok(jsonb_array_length(public.open_sales_mine(t.get('dev1')::uuid)) = 0, 'a closed sale does not come back to the till');
+reset role;
+
 \echo ALL TESTS PASSED
