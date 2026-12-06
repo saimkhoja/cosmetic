@@ -43,26 +43,26 @@ function Period({ from, to, set }: { from: string; to: string; set: (f: string, 
   );
 }
 
-function ShopPick({ shop, setShop }: { shop: string; setShop: (s: string) => void }) {
+function ShopPick({ shop, setShop, store = false }: { shop: string; setShop: (s: string) => void; store?: boolean }) {
   const shops = useShops();
   return <div className="field" style={{ margin: 0, minWidth: 200 }}><label htmlFor="rshop">Shop</label><select id="rshop" className="input" value={shop} onChange={(e) => setShop(e.target.value)}>
-    <option value="all">All shops (combined)</option>{(shops.data ?? []).filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>;
+    <option value="all">All shops (combined)</option>{store ? <option value="store">Central store</option> : null}{(shops.data ?? []).filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>;
 }
 
 /** The debtors list: every vendeur that owes, its unpaid sales by how many days overdue, and the totals. */
 export function DebtorsModal({ vendeurs, shop, onClose }: { vendeurs: Vendeur[]; shop: string; onClose: () => void }) {
   const { profile } = useAuth(), settings = useSettings(), shops = useShops();
   const [s, setS] = useState(shop), [q, setQ] = useState('');
-  const where = s === 'all' ? 'All shops' : shops.data?.find((x) => x.id === s)?.name ?? '';
+  const where = s === 'all' ? 'All shops' : s === 'store' ? 'Central store' : shops.data?.find((x) => x.id === s)?.name ?? '';
   const html = useMemo(() => {
     if (!settings.data) return '';
     const ql = q.trim().toLowerCase();
-    const rows = debtors(vendeurs.filter((v) => (s === 'all' || v.shop_id === s) && (!ql || v.name.toLowerCase().includes(ql))));
+    const rows = debtors(vendeurs.filter((v) => (s === 'all' || (s === 'store' ? !v.shop_id : v.shop_id === s)) && (!ql || v.name.toLowerCase().includes(ql))));
     return debtorsHTML(settings.data.company, rows, where, today(), profile!.name, s === 'all');
   }, [vendeurs, s, q, settings.data, where, profile]);
   return (
     <ReportModal title="Debtors list" html={html} name="Debtors list" onClose={onClose}>
-      <div className="toolbar" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><ShopPick shop={s} setShop={setS} />
+      <div className="toolbar" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><ShopPick shop={s} setShop={setS} store={vendeurs.some((v) => !v.shop_id)} />
         <div className="field" style={{ margin: 0, flex: 1, minWidth: 200 }}><label htmlFor="dq">Vendeur</label><div className="search"><Icon n="search" /><input id="dq" placeholder="All vendeurs, or type a name" value={q} onChange={(e) => setQ(e.target.value)} /></div></div></div>
       <Note i="calendar" style={{ marginTop: 12 }}>What each vendeur owes today, in USD. An unpaid sale counts in the column of how many days it is past its due date (its credit period from the sale); <b>Current</b> is not due yet. The last column is the total owed.</Note>
     </ReportModal>
@@ -79,9 +79,11 @@ export function CollectionsModal({ shop, onClose }: { shop: string; onClose: () 
   const f = from <= to ? from : to, tt = from <= to ? to : from, long = monthsIn(f, tt) > 1, key = `${s}|${f}|${tt}`;
   const want = useRef('');
   const load = () => a.run(async () => {
-    const sid = s === 'all' ? null : s; want.current = key;
-    const [col, items] = await Promise.all([rpc<CollectionsData>('vendeur_collections', { p_from: f, p_to: tt, p_shop: sid }),
-      long ? rpc<ItemSalesData>('item_sales', { p_from: f, p_to: tt, p_shop: sid, p_credit: true }) : Promise.resolve(null)]);
+    // the central store: every payment, then only its own (no shop); its sales are not in the shops' item sales
+    const st = s === 'store', sid = s === 'all' || st ? null : s; want.current = key;
+    const [col, items] = await Promise.all([rpc<CollectionsData>('vendeur_collections', { p_from: f, p_to: tt, p_shop: sid })
+      .then((c) => (st ? { ...c, payments: c.payments.filter((x) => !x.shop_id) } : c)),
+      long && !st ? rpc<ItemSalesData>('item_sales', { p_from: f, p_to: tt, p_shop: sid, p_credit: true }) : Promise.resolve(null)]);
     if (want.current === key) setData({ key, col, items });   // a slower answer for dates changed since is dropped
   });
   useEffect(() => { void load(); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -93,11 +95,11 @@ export function CollectionsModal({ shop, onClose }: { shop: string; onClose: () 
       const rows = itemRows(data.items, new Map((products.data ?? []).map((p) => [p.id, p])));
       body += `<h3 style="margin:20px 0 6px">Credit sales by item: stock and average sales per month</h3>${itemSalesBody(rows, { title: '', from: f, to: tt, shops: list, cartons, credit: true })}`;
     }
-    return bookHTML(settings.data.company, 'Collections from vendeurs', `${s === 'all' ? 'All shops' : list[0]?.name ?? ''}, ${periodText(f, tt)}`, body, profile!.name);
+    return bookHTML(settings.data.company, 'Collections from vendeurs', `${s === 'all' ? 'All shops' : s === 'store' ? 'Central store' : list[0]?.name ?? ''}, ${periodText(f, tt)}`, body, profile!.name);
   }, [data, key, settings.data, shops.data, products.data, s, f, tt, cartons, profile]);
   return (
     <ReportModal title="Collections" html={html} name="Collections from vendeurs" onClose={onClose} busy={a.busy} err={a.err}>
-      <div className="toolbar" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><ShopPick shop={s} setShop={(x) => { setS(x); a.setErr(''); }} /></div>
+      <div className="toolbar" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><ShopPick shop={s} store={!settings.data?.features?.no_warehouse} setShop={(x) => { setS(x); a.setErr(''); }} /></div>
       <Period from={from} to={to} set={(x, y) => { setFrom(x); setTo(y); a.setErr(''); }} />
       {long ? <label className="switch" style={{ marginTop: 8 }}><input id="rctn" type="checkbox" checked={cartons} onChange={(e) => setCartons(e.target.checked)} /><span>Count in cartons (items with pcs per carton)</span></label> : null}
       <Note i="cash" style={{ marginTop: 12 }}>The payments vendeurs made in these dates, by vendeur and one by one, in USD. Choose more than a month (for example <b>Last 3 months</b>) to also see each item's stock and its average credit sales per month{s === 'all' ? ', all shops together and shop by shop' : ''}.</Note>

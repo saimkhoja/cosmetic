@@ -1,6 +1,6 @@
 // The sale being rung up and the parked sales cannot disappear: the sale on the till is kept on the device with every
 // change (a refresh, a hard refresh, a crash or a new version of the app brings it back), and every open, parked,
-// finished or cleared sale is sent to the server (migration 76), so the Shop Admin and the Admin see the sales left
+// finished or cleared sale is sent to the server (migration 77), so the Shop Admin and the Admin see the sales left
 // open and the ones cleared without being sold, and a till operator gets their open sales back on another device.
 // Offline, what is to be sent waits on the device (only the latest state of each sale) and goes when the connection is back.
 import { kvGet, kvSet, kvDel } from './store';
@@ -40,7 +40,7 @@ export function queueOpen(e: OpenSync, ms = 1200) {
   void change((q) => { q[e.id] = { ...e, v }; }).then(() => schedule(ms));
 }
 let timer: ReturnType<typeof setTimeout> | undefined, flushing: Promise<void> | null = null, dirty = false;
-/** false once the server answered that it has no such function (migration 76 not run): the device keeps the sale only. */
+/** false once the server answered that it has no such function (migration 77 not run): the device keeps the sale only. */
 let serverHasIt = true;
 const schedule = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => void flushOpen(), ms); };
 /** Sends what waits. Safe to call at any time; offline it waits for the next call. */

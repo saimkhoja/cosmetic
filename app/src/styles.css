@@ -650,3 +650,6 @@ button.uchip svg{font-size:11px}
 /* Discounts given: every column on a wide screen; on a phone the details sit under the invoice number */
 #disclist .dn{display:none}
 @media(max-width:760px){#disclist .dw{display:none}#disclist .dn{display:block}}
+
+/* Goods in: a selling price more than 10% above or below the cost */
+.input.sellbad{background:var(--bad-l);color:var(--bad);font-weight:700}

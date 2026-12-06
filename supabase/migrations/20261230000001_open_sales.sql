@@ -7,12 +7,12 @@
 -- - open_sales_sync: the till sends the latest state of its sales (it works offline and sends them when it can).
 -- - open_sales_mine: on opening the till, the sales this till operator left open and the parked sales of this till come back.
 -- - open_sales_list / open_sale_abandon: the Shop Admin's and the Admin's view (Reports).
--- Already running QuickSales? Run this file once, after 20261228000001_sales_cash_credit.sql. It changes no data.
+-- Already running QuickSales? Run this file once, after 20261229000001_store_vendeurs.sql. It changes no data.
 
 -- stop at once if the update before this one was not run
 do $$ begin
-  if not exists (select 1 from pg_proc where proname = 'sales_report' and pg_get_functiondef(oid) like '%limit 3000%') then
-    raise exception 'Run supabase/migrations/20261228000001_sales_cash_credit.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
+  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'store_seq') then
+    raise exception 'Run supabase/migrations/20261229000001_store_vendeurs.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
   end if;
 end $$;
 

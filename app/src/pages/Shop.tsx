@@ -217,11 +217,11 @@ function InvoiceList({ onLock }: { onLock: () => void }) {
 export function DeleteInvoice({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
   const refresh = useRefresh(), toast = useToast(), a = useAction();
   const [r, setR] = useState('');
-  const go = () => a.run(async () => { await rpc('delete_invoice', { p_id: inv.id, p_reason: r }); await refresh('invoices', 'stock', 'report', 'audit', 'orders', 'vendeurs'); toast(`Invoice ${inv.no} deleted. Its stock is back in the shop.`, 'warn'); onClose(); });
+  const go = () => a.run(async () => { await rpc('delete_invoice', { p_id: inv.id, p_reason: r }); await refresh('invoices', 'stock', 'report', 'audit', 'orders', 'vendeurs'); toast(`Invoice ${inv.no} deleted. Its stock is back in the ${inv.shop_id ? 'shop' : 'central store'}.`, 'warn'); onClose(); });
   return (
     <Modal title={'Delete invoice ' + inv.no} icon="trash" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Back</button><button className="btn danger" id="delbtn" disabled={a.busy} onClick={() => void go()}><Icon n="trash" /> Delete invoice</button></>}>
       <p><b>{inv.customer || 'No customer name'}</b>, {inv.credit_usd != null ? fUSD(Number(inv.credit_usd)) + ' on credit' : fCDF(inv.total)}, {sum(inv.items, (x) => x.qty)} items, {dt(inv.t)}.</p>
-      <Note i="alert" warn>The invoice is removed completely: its items go back into the shop stock and it no longer counts in sales, reports, the day end slip or the books. The activity log keeps a record of it and the reason. This cannot be undone.</Note>
+      <Note i="alert" warn>The invoice is removed completely: its items go back into the {inv.shop_id ? 'shop' : 'central store'} stock and it no longer counts in sales, reports, the day end slip or the books. The activity log keeps a record of it and the reason. This cannot be undone.</Note>
       <div className="field"><label>Reason</label><input id="dreason" className="input" maxLength={80} value={r} onChange={(e) => setR(e.target.value)} placeholder="e.g. Entered twice by mistake" autoFocus /></div><div className="lerr">{a.err}</div>
     </Modal>
   );

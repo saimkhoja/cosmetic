@@ -32,7 +32,7 @@ export function OpenSalesModal({ from, to, shop, onClose }: { from: string; to: 
   return (
     <>
       <Modal title="Sales not finished and cleared sales" icon="lock" xl onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
-        {q.isLoading ? <Empty i="refresh" t="Loading" /> : q.error ? <Note warn i="alert">{/could not find the function/i.test((q.error as Error).message) ? 'This needs the latest database update (migration 76 in the deploy guide).' : (q.error as Error).message}</Note> : d ? <>
+        {q.isLoading ? <Empty i="refresh" t="Loading" /> : q.error ? <Note warn i="alert">{/could not find the function/i.test((q.error as Error).message) ? 'This needs the latest database update (migration 77 in the deploy guide).' : (q.error as Error).message}</Note> : d ? <>
           <h3 style={{ marginTop: 0 }}><Icon n="pause" /> Not finished now ({d.open.length})</h3>
           {d.open.length ? <div className="tw"><table className="t" id="opennow"><thead><tr><th>Started</th><th>Till operator</th><th>Customer</th><th>State</th><th className="r">Items</th><th className="r">Total</th><th /></tr></thead><tbody>
             {d.open.map((r) => { const stale = now - new Date(r.updated_at ?? r.started_at).getTime() > STALE; return <Fragment key={r.id}>
