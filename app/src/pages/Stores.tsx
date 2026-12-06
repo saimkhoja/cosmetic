@@ -12,7 +12,7 @@ import { ctnTxt } from '../lib/units';
 import { dt, fUSD, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
-import { blankLine, per, StockPicker, type Line } from '../components/StockPicker';
+import { blankLine, entryItem, entryPcs, per, StockPicker, type Line } from '../components/StockPicker';
 import { QtyCell } from './Inventory';
 import { BillModal, StatementView, usePayables } from './Accounts';
 import type { Grn, Product, ShopReturn, SupplierReturn } from '../lib/types';
@@ -21,12 +21,16 @@ export { per, type Line };
 /** Quantity entry by carton or pcs, shared by goods in and returns. */
 export function useQtyLines(init: Record<string, Line> = {}) {
   const [lines, setLines] = useState<Record<string, Line>>(init);
-  const pcsOf = (p: Product) => { const l = lines[p.id]; if (!l) return 0; const n = Math.max(0, parseInt(l.n) || 0); return l.u === 'ctn' ? n * per(p) : n; };
-  const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
+  // an item can have more entries ("<id>" and "<id>#<n>", the picker's `repeat`): its quantity is all of them together
+  const byItem = useMemo(() => { const m = new Map<string, Line[]>(); for (const [k, l] of Object.entries(lines)) { const id = entryItem(k); m.set(id, [...(m.get(id) ?? []), l]); } return m; }, [lines]);
+  const pcsOf = (p: Product) => (byItem.get(p.id) ?? []).reduce((s, l) => s + entryPcs(p, l), 0);
+  /** every entry of the item with a quantity is in cartons (its unit price is then per carton) */
+  const inCartons = (p: Product) => { const ls = (byItem.get(p.id) ?? []).filter((l) => entryPcs(p, l) > 0); return per(p) > 1 && ls.length > 0 && ls.every((l) => l.u === 'ctn'); };
+  const setLine = (p: Product, patch: Partial<Line>, key = p.id) => setLines((x) => ({ ...x, [key]: { ...(x[key] ?? blankLine(p)), ...patch } }));
   const cell = (p: Product) => { const l = lines[p.id] ?? blankLine(p); return (
     <div style={{ display: 'flex', gap: 6 }}><input className="input" type="number" min="0" inputMode="numeric" placeholder="0" value={l.n} style={{ minHeight: 42, width: 84 }} onChange={(e) => setLine(p, { n: e.target.value })} aria-label={`Quantity ${p.name}`} />
       {per(p) ? <select className="input" style={{ minHeight: 42, width: 'auto', padding: '0 8px' }} value={l.u} onChange={(e) => setLine(p, { u: e.target.value as Line['u'] })}><option value="ctn">ctn</option><option value="pcs">pcs</option></select> : <span className="code" style={{ alignSelf: 'center' }}>{p.stock_unit}</span>}</div>); };
-  return { pcsOf, cell, setLine, lines };
+  return { pcsOf, cell, setLine, lines, inCartons };
 }
 
 export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () => void }) {
@@ -55,7 +59,8 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   // No prices typed: the bill window opens after the goods are in, as before. With the switch off: no prices here.
   const isAdmin = billNow, costs = useCosts(isAdmin), [price, setPrice] = useState<Record<string, string>>({});
   const costOf = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd) || 0])), [costs.data]);
-  const nOf = (p: Product) => Math.max(0, parseInt(qty.lines[p.id]?.n ?? '') || 0), ctnLine = (p: Product) => qty.lines[p.id]?.u === 'ctn' && per(p) > 1;
+  // how many units the unit price is for: cartons when every entry of the item is in cartons, else pcs
+  const ctnLine = (p: Product) => qty.inCartons(p), nOf = (p: Product) => (ctnLine(p) ? pcsOf(p) / per(p) : pcsOf(p));
   const unitCost = (p: Product) => (costOf.get(p.id) ?? 0) * (ctnLine(p) ? per(p) : 1);
   const up = (p: Product) => { const v = price[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
   const amountOf = (p: Product) => { const u = up(p); return u === null || isNaN(u) ? null : Math.round(u * nOf(p) * 100) / 100; };
@@ -85,7 +90,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     const bad = chosen.find((p) => !p.is_bundle && newSell(p) !== null && !((newSell(p) ?? 0) > 0));
     if (bad) throw new Error(`The new price of ${bad.name} must be a number above 0, or left empty`);
     if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices, or leave them all empty');
-    const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })),
+    const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: ctnLine(p) })),
       ...(sellN ? { prices: chosen.filter((p) => !p.is_bundle && newSell(p) !== null).map((p) => ({ product_id: p.id, price: newSell(p) })) } : {}),
       ...(promoChosen.length ? { promo: promoChosen.map((p) => ({ product_id: p.id, qty: promoQty.pcsOf(p) })) } : {}) } });
     const where = noStore ? open.find((x) => x.id === sid)?.name ?? 'the shop' : 'the store';
@@ -132,7 +137,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
         ? <StockPicker key="promo" all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={promoQty} codes={!!settings.data?.features?.barcode}
             cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Promo (free)" aria={(p) => `Promo quantity ${p.name}`}
             badge={(p) => (pcsOf(p) > 0 ? <> <span className="chip">also on the bill</span></> : null)} sideTitle="Promo items" sideNote="Free: in the stock, not on the bill" />
-        : <StockPicker key="bill" all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={qty} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
+        : <StockPicker key="bill" repeat all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={qty} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
         cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Received" aria={(p) => `Quantity ${p.name}`} after={afterCols}
         badge={(p) => (theirs.has(p.id) ? <> <span className="chip ok">from this supplier</span></> : null)} sideTitle="To receive" sideNote={s ? `From ${s.name}${ref ? `, ${ref}` : ''}` : 'Choose the supplier'} />}
       <div className="field" style={{ marginTop: 12 }}><label>Note (optional)</label><input className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. 2 cartons damaged, refused" /></div>
