@@ -62,7 +62,8 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   // how many units the unit price is for: cartons when every entry of the item is in cartons, else pcs
   const ctnLine = (p: Product) => qty.inCartons(p), nOf = (p: Product) => (ctnLine(p) ? pcsOf(p) / per(p) : pcsOf(p));
   const unitCost = (p: Product) => (costOf.get(p.id) ?? 0) * (ctnLine(p) ? per(p) : 1);
-  const up = (p: Product) => { const v = price[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
+  // an empty box is the item's cost price now (shown in it): it is on the bill and its total unless another price is typed
+  const up = (p: Product) => { const v = price[p.id]; if (v !== undefined && v.trim() !== '') return Number(v); const c = Math.round(unitCost(p) * 10000) / 10000; return c > 0 ? c : null; };
   const amountOf = (p: Product) => { const u = up(p); return u === null || isNaN(u) ? null : Math.round(u * nOf(p) * 100) / 100; };
   const pricedN = chosen.filter((p) => up(p) !== null).length, billTotal = Math.round(sum(chosen, (p) => amountOf(p) ?? 0) * 100) / 100;
   // with "Update selling prices when goods are received" on, the Admin may type a new selling price per pc on a line: it
@@ -76,7 +77,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const sellN = chosen.filter((p) => newSell(p) !== null && !p.is_bundle).length;
   const priceCols = isAdmin ? [
     { th: 'Unit price (USD)', td: (p: Product) => <input className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={price[p.id] ?? ''}
-        placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}`} /> },
+        placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}. Empty: the cost price now`} /> },
     { th: 'Amount', td: (p: Product) => { const v = amountOf(p); return nOf(p) && v !== null ? <b className="nw">{fUSD(v)}</b> : <span className="code">-</span>; } },
   ] : [];
   const afterCols = [...sellCols, ...priceCols];
@@ -85,11 +86,11 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     if (!sup) throw new Error('Choose the supplier first');
     if (noStore && !sid) throw new Error('Choose the shop the goods go into');
     if (!chosen.length) throw new Error(promoChosen.length ? 'Promo items come with goods on the bill: enter the quantity of at least one item received' : 'Enter a quantity for at least one item');
-    if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without), or leave all prices empty to enter the bill later`);
+    if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without a price or a cost price)`);
     if (pricedN && chosen.some((p) => (up(p) ?? 0) < 0 || isNaN(up(p) ?? 0))) throw new Error('A unit price cannot be negative');
     const bad = chosen.find((p) => !p.is_bundle && newSell(p) !== null && !((newSell(p) ?? 0) > 0));
     if (bad) throw new Error(`The new price of ${bad.name} must be a number above 0, or left empty`);
-    if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices, or leave them all empty');
+    if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices');
     const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: ctnLine(p) })),
       ...(sellN ? { prices: chosen.filter((p) => !p.is_bundle && newSell(p) !== null).map((p) => ({ product_id: p.id, price: newSell(p) })) } : {}),
       ...(promoChosen.length ? { promo: promoChosen.map((p) => ({ product_id: p.id, qty: promoQty.pcsOf(p) })) } : {}) } });
@@ -143,7 +144,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
       <div className="field" style={{ marginTop: 12 }}><label>Note (optional)</label><input className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. 2 cartons damaged, refused" /></div>
       {isAdmin ? (pricedN
           ? <div className="note" id="gbill" style={{ alignItems: 'center' }}><Icon n="receipt" /><div style={{ flex: 1 }}>Supplier's bill, entered with the goods: <b>{pricedN} of {chosen.length}</b> item{chosen.length === 1 ? '' : 's'} priced. Bill no. {ref.trim() || 'the goods receipt number'}, today, in USD.</div><b style={{ fontSize: 20 }}>{fUSD(billTotal)}</b></div>
-          : <Note>Type the supplier's <b>unit price</b> (per carton or pc, as received) on each line: the amount shows, and the supplier's bill for the total is entered with the goods. Leave the prices empty to enter the bill later.</Note>)
+          : <Note>Type the supplier's <b>unit price</b> (per carton or pc, as received) on each line; an empty box is the item's cost price now. The amount shows, and the supplier's bill for the total is entered with the goods. Items with no cost price and no price typed: the bill is entered later.</Note>)
         : <Note>No prices here: the Admin enters the supplier's bill and its amounts.</Note>}
       <div className="lerr">{a.err}</div>
       {newOpen ? <NewItemsModal all={products.data ?? []} onAdded={added} onClose={() => { setNewOpen(false); setTimeout(() => document.getElementById('pscan')?.focus(), 50); }} /> : null}
