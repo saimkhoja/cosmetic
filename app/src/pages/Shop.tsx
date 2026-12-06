@@ -16,6 +16,7 @@ import { DiscFields, discProblem } from '../components/Discount';
 import { outboxAll } from '../offline/store';
 import { MIN_QUERY, serverTerm } from '../lib/search';
 import type { Invoice, Product } from '../lib/types';
+import { barcodesOf, findByCode, searchTexts } from '../lib/items';
 
 export function ShopHome() {
   const { profile } = useAuth(), nav = useNavigate();
@@ -57,7 +58,10 @@ export function ShopStock() {
   const arrivals = useArrivals(), [received, setReceived] = useState(false);
   const rate = settings.data?.rate ?? 0, at = new Map((stock.data ?? []).map((r) => [r.product_id, r])), hot = hotSet(ranks.data);
   const live = hotSort((products.data ?? []).filter((p) => p.active), ranks.data), ql = q0.trim().toLowerCase();
-  const list = live.filter((p) => !ql || (p.name + ' ' + p.sku + ' ' + p.category).toLowerCase().includes(ql));
+  // a scanned (or typed) barcode shows that item alone; otherwise the name, code, category or part of a barcode
+  const code = q0.replace(/\s+/g, ''), hit = code ? findByCode(live, code) : undefined, byCode = hit && barcodesOf(hit).includes(code) ? hit : undefined;
+  const tx = ql && !byCode ? searchTexts(live) : [];
+  const list = byCode ? [byCode] : live.filter((_, i) => !ql || tx[i].includes(ql));
   const countSheet = () => stockCountHTML(settings.data?.company ?? {}, shops.data?.find((x) => x.id === sid)?.name ?? 'Shop', profile!.name, [...live].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)).map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })));
   const v = stockValue(live.map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })), rate), low = live.filter((p) => at.has(p.id) && at.get(p.id)!.qty <= 5).length;
   return (
@@ -68,7 +72,9 @@ export function ShopStock() {
           <button className="btn primary" onClick={() => setTickets(true)}><Icon n="tag" /> Price tickets</button></>} />
       <div className="kpis" id="stockvalue"><Kpi i="tag" l="Stock at selling price" tone="ok"><Dual2 b={fUSD(v.usd)} s={`${fCDF(v.cdf)} · ${v.lines} items, ${v.units} units in the shop`} /></Kpi>
         <Kpi i="alert" l="Items running low" tone={low ? 'bad' : ''}><Dual2 b={low} s="5 or fewer left" /></Kpi></div>
-      <div className="toolbar"><div className="search"><Icon n="search" /><input placeholder="Search by name, code or category" value={q0} onChange={(e) => setQ(e.target.value)} /></div></div>
+      <div className="toolbar"><div className="search"><Icon n="search" /><input id="stockq" placeholder="Search by name, code or category, or scan a barcode" aria-label="Search items or scan a barcode" autoComplete="off" spellCheck={false} value={q0}
+        onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.select(); } }} /></div>
+        {byCode ? <span className="chip ok" id="stockscan"><Icon n="check" /> Barcode {code}: {byCode.name}</span> : null}</div>
       <div className="card p0"><div className="tw">{list.length ? <table className="t"><thead><tr><th>Item</th><th>Category</th><th>Sold as</th><th className="r">In shop</th><th className="r">Value</th><th>Prices</th></tr></thead><tbody>
         {list.map((p) => { const s = at.get(p.id), q = s?.qty ?? 0; return <tr key={p.id}><td><b>{p.name}</b>{hot.has(p.id) ? <> <span className="chip hot">Hot</span></> : null}<div className="code">{p.sku}{p.is_bundle ? `, set of ${p.pieces_per_set}${s?.open_pieces ? `, ${s.open_pieces} pieces already sold from an open set` : ''}` : ''}</div></td><td>{p.category}</td>
           <td>{unitsOf(p).map((u, k) => <span key={k}><span className="uchip">{unitLabel(u)}</span> </span>)}</td>
