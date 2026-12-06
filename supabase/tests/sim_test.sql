@@ -2553,4 +2553,32 @@ select t.ok((select count(*) from catalog_version) = 1, 'a till can read the cat
 select t.fails($$update catalog_version set v = 0$$, 'permission', 'nobody changes it by hand');
 reset role;
 
+-- ===== the Admin's vendeur and item sales reports =====
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('col', public.vendeur_collections('2000-01-01', '2100-01-01')::text);
+select t.put('isal', public.item_sales('2000-01-01', '2100-01-01')::text);
+select t.put('isalc', public.item_sales('2000-01-01', '2100-01-01', null, true)::text);
+select t.put('isalg', public.item_sales('2000-01-01', '2100-01-01', t.get('gom')::uuid)::text);
+reset role;
+select t.ok(jsonb_array_length(t.get('col')::jsonb->'payments') = (select count(*) from vendeur_payments where status = 'ok')
+  and (select coalesce(sum((x->>'amount_usd')::numeric), 0) from jsonb_array_elements(t.get('col')::jsonb->'payments') x)
+    = (select coalesce(sum(round(amount_usd, 2)), 0) from vendeur_payments where status = 'ok'),
+  'collections: every payment not cancelled, in USD');
+select t.ok((select sum((x->>'sold')::numeric) from jsonb_array_elements(t.get('isal')::jsonb->'rows') x)
+    = (select round(sum(case when ii.piece then ii.qty / greatest(coalesce(p.pieces_per_set, 1), 1)::numeric else ii.qty * ii.mult end), 2)
+       from invoice_items ii join products p on p.id = ii.product_id)
+  and (select sum((x->>'sold')::numeric) from jsonb_array_elements(t.get('isalc')::jsonb->'rows') x)
+    < (select sum((x->>'sold')::numeric) from jsonb_array_elements(t.get('isal')::jsonb->'rows') x)
+  and (select sum((x->>'sold')::numeric) from jsonb_array_elements(t.get('isalc')::jsonb->'rows') x) > 0,
+  'item sales: every sale in pcs; credit only is the sales to vendeurs');
+select t.ok((select sum((x->>'stock')::numeric) from jsonb_array_elements(t.get('isalg')::jsonb->'rows') x) = (select sum(qty) from shop_stock where shop_id = t.get('gom')::uuid)
+  and not exists (select 1 from jsonb_array_elements(t.get('isalg')::jsonb->'rows') x where x->>'shop_id' <> t.get('gom')),
+  'item sales of one shop: its stock now, and only its rows');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails($$select public.vendeur_collections('2000-01-01', '2100-01-01')$$, '', 'only the Admin sees the collections report');
+select t.fails($$select public.item_sales('2000-01-01', '2100-01-01')$$, '', 'only the Admin sees the item sales report');
+reset role;
+
 \echo ALL TESTS PASSED

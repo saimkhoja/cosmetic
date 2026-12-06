@@ -17,6 +17,7 @@ import { printHTML, promoReportHTML, receiptHTML, saleCopies, vendeurPaymentHTML
 import { Dual2, Empty, Head, Kpi, Modal, Note, num, useAction, useToast } from '../components/ui';
 import { creditWarnings, ddmm, saleLine, saleTotals, vendeurPayment } from '../lib/vendeurs';
 import type { Invoice, Product, PromoData, PromoReport, Vendeur, VendeurPaid, VendeurState, VendeurStatement } from '../lib/types';
+import { CollectionsModal, DebtorsModal, ExcelBtn } from '../components/AdminReports';
 
 const monthOf = (d: string) => d.slice(0, 7) + '-01';
 const monthName = (m: string) => new Date(m + 'T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -71,26 +72,32 @@ async function deleteVendeur(v: Vendeur, toast: (m: string, t?: 'ok' | 'bad' | '
 
 export default function Vendeurs() {
   const { profile } = useAuth();
+  // the Admin sees every shop's vendeurs, statements, credit sale invoices and promo reports, and the debtors and
+  // collections reports; only the Shop Admin adds vendeurs, sells on credit, takes payments and gives promo items
+  const isAdmin = profile!.role === 'admin', [shop, setShop] = useState('all'), [debt, setDebt] = useState(false), [coll, setColl] = useState(false);
   const vend = useVendeurs(), shops = useShops(), refresh = useRefresh(), toast = useToast();
   const removeVendeur = (v: Vendeur) => deleteVendeur(v, toast, refresh);
   const [q, setQ] = useState(''), [showOff, setShowOff] = useState(false);
   const [edit, setEdit] = useState<Vendeur | 'new' | null>(null), [pay, setPay] = useState<Vendeur | null>(null), [promo, setPromo] = useState<Vendeur | null>(null);
   const [stmt, setStmt] = useState<Vendeur | null>(null), [report, setReport] = useState<string | null>(null), [sale, setSale] = useState<Vendeur | 'pick' | null>(null), [invs, setInvs] = useState(false);
   const thisMonth = monthOf(today());
-  const rep = usePromoReport(thisMonth);
-  const all = vend.data ?? [], ql = q.trim().toLowerCase();
+  const rep = usePromoReport(thisMonth, !isAdmin);
+  const all = (vend.data ?? []).filter((v) => !isAdmin || shop === 'all' || v.shop_id === shop), ql = q.trim().toLowerCase();
   const list = all.filter((v) => (showOff || v.active) && (!ql || (v.name + ' ' + v.phone + ' ' + v.address).toLowerCase().includes(ql)));
   const owed = sum(all, (v) => v.balance), overdue = all.filter((v) => v.overdue), promoOpenN = sum(all, (v) => v.promo_open_n);
   // the month-end reminder: open promo items from a month that is over
   const last = prevMonth(thisMonth), oldest = rep.data?.oldest_open, due = !!oldest && oldest < thisMonth;
   const keptLast = rep.data?.reports.find((r) => r.month === monthOf(oldest ?? last) && r.status === 'kept');
-  const shopName = shops.data?.find((s) => s.id === profile!.shop_id)?.name ?? '';
+  const shopName = shops.data?.find((s) => s.id === (isAdmin ? shop : profile!.shop_id))?.name ?? '';
   return (
     <>
-      <Head t="Vendeurs" s="Resellers who take goods on credit. Sell to them with New sale, at the items' selling prices in USD; take payments, give promo items and see statements here."
+      <Head t="Vendeurs" s={isAdmin ? "The shops' resellers who take goods on credit: what they owe, their statements, credit sale invoices and promo reports, the debtors list and the collections. The Shop Admin sells to them and takes their payments."
+          : "Resellers who take goods on credit. Sell to them with New sale, at the items' selling prices in USD; take payments, give promo items and see statements here."}
         a={<><button className="btn ghost" id="creditinv" onClick={() => setInvs(true)}><Icon n="receipt" /> Credit sale invoices</button><button className="btn ghost" id="promorep" onClick={() => setReport(due ? monthOf(oldest!) : thisMonth)}><Icon n="gift" /> Promo report</button>
+          {isAdmin ? <><button className="btn" id="debtors" onClick={() => setDebt(true)}><Icon n="doc" /> Debtors list</button>
+            <button className="btn primary" id="collections" onClick={() => setColl(true)}><Icon n="cash" /> Collections</button></> : <>
           <button className="btn" id="addvend" onClick={() => setEdit('new')}><Icon n="plus" /> Add vendeur</button>
-          <button className="btn primary" id="newsale" onClick={() => setSale('pick')} disabled={!all.some((v) => v.active)}><Icon n="cart" /> New sale</button></>} />
+          <button className="btn primary" id="newsale" onClick={() => setSale('pick')} disabled={!all.some((v) => v.active)}><Icon n="cart" /> New sale</button></>}</>} />
       {due ? <Note i="calendar" warn style={{ marginBottom: 12 }}><b>The promo report of {monthName(monthOf(oldest!))} is ready.</b> {keptLast ? 'It was kept, not settled: its promo items are still counted.' : 'Keep it, or settle it to start the promo count again at zero.'}{' '}
         <button className="linkbtn" onClick={() => setReport(monthOf(oldest!))}>Open the report</button></Note> : null}
       <div className="kpis">
@@ -98,36 +105,40 @@ export default function Vendeurs() {
         <Kpi i="alert" l="Payments overdue" tone={overdue.length ? 'bad' : ''}><Dual2 b={fUSD(sum(overdue, (v) => v.overdue_amount))} s={`${overdue.length} vendeur${overdue.length === 1 ? '' : 's'}`} /></Kpi>
         <Kpi i="gift" l="Promo items open"><Dual2 b={`${promoOpenN} given`} s="free: counted by quantity in the promo report, not invoiced" /></Kpi>
       </div>
-      <div className="toolbar"><div className="search"><Icon n="search" /><input placeholder="Search vendeurs by name or phone" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="toolbar">{isAdmin ? <select className="input" id="vshop" style={{ width: 'auto' }} value={shop} onChange={(e) => setShop(e.target.value)} aria-label="Shop"><option value="all">All shops</option>{(shops.data ?? []).filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select> : null}
+        <div className="search"><Icon n="search" /><input placeholder="Search vendeurs by name or phone" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <span className="chip">{list.length} vendeurs</span>
         {all.some((v) => !v.active) ? <label className="switch" style={{ margin: 0 }}><input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} /><span>Show inactive</span></label> : null}</div>
       <div className="card p0"><div className="tw">
         {vend.isLoading ? <Empty i="refresh" t="Loading vendeurs" /> : vend.error ? <Empty i="wifioff" t={(vend.error as Error).message} /> : !list.length ? <Empty i="users" t={all.length ? 'No vendeur matches' : 'No vendeurs yet. Add one to give goods on credit.'} /> :
           <table className="t" id="vendlist"><thead><tr><th>Vendeur</th><th className="r">Owed</th><th className="r">Credit left</th><th>Payment</th><th className="r">Promo open</th><th /></tr></thead><tbody>
             {list.map((v) => <tr key={v.id} data-find={v.name}>
-              <td style={{ minWidth: 190 }}><b>{v.name}</b>{v.active ? null : <> <span className="chip">Inactive</span></>}<div className="code">{v.phone ? v.phone + ' · ' : ''}credit {v.credit_days} days, limit {fUSD(v.credit_limit_usd)}</div></td>
+              <td style={{ minWidth: 190 }}><b>{v.name}</b>{v.active ? null : <> <span className="chip">Inactive</span></>}<div className="code">{isAdmin && shop === 'all' ? v.shop_name + ' · ' : ''}{v.phone ? v.phone + ' · ' : ''}credit {v.credit_days} days, limit {fUSD(v.credit_limit_usd)}</div></td>
               <td className="r nw"><b>{fUSD(v.balance)}</b>{v.last_payment ? <div className="code">paid {fUSD(v.last_payment.amount)}, {dt(v.last_payment.at)}</div> : null}</td>
               <td className={`r nw ${v.available < 0 ? 'bad' : ''}`}>{fUSD(v.available)}</td>
               <td><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><VendeurChips v={v} /></div></td>
               <td className="r nw">{v.promo_open_n ? `${v.promo_open_n} given` : '-'}</td>
-              <td><div className="act">
+              <td><div className="act">{isAdmin ? <button title="Statement" aria-label={`Statement of ${v.name}`} onClick={() => setStmt(v)}><Icon n="doc" /></button> : <>
                 <button title="New sale on credit" aria-label={`New sale to ${v.name}`} disabled={!v.active} onClick={() => setSale(v)}><Icon n="cart" /></button>
                 <button title="Take a payment" aria-label={`Take a payment from ${v.name}`} disabled={v.balance <= 0} onClick={() => setPay(v)}><Icon n="cash" /></button>
                 <button title="Give promo items" aria-label={`Give promo items to ${v.name}`} disabled={!v.active} onClick={() => setPromo(v)}><Icon n="gift" /></button>
                 <button title="Statement" aria-label={`Statement of ${v.name}`} onClick={() => setStmt(v)}><Icon n="doc" /></button>
                 <button title="Edit" aria-label={`Edit ${v.name}`} onClick={() => setEdit(v)}><Icon n="edit" /></button>
-                <button title="Delete vendeur" aria-label={`Delete ${v.name}`} onClick={() => void removeVendeur(v)}><Icon n="trash" /></button></div></td>
+                <button title="Delete vendeur" aria-label={`Delete ${v.name}`} onClick={() => void removeVendeur(v)}><Icon n="trash" /></button></>}</div></td>
             </tr>)}
           </tbody></table>}
       </div></div>
-      <Note i="cart" style={{ marginTop: 12 }}>To give goods on credit, press <b>New sale</b> (or the cart on a vendeur's row), choose the vendeur and the items. The vendeur owes the items' selling prices in USD; the Francs are at the internal rate. Goods can still be given when a vendeur is overdue or over the limit: the sale warns first.</Note>
+      {isAdmin ? <Note i="eye" style={{ marginTop: 12 }}>You see what the Shop Admins do with their vendeurs; adding vendeurs, credit sales, payments and promo items are done by the Shop Admin of each shop. <b>Debtors list</b>: what each vendeur owes by how long it is overdue. <b>Collections</b>: the payments taken between two dates, and over more than a month each item's stock and average credit sales.</Note>
+      : <Note i="cart" style={{ marginTop: 12 }}>To give goods on credit, press <b>New sale</b> (or the cart on a vendeur's row), choose the vendeur and the items. The vendeur owes the items' selling prices in USD; the Francs are at the internal rate. Goods can still be given when a vendeur is overdue or over the limit: the sale warns first.</Note>}
       {edit ? <VendeurForm v={edit === 'new' ? null : edit} onClose={() => setEdit(null)} /> : null}
       {pay ? <PayModal v={pay} onClose={() => setPay(null)} /> : null}
       {sale ? <SaleModal first={sale === 'pick' ? null : sale} onClose={() => setSale(null)} /> : null}
       {promo ? <PromoModal v={promo} onClose={() => setPromo(null)} /> : null}
       {stmt ? <StatementModal v={stmt} onClose={() => setStmt(null)} /> : null}
-      {invs ? <CreditInvoices vendeurs={all} onClose={() => setInvs(false)} /> : null}
-      {report ? <PromoReportModal month={report} shopName={shopName} onClose={() => { setReport(null); void refresh('vendeurs'); }} /> : null}
+      {invs ? <CreditInvoices vendeurs={all} shop={isAdmin ? shop : undefined} onClose={() => setInvs(false)} /> : null}
+      {report ? <PromoReportModal month={report} shopName={shopName} shop={isAdmin ? shop : undefined} onClose={() => { setReport(null); void refresh('vendeurs'); }} /> : null}
+      {debt ? <DebtorsModal vendeurs={vend.data ?? []} shop={shop} onClose={() => setDebt(false)} /> : null}
+      {coll ? <CollectionsModal shop={shop} onClose={() => setColl(false)} /> : null}
     </>
   );
 }
@@ -251,12 +262,13 @@ function PromoModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
 function StatementModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
   const { profile } = useAuth(), refresh = useRefresh(), toast = useToast(), a = useAction(), settings = useSettings();
   const [from, setFrom] = useState(ld(Date.now() - 90 * 864e5)), [to, setTo] = useState(today()), [st, setSt] = useState<VendeurStatement | null>(null), [tick, setTick] = useState(0);
+  const ro = profile!.role === 'admin', stHTML = st ? vendeurStatementHTML(st, settings.data?.company ?? {}, profile!.name) : '';
   useEffect(() => { void a.run(async () => setSt(await rpc<VendeurStatement>('vendeur_statement', { p_id: v.id, p_from: from, p_to: to }))); }, [v.id, from, to, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const cancelPay = (id: string, no: string) => { const r = prompt(`Cancel payment ${no}? Write the reason:`); if (!r) return; void a.run(async () => { await rpc('cancel_vendeur_payment', { p_id: id, p_reason: r }); await refresh('vendeurs', 'audit', 'report'); toast(`Payment ${no} cancelled`, 'warn'); setTick((x) => x + 1); }); };
   const cancelPromo = (id: string, no: string) => { const r = prompt(`Cancel promo ${no}? Its items go back into the stock. Write the reason:`); if (!r) return; void a.run(async () => { await rpc('cancel_promo', { p_id: id, p_reason: r }); await refresh('vendeurs', 'stock', 'audit'); toast(`Promo ${no} cancelled, items back in stock`, 'warn'); setTick((x) => x + 1); }); };
   let run = st?.brought_forward ?? 0;
   return (
-    <Modal title={`Statement of ${v.name}`} icon="doc" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Close</button><button className="btn primary" disabled={!st} onClick={() => st && printHTML(vendeurStatementHTML(st, settings.data?.company ?? {}, profile!.name))}><Icon n="printer" /> Print statement</button></>}>
+    <Modal title={`Statement of ${v.name}`} icon="doc" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Close</button><ExcelBtn html={stHTML} name={`Statement ${v.name}`} /><button className="btn primary" disabled={!st} onClick={() => printHTML(stHTML)}><Icon n="printer" /> Print statement</button></>}>
       <div className="frow three"><div className="field"><label>From</label><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div><div className="field"><label>To</label><input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
         <div className="field"><label>Owed today</label><div style={{ paddingTop: 8 }}><b>{fUSD(v.balance)}</b> <VendeurChips v={v} /></div></div></div>
       {!st ? <Empty i="refresh" t="Loading the statement" /> : <>
@@ -265,10 +277,10 @@ function StatementModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
           {st.lines.map((l, i) => { run += l.dr - l.cr; return <tr key={i}><td className="nw">{ddmm(l.date)}</td><td className="nw">{l.no}</td><td>{l.what}{(l.items ?? []).map((it, k) => <div key={k} className="stitem"><span>{it.qty} {it.unit} {it.name}</span><span>{fUSD(it.amount)}</span></div>)}{l.due ? <div className="code">due {ddmm(l.due)}</div> : null}</td><td className="r nw">{l.dr ? fUSD(l.dr) : ''}</td><td className="r nw">{l.cr ? fUSD(l.cr) : ''}</td><td className="r nw">{fUSD(run)}</td></tr>; })}
           <tr><td colSpan={3}><b>Totals</b></td><td className="r nw"><b>{fUSD(st.total_dr)}</b></td><td className="r nw"><b>{fUSD(st.total_cr)}</b></td><td className="r nw"><b>{fUSD(st.closing)}</b></td></tr></tbody></table></div>
         {st.payments.length ? <><h3 style={{ marginTop: 16 }}><Icon n="cash" /> Payments</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{st.payments.map((x) => <tr key={x.id}><td className="nw">{x.no}<div className="code">{dt(x.at)}, {x.by_name}</div></td><td><div>{[x.paid_usd ? fUSD(x.paid_usd) : '', x.paid_cdf ? `${fCDF(x.paid_cdf)} at ${x.usd_rate ?? ''}` : ''].filter(Boolean).join(' + ')}{x.change_cdf ? `, ${fCDF(x.change_cdf)} given back` : ''}</div>{x.note}{x.status === 'cancelled' ? <div className="code bad">Cancelled: {x.cancel_reason}</div> : null}</td>
-          <td className="r nw">{x.status === 'cancelled' ? <s>{fUSD(x.amount)}</s> : fUSD(x.amount)}</td><td style={{ width: 1 }}>{x.status === 'ok' ? <button className="btn sm" disabled={a.busy} onClick={() => cancelPay(x.id, x.no)}><Icon n="x" /> Cancel</button> : null}</td></tr>)}</tbody></table></div></> : null}
+          <td className="r nw">{x.status === 'cancelled' ? <s>{fUSD(x.amount)}</s> : fUSD(x.amount)}</td><td style={{ width: 1 }}>{x.status === 'ok' && !ro ? <button className="btn sm" disabled={a.busy} onClick={() => cancelPay(x.id, x.no)}><Icon n="x" /> Cancel</button> : null}</td></tr>)}</tbody></table></div></> : null}
         {st.promos.length ? <><h3 style={{ marginTop: 16 }}><Icon n="gift" /> Promo items given (not owed)</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{st.promos.map((p) => <tr key={p.id}><td className="nw">{p.no}<div className="code">{ddmm(p.date)}{p.invoice ? `, with ${p.invoice}` : ''}</div></td>
           <td>{(p.items ?? []).map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}{p.note ? <div className="code">{p.note}</div> : null}</td><td className="r nw">{sum(p.items ?? [], (i) => i.qty)} pcs</td>
-          <td style={{ width: 1 }}>{p.status === 'settled' ? <span className="chip ok">Settled</span> : <button className="btn sm" disabled={a.busy} onClick={() => cancelPromo(p.id, p.no)}><Icon n="x" /> Cancel</button>}</td></tr>)}</tbody></table></div></> : null}
+          <td style={{ width: 1 }}>{p.status === 'settled' ? <span className="chip ok">Settled</span> : ro ? null : <button className="btn sm" disabled={a.busy} onClick={() => cancelPromo(p.id, p.no)}><Icon n="x" /> Cancel</button>}</td></tr>)}</tbody></table></div></> : null}
       </>}
       <div className="lerr">{a.err}</div>
     </Modal>
@@ -277,13 +289,17 @@ function StatementModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
 
 /** The promo report of a period: From and To dates, with This month, Last month, Last 3 months and Last 6 months a click
  *  away. The promo items given out in those dates, by quantity; Keep saves it, Settle closes the open ones. */
-export function PromoReportModal({ month: m0, shopName, onClose }: { month: string; shopName: string; onClose: () => void }) {
-  const { profile } = useAuth(), refresh = useRefresh(), toast = useToast(), a = useAction(), settings = useSettings();
+export function PromoReportModal({ month: m0, shopName: name0, shop, onClose }: { month: string; shopName: string; shop?: string; onClose: () => void }) {
+  const { profile } = useAuth(), refresh = useRefresh(), toast = useToast(), a = useAction(), settings = useSettings(), shops = useShops();
+  // the Admin views and prints the report of a shop (chosen here); only the Shop Admin keeps, settles or cancels
+  const ro = profile!.role === 'admin', open = (shops.data ?? []).filter((x) => x.active);
+  const [pick, setPick] = useState(shop && shop !== 'all' ? shop : ''), sh = ro ? pick || open[0]?.id || '' : null;
+  const shopName = ro ? open.find((x) => x.id === sh)?.name ?? '' : name0;
   const t0 = today(), monthEnd = (m: string) => { const d = new Date(m + 'T12:00:00'); d.setMonth(d.getMonth() + 1, 0); return ld(d); };
   const [from, setFrom] = useState(m0.slice(0, 8) + '01'), [to, setTo] = useState(() => { const e = monthEnd(m0.slice(0, 8) + '01'); return e > t0 ? t0 : e; });
   const [view, setView] = useState<PromoReport['reports'][number] | null>(null);
   const f = from <= to ? from : to, tt = from <= to ? to : from;
-  const rep = usePromoRange(f, tt), d = rep.data;
+  const rep = usePromoRange(f, tt, !ro || !!sh, sh), d = rep.data;
   // quick periods: whole calendar months (the current month up to today)
   const monthsBack = (n: number) => { const d0 = new Date(t0 + 'T12:00:00'); d0.setDate(1); d0.setMonth(d0.getMonth() - n); return ld(d0); };
   const quick: [string, string, string][] = [['This month', t0.slice(0, 8) + '01', t0], ['Last month', monthsBack(1), monthEnd(monthsBack(1))],
@@ -304,12 +320,14 @@ export function PromoReportModal({ month: m0, shopName, onClose }: { month: stri
   const shown: PromoData | undefined = view?.data ?? d;
   const repName = (r: { month: string; from?: string | null; to?: string | null }) => (r.from && r.to ? `${dd(r.from)} to ${dd(r.to)}` : monthName(r.month));
   return (
-    <Modal title="Promo report" icon="gift" xl onClose={onClose} foot={view ? <><button className="btn" onClick={() => setView(null)}>Back</button><button className="btn primary" onClick={() => printIt(view.data, view.status)}><Icon n="printer" /> Print</button></>
-      : <><button className="btn" onClick={onClose}>Close</button><span className="sp" /><button className="btn" disabled={!d?.items?.length} onClick={() => d && printIt(d, kept ? 'kept' : 'open')}><Icon n="printer" /> Print</button>
-        <button className="btn" id="promokeep" disabled={a.busy || !d?.n} onClick={() => void close('keep')}><Icon n="doc" /> Keep report</button>
-        <button className="btn primary" id="promosettle" disabled={a.busy || !d?.open_n} onClick={() => void close('settle')}><Icon n="check" /> Settle</button></>}>
+    <Modal title="Promo report" icon="gift" xl onClose={onClose} foot={view ? <><button className="btn" onClick={() => setView(null)}>Back</button><ExcelBtn html={promoReportHTML(view.data, settings.data?.company ?? {}, shopName, profile!.name, view.status)} name={`Promo report ${shopName}`} /><button className="btn primary" onClick={() => printIt(view.data, view.status)}><Icon n="printer" /> Print</button></>
+      : <><button className="btn" onClick={onClose}>Close</button><span className="sp" /><ExcelBtn html={d?.items?.length ? promoReportHTML(d, settings.data?.company ?? {}, shopName, profile!.name, kept ? 'kept' : 'open') : ''} name={`Promo report ${shopName}`} />
+        <button className="btn" disabled={!d?.items?.length} onClick={() => d && printIt(d, kept ? 'kept' : 'open')}><Icon n="printer" /> Print</button>
+        {ro ? null : <><button className="btn" id="promokeep" disabled={a.busy || !d?.n} onClick={() => void close('keep')}><Icon n="doc" /> Keep report</button>
+        <button className="btn primary" id="promosettle" disabled={a.busy || !d?.open_n} onClick={() => void close('settle')}><Icon n="check" /> Settle</button></>}</>}>
       {view ? <Note i="doc">{view.status === 'settled' ? 'Settled' : 'Kept'} report of {repName(view)}, {dt(view.at)} by {view.by_name}.</Note> : <>
         <div className="toolbar" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          {ro ? <div className="field" style={{ margin: 0 }}><label htmlFor="pshop">Shop</label><select id="pshop" className="input" value={sh ?? ''} onChange={(e) => setPick(e.target.value)}>{open.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div> : null}
           <div className="field" style={{ margin: 0 }}><label htmlFor="pfrom">From</label><input id="pfrom" className="input" type="date" value={from} max={t0} onChange={(e) => e.target.value && setFrom(e.target.value)} /></div>
           <div className="field" style={{ margin: 0 }}><label htmlFor="pto">To</label><input id="pto" className="input" type="date" value={to} max={t0} onChange={(e) => e.target.value && setTo(e.target.value)} /></div>
           <div className="seg" id="pquick">{quick.map(([l, a1, b1]) => <button key={l} type="button" className={f === a1 && tt === b1 ? 'on' : ''} onClick={() => { setFrom(a1); setTo(b1); }}>{l}</button>)}</div>
@@ -325,8 +343,8 @@ export function PromoReportModal({ month: m0, shopName, onClose }: { month: stri
           <tr><td><b>Total</b></td><td className="r nw"><b>{shown.pcs}</b></td><td className="r nw"><b>{shown.cash_pcs ?? '-'}</b></td><td className="r nw"><b>{shown.credit_pcs ?? shown.pcs}</b></td></tr></tbody></table></div>}
       {!view && d?.cash_promos?.length ? <><h3 style={{ marginTop: 16 }}><Icon n="gift" /> Given with cash sales</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{d.cash_promos.map((p) => <tr key={p.id}>
         <td className="nw">{p.no}<div className="code">{ddmm(p.date)}{p.invoice ? `, with ${p.invoice}` : ''}, {p.by_name}</div></td><td>{(p.items ?? []).map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}</td><td className="r nw">{sum(p.items ?? [], (i) => i.qty)} pcs</td>
-        <td style={{ width: 1 }}>{(p as { status?: string }).status === 'settled' ? <span className="chip ok">Settled</span> : <button className="btn sm" disabled={a.busy} onClick={() => cancelCash(p.id, p.no)}><Icon n="x" /> Cancel</button>}</td></tr>)}</tbody></table></div></> : null}
-      {!view ? <Note i="gift" style={{ marginTop: 12 }}>Choose the dates, or press <b>This month</b>, <b>Last month</b>, <b>Last 3 months</b> or <b>Last 6 months</b>. <b>Keep report</b> saves it as it is; its promos stay open. <b>Settle</b> closes the open promo items of these dates: their count starts again at zero, and the settled report stays here to view and print.</Note> : null}
+        <td style={{ width: 1 }}>{(p as { status?: string }).status === 'settled' ? <span className="chip ok">Settled</span> : ro ? null : <button className="btn sm" disabled={a.busy} onClick={() => cancelCash(p.id, p.no)}><Icon n="x" /> Cancel</button>}</td></tr>)}</tbody></table></div></> : null}
+      {!view && !ro ? <Note i="gift" style={{ marginTop: 12 }}>Choose the dates, or press <b>This month</b>, <b>Last month</b>, <b>Last 3 months</b> or <b>Last 6 months</b>. <b>Keep report</b> saves it as it is; its promos stay open. <b>Settle</b> closes the open promo items of these dates: their count starts again at zero, and the settled report stays here to view and print.</Note> : null}
       {!view && d?.reports.length ? <><h3 style={{ marginTop: 16 }}><Icon n="doc" /> Reports kept and settled</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{d.reports.map((r) => <tr key={r.id}><td><b>{repName(r)}</b><div className="code">{dt(r.at)}, {r.by_name}</div></td>
         <td>{r.status === 'settled' ? <span className="chip ok">Settled</span> : <span className="chip warn">Kept</span>}</td><td className="r nw">{r.data?.pcs ?? '-'} pieces</td>
         <td style={{ width: 1 }}><button className="btn sm" onClick={() => setView(r)}><Icon n="eye" /> View</button></td></tr>)}</tbody></table></div></> : null}
@@ -474,15 +492,17 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
 
 /** The shop's credit sales (sales to vendeurs): find one, view or print it, edit its quantities or delete it. No
  *  passcode: they are the vendeurs' own invoices. */
-function CreditInvoices({ vendeurs, onClose }: { vendeurs: Vendeur[]; onClose: () => void }) {
-  const { profile } = useAuth(), sid = profile!.shop_id!;
-  const shops = useShops(), settings = useSettings(), shop = shops.data?.find((x) => x.id === sid);
+function CreditInvoices({ vendeurs, shop: pick, onClose }: { vendeurs: Vendeur[]; shop?: string; onClose: () => void }) {
+  // the Admin (pick: a shop or 'all') only views and prints; the Shop Admin also edits and deletes
+  const { profile } = useAuth(), ro = pick !== undefined, sid = ro ? (pick === 'all' ? null : pick) : profile!.shop_id!;
+  const shops = useShops(), settings = useSettings(), shopOf = (i: Invoice) => shops.data?.find((x) => x.id === i.shop_id);
   const [f, setF] = useState<'7' | '30' | 'all'>('30'), [who, setWho] = useState(''), [q, setQ] = useState('');
   const [view, setView] = useState<Invoice | null>(null), [edit, setEdit] = useState<Invoice | null>(null), [del, setDel] = useState<Invoice | null>(null);
   const since = f === 'all' ? null : new Date(Date.now() - (f === '7' ? 6 : 29) * 864e5).toISOString().slice(0, 10);
   const inv = useQuery({ queryKey: ['invoices', 'credit', sid, since, who], queryFn: async () => {
     let x = supabase.from('invoices').select('*, items:invoice_items(line_no,product_id,name,unit,mult,piece,qty,price,line,price_usd,line_usd), edits:invoice_edits(at,by_name,reason,from_total,to_total)')
-      .eq('shop_id', sid).not('vendeur_id', 'is', null).order('t', { ascending: false }).limit(500);
+      .not('vendeur_id', 'is', null).order('t', { ascending: false }).limit(500);
+    if (sid) x = x.eq('shop_id', sid);
     if (since) x = x.gte('t', since);
     if (who) x = x.eq('vendeur_id', who);
     const l = rows<Invoice>(await x);
@@ -491,7 +511,7 @@ function CreditInvoices({ vendeurs, onClose }: { vendeurs: Vendeur[]; onClose: (
   } });
   const ql = q.trim().toLowerCase(), list = (inv.data ?? []).filter((i) => !ql || i.no.toLowerCase().includes(ql) || (i.customer ?? '').toLowerCase().includes(ql));
   const usd = (i: Invoice) => (i.credit_usd != null ? Number(i.credit_usd) : i.total / (Number(i.usd_rate || i.rate) || 1));
-  const print = (i: Invoice) => { if (shop && settings.data) printHTML(receiptHTML(i, settings.data.company, shop, { copy: 'client', dup: true })); };
+  const print = (i: Invoice) => { const shop = shopOf(i); if (shop && settings.data) printHTML(receiptHTML(i, settings.data.company, shop, { copy: 'client', dup: true })); };
   return (
     <Modal title="Credit sale invoices" icon="receipt" xl onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
       <div className="toolbar"><div className="seg">{([['7', '7 days'], ['30', '30 days'], ['all', 'All']] as const).map(([k, l]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}</button>)}</div>
@@ -499,15 +519,15 @@ function CreditInvoices({ vendeurs, onClose }: { vendeurs: Vendeur[]; onClose: (
         <div className="search"><Icon n="search" /><input placeholder="Invoice number or vendeur" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <span className="chip">{list.length} invoices, {fUSD(sum(list, usd))}</span></div>
       <div className="tw" style={{ maxHeight: '58vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>{list.length ? <table className="t" id="creditlist"><thead><tr><th>Invoice</th><th>Date</th><th>Vendeur</th><th>Items</th><th className="r">Amount</th><th>Due</th><th /></tr></thead><tbody>
-        {list.map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.edits?.length ? <> <span className="chip warn">Edited</span></> : null}</td><td className="nw">{dt(i.t)}</td><td>{i.customer}</td>
+        {list.map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.edits?.length ? <> <span className="chip warn">Edited</span></> : null}</td><td className="nw">{dt(i.t)}</td><td>{i.customer}{ro && !sid ? <div className="code">{shopOf(i)?.name}</div> : null}</td>
           <td className="code">{i.items.map((x) => `${x.qty} ${x.piece ? 'piece' : x.unit} ${x.name}`).join(', ')}</td>
           <td className="r nw"><b>{fUSD(usd(i))}</b><div className="code">{fCDF(i.total)}</div></td><td className="nw">{i.due_date ? ddmm(i.due_date) : '-'}</td>
           <td><div className="act"><button title="View" aria-label={`View ${i.no}`} onClick={() => setView(i)}><Icon n="eye" /></button><button title="Print" aria-label={`Print ${i.no}`} onClick={() => print(i)}><Icon n="printer" /></button>
-            {i.credit_usd != null && settings.data?.features?.credit_edit ? <button title="Edit" aria-label={`Edit ${i.no}`} onClick={() => setEdit(i)}><Icon n="edit" /></button> : null}
-            <button title="Delete" aria-label={`Delete ${i.no}`} onClick={() => setDel(i)}><Icon n="trash" /></button></div></td></tr>)}
+            {!ro && i.credit_usd != null && settings.data?.features?.credit_edit ? <button title="Edit" aria-label={`Edit ${i.no}`} onClick={() => setEdit(i)}><Icon n="edit" /></button> : null}
+            {ro ? null : <button title="Delete" aria-label={`Delete ${i.no}`} onClick={() => setDel(i)}><Icon n="trash" /></button>}</div></td></tr>)}
       </tbody></table> : <Empty i="receipt" t={inv.isLoading ? 'Loading' : inv.error ? (inv.error as Error).message : 'No credit sales in these dates'} />}</div>
-      {view && shop && settings.data ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<><button className="btn" onClick={() => setView(null)}>Close</button><button className="btn ghost" onClick={() => print(view)}><Icon n="printer" /> Print</button></>}>
-        <div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, settings.data.company, shop, { copy: 'client', dup: true }) }} />
+      {view && shopOf(view) && settings.data ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<><button className="btn" onClick={() => setView(null)}>Close</button><button className="btn ghost" onClick={() => print(view)}><Icon n="printer" /> Print</button></>}>
+        <div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, settings.data.company, shopOf(view)!, { copy: 'client', dup: true }) }} />
         {view.edits?.length ? <Note i="edit" warn>Edited {view.edits.length} time{view.edits.length > 1 ? 's' : ''}. Last change by {view.edits.at(-1)!.by_name} on {dt(view.edits.at(-1)!.at)}: {view.edits.at(-1)!.reason}</Note> : null}
       </Modal> : null}
       {edit ? <EditCreditSale inv={edit} onClose={() => setEdit(null)} /> : null}

@@ -643,6 +643,7 @@ button.uchip svg{font-size:11px}
 .mcbox span{color:var(--muted);font-size:13.5px}
 .mcbtns{display:flex;gap:10px;margin-top:10px;width:100%}
 .mcbtns .btn{flex:1;justify-content:center}
+.doc .t th.c{text-align:center}.doc .avgsales th,.doc .avgsales td{padding:5px 7px;font-size:12.5px}
 
 /* Discounts given: every column on a wide screen; on a phone the details sit under the invoice number */
 #disclist .dn{display:none}

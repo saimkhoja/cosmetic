@@ -11,6 +11,8 @@ import { rows, rpc, supabase } from '../lib/supabase';
 import type { Invoice } from '../lib/types';
 import { CategoryChart, unitsText } from '../components/CategoryChart';
 import { PromoReportModal } from './Vendeurs';
+import { ExcelBtn, ItemSalesModal } from '../components/AdminReports';
+import { monthEnd, monthsBack, monthsIn } from '../lib/reports';
 
 export default function Reports() {
   const { profile } = useAuth();
@@ -18,7 +20,7 @@ export default function Reports() {
   // opened from the global search on an invoice: that day and that shop
   const [params] = useSearchParams(), day = /^\d{4}-\d{2}-\d{2}$/.test(params.get('day') ?? '') ? params.get('day')! : null;
   const [from, setFrom] = useState(day ?? ld(Date.now() - 6 * 864e5)), [to, setTo] = useState(day ?? today()), [shop, setShop] = useState(params.get('shop') ?? 'all');
-  const [doc, setDoc] = useState<{ title: string; html: string; slip: boolean } | null>(null), [cat, setCat] = useState<CategorySales | null>(null);
+  const [doc, setDoc] = useState<{ title: string; html: string; slip: boolean } | null>(null), [cat, setCat] = useState<CategorySales | null>(null), [avg, setAvg] = useState(false);
   const settings = useSettings(), shops = useShops(), cats = useCategories();
   const sid = isAdmin ? (shop === 'all' ? null : shop) : profile!.shop_id;
   const rep = useReport(from <= to ? from : to, from <= to ? to : from, sid);
@@ -29,7 +31,9 @@ export default function Reports() {
   // with Vendeurs on, Sales opens its breakdown: cash sales and credit sales
   const splitOn = !!settings.data?.features?.vendeurs && !!r?.credit, [split, setSplit] = useState(false), [discs, setDiscs] = useState(false);
   const shopName = (id: string) => shops.data?.find((s) => s.id === id)?.name ?? '';
-  const setRange = (k: string) => { const n = Date.now(), D = 864e5; setTo(today()); setFrom(k === 'today' ? today() : k === '7' ? ld(n - 6 * D) : k === '30' ? ld(n - 29 * D) : today().slice(0, 8) + '01'); };
+  const setRange = (k: string) => { const n = Date.now(), D = 864e5; setTo(today()); setFrom(k === 'today' ? today() : k === '7' ? ld(n - 6 * D) : k === '30' ? ld(n - 29 * D) : today().slice(0, 8) + '01');
+    // whole months before this one: last month, the last 3 months
+    if (k === 'last' || k === '3m') { setFrom(monthsBack(today(), k === 'last' ? 1 : 3)); setTo(monthEnd(monthsBack(today(), 1))); } };
   // the Shop Admin prints the shift end report with the passcode the Admin gave, for every till (combined) or one till.
   // Today: the shift since the last one printed for that choice, then a new shift starts. A past day: the whole day.
   // A shift already printed can be printed again as it was.
@@ -87,14 +91,15 @@ export default function Reports() {
   };
   return (
     <>
-      <Head t="Sales report" s={isAdmin ? 'Pick the dates, then print. A single day, such as Today, prints the day end report for the shop. Choose a shop for its cash report: sales, credit collections, exchanges and expenses, in CDF and USD.' : 'Pick the dates, then print. A single day, such as Today, prints the shift end report for the shop, with the passcode the Admin gave you.'} a={isAdmin && sid ? <><button className="btn" disabled={!r} onClick={print}><Icon n="printer" /> {single ? 'Day end slip' : 'Sales report'}</button><button className="btn primary" id="cashrep" disabled={cb.busy} onClick={() => void printCash()}><Icon n="printer" /> Print cash report</button></>
-        : <>{promoOn ? <button className="btn ghost" id="promorep2" onClick={() => setPromo(true)}><Icon n="gift" /> Promo report</button> : null}<button className="btn primary" disabled={!r} onClick={print}><Icon n="printer" /> {single ? 'Print day end report' : 'Print or save as PDF'}</button></>} />
+      <Head t="Sales report" s={isAdmin ? 'Pick the dates, then print. A single day, such as Today, prints the day end report for the shop. Choose a shop for its cash report: sales, credit collections, exchanges and expenses, in CDF and USD.' : 'Pick the dates, then print. A single day, such as Today, prints the shift end report for the shop, with the passcode the Admin gave you.'} a={<>{isAdmin ? <button className="btn ghost" id="avgsales" onClick={() => setAvg(true)}><Icon n="chart" /> Stock and average sales</button> : null}{isAdmin && sid ? <><button className="btn" disabled={!r} onClick={print}><Icon n="printer" /> {single ? 'Day end slip' : 'Sales report'}</button><button className="btn primary" id="cashrep" disabled={cb.busy} onClick={() => void printCash()}><Icon n="printer" /> Print cash report</button></>
+        : <>{promoOn ? <button className="btn ghost" id="promorep2" onClick={() => setPromo(true)}><Icon n="gift" /> Promo report</button> : null}<button className="btn primary" disabled={!r} onClick={print}><Icon n="printer" /> {single ? 'Print day end report' : 'Print or save as PDF'}</button></>}</>} />
       <div className="card"><div className="rangebar">
         <div className="field"><label>From</label><input type="date" className="input" value={from} max={today()} onChange={(e) => setFrom(e.target.value)} /></div>
         <div className="field"><label>To</label><input type="date" className="input" value={to} max={today()} onChange={(e) => setTo(e.target.value)} /></div>
         {isAdmin ? <div className="field"><label>Shop</label><select className="input" value={shop} onChange={(e) => setShop(e.target.value)}><option value="all">All shops</option>{(shops.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div> : null}
-        <div className="seg">{[['today', 'Today'], ['7', '7 days'], ['30', '30 days'], ['month', 'This month']].map(([k, l]) => <button key={k} onClick={() => setRange(k)}>{l}</button>)}</div>
+        <div className="seg">{[['today', 'Today'], ['7', '7 days'], ['30', '30 days'], ['month', 'This month'], ...(isAdmin ? [['last', 'Last month'], ['3m', '3 months']] : [])].map(([k, l]) => <button key={k} onClick={() => setRange(k)}>{l}</button>)}</div>
       </div></div>
+      {isAdmin && monthsIn(from <= to ? from : to, from <= to ? to : from) > 1 ? <Note i="chart" style={{ marginBottom: 12 }}>More than a month: see each item's stock and average sales per month for these dates{sid ? '' : ', all shops together and shop by shop'}. <button className="linkbtn" id="avgnote" onClick={() => setAvg(true)}>Stock and average sales by item</button></Note> : null}
       {cb.err ? <Note warn i="alert">{cb.err}</Note> : null}
       {split && r?.credit ? <Modal title="Sales: cash and credit" icon="receipt" wide onClose={() => setSplit(false)} foot={<button className="btn" onClick={() => setSplit(false)}>Close</button>}>
         <p className="code">{r.from === r.to ? r.from : `${r.from} to ${r.to}`}{sid ? `, ${shopName(sid)}` : ', all shops'}</p>
@@ -164,7 +169,8 @@ export default function Reports() {
         <div className="lerr">{pa.err}</div>
         <Note i="shield">It needs the connection.</Note>
       </Modal> : null}
-      {doc ? <Modal title={doc.title} icon="doc" wide={!doc.slip} onClose={() => setDoc(null)} foot={<><button className="btn" onClick={() => setDoc(null)}>Close</button><button className="btn primary" onClick={() => printHTML(doc.html)}><Icon n="printer" /> Print</button></>}>
+      {avg ? <ItemSalesModal init={{ from: from <= to ? from : to, to: from <= to ? to : from, shop }} onClose={() => setAvg(false)} /> : null}
+      {doc ? <Modal title={doc.title} icon="doc" wide={!doc.slip} onClose={() => setDoc(null)} foot={<><button className="btn" onClick={() => setDoc(null)}>Close</button>{doc.slip ? null : <ExcelBtn html={doc.html} name={doc.title} />}<button className="btn primary" onClick={() => printHTML(doc.html)}><Icon n="printer" /> Print</button></>}>
         <div className={doc.slip ? 'rwrap' : ''} id="slips" style={doc.slip ? { display: 'grid', gap: 14 } : undefined} dangerouslySetInnerHTML={{ __html: doc.html }} /></Modal> : null}
     </>
   );

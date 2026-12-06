@@ -11,6 +11,7 @@ import { useGrns, useLedgers, useProducts, useRefresh, useSettings, useSuppliers
 import { rows, rpc, supabase } from '../lib/supabase';
 import { bookRate, dt, esc, fCDF, fUSD, ld, sum, today } from '../lib/format';
 import { balTxt, bookHTML, printHTML, statementHTML } from '../lib/print';
+import { downloadExcel } from '../lib/excel';
 import { Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
 import type { AccountGroup, Cur, DayBookEntry, Grn, Ledger, Payable, Statement, Supplier } from '../lib/types';
 import { SupplierReturnsList } from './Stores';
@@ -25,7 +26,8 @@ export const usePayables = (enabled = true) => useQuery({ queryKey: ['books', 'p
 const monthStart = () => today().slice(0, 8) + '01';
 function useDoc() {
   const { profile } = useAuth(), settings = useSettings();
-  return (title: string, sub: string, body: string) => printHTML(bookHTML(settings.data?.company ?? {}, title, sub, body, profile!.name));
+  // excel: saved as an Excel workbook instead of printed
+  return (title: string, sub: string, body: string, excel = false) => { const h = bookHTML(settings.data?.company ?? {}, title, sub, body, profile!.name); if (excel) downloadExcel(h, title); else printHTML(h); };
 }
 
 export default function Accounts() {
@@ -178,10 +180,10 @@ function Bills() {
   const ages = (p: Payable) => { const b = [0, 0, 0, 0, 0]; p.bills.forEach((x) => { const d = x.days_overdue; b[d <= 0 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : d <= 90 ? 3 : 4] += x.outstanding; }); return b; };
   const P = (pay.data ?? []).filter((p) => Math.abs(p.balance) > 0.005 || p.bills.length);
   const tot = [0, 1, 2, 3, 4].map((k) => sum(P, (p) => ages(p)[k]));
-  const print = () => doc('Money owed to suppliers', `as of ${today()}`, `<table class="t"><thead><tr><th>Supplier</th><th class="r">Balance</th><th class="r">Not due</th><th class="r">1-30</th><th class="r">31-60</th><th class="r">61-90</th><th class="r">Over 90</th></tr></thead><tbody>${P.map((p) => { const a = ages(p); return `<tr><td>${esc(p.name)}</td><td class="r">${balTxt(-p.balance)}</td>${a.map((x) => `<td class="r">${x ? fUSD(x) : ''}</td>`).join('')}</tr>`; }).join('')}<tr><td><b>Total</b></td><td class="r"><b>${fUSD(-sum(P, (p) => -p.balance))}</b></td>${tot.map((x) => `<td class="r"><b>${fUSD(x)}</b></td>`).join('')}</tr></tbody></table><p>Days overdue counted from each bill's due date. Balances include opening balances and amounts not matched to a bill.</p>`);
+  const print = (xl = false) => doc('Money owed to suppliers', `as of ${today()}`, `<table class="t"><thead><tr><th>Supplier</th><th class="r">Balance</th><th class="r">Not due</th><th class="r">1-30</th><th class="r">31-60</th><th class="r">61-90</th><th class="r">Over 90</th></tr></thead><tbody>${P.map((p) => { const a = ages(p); return `<tr><td>${esc(p.name)}</td><td class="r">${balTxt(-p.balance)}</td>${a.map((x) => `<td class="r">${x ? fUSD(x) : ''}</td>`).join('')}</tr>`; }).join('')}<tr><td><b>Total</b></td><td class="r"><b>${fUSD(-sum(P, (p) => -p.balance))}</b></td>${tot.map((x) => `<td class="r"><b>${fUSD(x)}</b></td>`).join('')}</tr></tbody></table><p>Days overdue counted from each bill's due date. Balances include opening balances and amounts not matched to a bill.</p>`, xl);
   return (
     <>
-      <div className="toolbar"><span className="sp" /><button className="btn ghost" onClick={print}><Icon n="printer" /> Print</button><button className="btn primary" onClick={() => setBill('direct')}><Icon n="plus" /> Other bill</button></div>
+      <div className="toolbar"><span className="sp" /><button className="btn ghost" onClick={() => print(true)}><Icon n="download" /> Excel</button><button className="btn ghost" onClick={() => print()}><Icon n="printer" /> Print</button><button className="btn primary" onClick={() => setBill('direct')}><Icon n="plus" /> Other bill</button></div>
       <div className="card p0"><div style={{ padding: '16px 16px 0' }}><h3><Icon n="truck" /> Goods received, bill not entered ({waiting.length})</h3></div>
         {waiting.length ? <div className="tw"><table className="t"><tbody>{waiting.map((g) => <tr key={g.id}><td><b>{g.no}</b><div className="code">{dt(g.received_at)}, {g.received_by_name}</div></td><td>{suppliers.data?.find((s) => s.id === g.supplier_id)?.name}{g.ref ? <div className="code">{g.ref}</div> : null}</td><td className="r">{fUSD(sum(g.grn_items, (i) => i.qty * Number(i.std_cost_usd ?? 0)))}<div className="code">at item cost</div></td><td><button className="btn primary sm" onClick={() => setBill(g)}><Icon n="receipt" /> Enter bill</button></td></tr>)}</tbody></table></div> : <Empty i="check" t="Every goods receipt has its bill" />}</div>
       <div className="kpis">{['Not yet due', '1 to 30 days late', '31 to 60 days late', '61 to 90 days late', 'Over 90 days late'].map((l, k) => <Kpi key={l} i={k ? 'alert' : 'clock'} l={l} tone={k === 0 ? '' : k === 1 ? 'warn' : 'bad'}><Dual2 b={fUSD(tot[k])} s="still to pay" /></Kpi>)}</div>
@@ -262,7 +264,7 @@ function Vouchers() {
   const [from, setFrom] = useState(today()), [to, setTo] = useState(today()), [type, setType] = useState(''), [make, setMake] = useState<string | null>(null), [cancel, setCancel] = useState<DayBookEntry | null>(null);
   const book = useQuery({ queryKey: ['books', 'daybook', from, to, type], queryFn: () => rpc<DayBookEntry[]>('day_book', { p_from: from <= to ? from : to, p_to: from <= to ? to : from, p_type: type || null }) });
   const doc = useDoc(), list = book.data ?? [];
-  const print = () => doc('Day book', `${from} to ${to}${type ? ', ' + VTYPES[type] : ''}`, `<table class="t"><thead><tr><th>Date</th><th>Voucher</th><th>Particulars</th><th class="r">Debit USD</th><th class="r">Credit USD</th></tr></thead><tbody>${list.map((v) => `<tr><td>${v.date}</td><td>${esc(v.no)}<br><small>${VTYPES[v.type]}${v.status === 'cancelled' ? ', CANCELLED' : ''}</small></td><td>${esc(v.narration)}${mergeCurrencies(v.lines, (l) => l.account).map((l) => `<br><small>${l.side} ${esc(l.account)}${l.cdf ? ' ' + fCDF(l.cdf) : ''}${l.cdf && l.usd ? ' + ' + fUSD(l.usd) : ''}</small>`).join('')}</td><td class="r">${fUSD(sum(v.lines.filter((l) => l.side === 'Dr'), (l) => l.base))}</td><td class="r">${fUSD(sum(v.lines.filter((l) => l.side === 'Cr'), (l) => l.base))}</td></tr>`).join('') || '<tr><td colspan="5">No vouchers</td></tr>'}</tbody></table>`);
+  const print = (xl = false) => doc('Day book', `${from} to ${to}${type ? ', ' + VTYPES[type] : ''}`, `<table class="t"><thead><tr><th>Date</th><th>Voucher</th><th>Particulars</th><th class="r">Debit USD</th><th class="r">Credit USD</th></tr></thead><tbody>${list.map((v) => `<tr><td>${v.date}</td><td>${esc(v.no)}<br><small>${VTYPES[v.type]}${v.status === 'cancelled' ? ', CANCELLED' : ''}</small></td><td>${esc(v.narration)}${mergeCurrencies(v.lines, (l) => l.account).map((l) => `<br><small>${l.side} ${esc(l.account)}${l.cdf ? ' ' + fCDF(l.cdf) : ''}${l.cdf && l.usd ? ' + ' + fUSD(l.usd) : ''}</small>`).join('')}</td><td class="r">${fUSD(sum(v.lines.filter((l) => l.side === 'Dr'), (l) => l.base))}</td><td class="r">${fUSD(sum(v.lines.filter((l) => l.side === 'Cr'), (l) => l.base))}</td></tr>`).join('') || '<tr><td colspan="5">No vouchers</td></tr>'}</tbody></table>`, xl);
   return (
     <>
       <div className="toolbar">{['payment', 'receipt', 'contra', 'journal'].map((k) => <button key={k} className="btn primary sm" onClick={() => setMake(k)}><Icon n="plus" /> {VTYPES[k]}</button>)}<button className="btn ghost sm" onClick={() => setMake('debit_note')}>Debit note</button><button className="btn ghost sm" onClick={() => setMake('credit_note')}>Credit note</button></div>
@@ -270,7 +272,7 @@ function Vouchers() {
         <div className="field"><label>From</label><input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
         <div className="field"><label>To</label><input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} /></div>
         <div className="field"><label>Type</label><select className="input" value={type} onChange={(e) => setType(e.target.value)}><option value="">All vouchers</option>{Object.entries(VTYPES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
-        <button className="btn ghost" onClick={print}><Icon n="printer" /> Print day book</button></div></div>
+        <button className="btn ghost" onClick={() => print(true)}><Icon n="download" /> Excel</button><button className="btn ghost" onClick={() => print()}><Icon n="printer" /> Print day book</button></div></div>
       <div className="card p0"><div className="tw">{list.length ? <table className="t"><thead><tr><th>Date</th><th>Voucher</th><th>Particulars</th><th className="r">Amount</th><th /></tr></thead><tbody>
         {list.map((v) => <tr key={v.id} style={v.status === 'cancelled' ? { opacity: 0.55 } : undefined}><td className="nw">{v.date}</td><td className="nw"><b>{v.no}</b><div className="code">{VTYPES[v.type]}</div>{v.status === 'cancelled' ? <span className="chip bad" title={v.cancel_reason ?? ''}>Cancelled</span> : null}</td>
           <td>{v.narration}{mergeCurrencies(v.lines, (l) => l.account).map((l, k) => <div key={k} className="code"><span className={l.side === 'Dr' ? 'dr' : 'cr'}>{l.side}</span> {l.account}{l.cdf ? ` · ${fCDF(l.cdf)} @ ${l.cdf_rate}` : ''}{l.cdf && l.usd ? ` + ${fUSD(l.usd)}` : ''} · {fUSD(l.base)}{l.memo ? ` · ${l.memo}` : ''}</div>)}<div className="code">by {v.created_by_name}</div></td>
@@ -309,6 +311,7 @@ export function StatementView({ ledgers, loading }: { ledgers: Ledger[]; loading
         <div className="field"><label>From</label><input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
         <div className="field"><label>To</label><input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} /></div>
         <label className="switch" style={{ alignSelf: 'center' }}><input id="stopen" type="checkbox" checked={withOpening} onChange={(e) => setWithOpening(e.target.checked)} /><span>Include opening balance</span></label>
+        <button className="btn ghost" disabled={!s} onClick={() => s && downloadExcel(statementHTML(s, settings.data?.company ?? {}, profile!.name), 'Statement')}><Icon n="download" /> Excel</button>
         <button className="btn ghost" disabled={!s} onClick={() => s && printHTML(statementHTML(s, settings.data?.company ?? {}, profile!.name))}><Icon n="printer" /> Print or PDF</button></div></div>
       {!ledgers.length ? <div className="card"><Empty i="wallet" t={loading ? 'Loading' : 'No ledgers to show'} /></div> : !s ? <div className="card"><Empty i={st.error ? 'alert' : 'refresh'} t={st.error ? (st.error as Error).message : 'Loading the statement'} /></div> : <>
         <div className="kpis"><Kpi i="clock" l={withOpening ? 'Opening balance' : 'Opening balance (not included)'}><Dual2 b={balTxt(s.brought_forward)} s={`on ${s.from}`} /></Kpi><Kpi i="plus" l="Debits in the period"><Dual2 b={fUSD(s.total_dr)} s={`${mergeCurrencies(s.lines, (l) => l.no).filter((l) => l.side === 'Dr').length} entries`} /></Kpi>
@@ -381,6 +384,7 @@ function TrialBalance() {
     <>
       <div className="card"><div className="rangebar"><div className="field"><label>As of</label><input type="date" className="input" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
         <label className="switch" style={{ alignSelf: 'center' }}><input type="checkbox" checked={withOpening} onChange={(e) => setWithOpening(e.target.checked)} /><span>Include opening balances</span></label>
+        <button className="btn ghost" disabled={!t} onClick={() => t && doc('Trial balance', `as of ${asOf}${withOpening ? '' : ', without opening balances'}`, body(t), true)}><Icon n="download" /> Excel</button>
         <button className="btn ghost" disabled={!t} onClick={() => t && doc('Trial balance', `as of ${asOf}${withOpening ? '' : ', without opening balances'}`, body(t))}><Icon n="printer" /> Print</button></div></div>
       {t ? <>{Math.abs(t.opening_difference) > 0.005 ? <Note i="alert" warn>The opening balances entered do not balance: difference {balTxt(t.opening_difference)}. Check the opening balances of the ledgers (capital usually takes the difference).</Note> : null}
         <div className="card p0" id="tb"><div dangerouslySetInnerHTML={{ __html: body(t) }} /></div></> : <div className="card"><Empty i="refresh" t="Loading" /></div>}
@@ -400,6 +404,7 @@ function ProfitLoss() {
   return (
     <>
       <div className="card"><div className="rangebar"><div className="field"><label>From</label><input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} /></div><div className="field"><label>To</label><input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} /></div>
+        <button className="btn ghost" disabled={!p} onClick={() => p && doc('Profit and loss', `${from} to ${to}`, body(p), true)}><Icon n="download" /> Excel</button>
         <button className="btn ghost" disabled={!p} onClick={() => p && doc('Profit and loss', `${from} to ${to}`, body(p))}><Icon n="printer" /> Print</button></div></div>
       {p ? <><div className="kpis"><Kpi i="chart" l="Income" tone="ok"><Dual2 b={fUSD(p.income)} s="sales without VAT, other income" /></Kpi><Kpi i="wallet" l="Costs and expenses" tone="warn"><Dual2 b={fUSD(p.expense)} s="cost of goods sold, running costs" /></Kpi>
         <Kpi i="tag" l="Gross profit"><Dual2 b={fUSD(p.gross_income - p.direct_expense)} s="sales minus cost of goods" /></Kpi><Kpi i="check" l={p.income - p.expense >= 0 ? 'Net profit' : 'Net loss'} tone={p.income - p.expense >= 0 ? 'ok' : 'bad'}><Dual2 b={fUSD(Math.abs(p.income - p.expense))} s={`${from} to ${to}`} /></Kpi></div>
@@ -421,6 +426,7 @@ function BalanceSheet() {
   return (
     <>
       <div className="card"><div className="rangebar"><div className="field"><label>As of</label><input type="date" className="input" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
+        <button className="btn ghost" disabled={!b} onClick={() => b && doc('Balance sheet', `as of ${asOf}`, body(b), true)}><Icon n="download" /> Excel</button>
         <button className="btn ghost" disabled={!b} onClick={() => b && doc('Balance sheet', `as of ${asOf}`, body(b))}><Icon n="printer" /> Print</button></div></div>
       {b ? <div className="card" dangerouslySetInnerHTML={{ __html: body(b) }} /> : <div className="card"><Empty i="refresh" t="Loading" /></div>}
     </>
