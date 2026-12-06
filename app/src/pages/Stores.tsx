@@ -12,7 +12,8 @@ import { ctnTxt } from '../lib/units';
 import { dt, fUSD, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
-import { blankLine, per, StockPicker, type Line } from '../components/StockPicker';
+import { barcodesOf } from '../lib/items';
+import { blankLine, entryItem, entryPcs, per, StockPicker, type Line } from '../components/StockPicker';
 import { QtyCell } from './Inventory';
 import { BillModal, StatementView, usePayables } from './Accounts';
 import type { Grn, Product, ShopReturn, SupplierReturn } from '../lib/types';
@@ -21,12 +22,16 @@ export { per, type Line };
 /** Quantity entry by carton or pcs, shared by goods in and returns. */
 export function useQtyLines(init: Record<string, Line> = {}) {
   const [lines, setLines] = useState<Record<string, Line>>(init);
-  const pcsOf = (p: Product) => { const l = lines[p.id]; if (!l) return 0; const n = Math.max(0, parseInt(l.n) || 0); return l.u === 'ctn' ? n * per(p) : n; };
-  const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
+  // an item can have more entries ("<id>" and "<id>#<n>", the picker's `repeat`): its quantity is all of them together
+  const byItem = useMemo(() => { const m = new Map<string, Line[]>(); for (const [k, l] of Object.entries(lines)) { const id = entryItem(k); m.set(id, [...(m.get(id) ?? []), l]); } return m; }, [lines]);
+  const pcsOf = (p: Product) => (byItem.get(p.id) ?? []).reduce((s, l) => s + entryPcs(p, l), 0);
+  /** every entry of the item with a quantity is in cartons (its unit price is then per carton) */
+  const inCartons = (p: Product) => { const ls = (byItem.get(p.id) ?? []).filter((l) => entryPcs(p, l) > 0); return per(p) > 1 && ls.length > 0 && ls.every((l) => l.u === 'ctn'); };
+  const setLine = (p: Product, patch: Partial<Line>, key = p.id) => setLines((x) => ({ ...x, [key]: { ...(x[key] ?? blankLine(p)), ...patch } }));
   const cell = (p: Product) => { const l = lines[p.id] ?? blankLine(p); return (
     <div style={{ display: 'flex', gap: 6 }}><input className="input" type="number" min="0" inputMode="numeric" placeholder="0" value={l.n} style={{ minHeight: 42, width: 84 }} onChange={(e) => setLine(p, { n: e.target.value })} aria-label={`Quantity ${p.name}`} />
       {per(p) ? <select className="input" style={{ minHeight: 42, width: 'auto', padding: '0 8px' }} value={l.u} onChange={(e) => setLine(p, { u: e.target.value as Line['u'] })}><option value="ctn">ctn</option><option value="pcs">pcs</option></select> : <span className="code" style={{ alignSelf: 'center' }}>{p.stock_unit}</span>}</div>); };
-  return { pcsOf, cell, setLine, lines };
+  return { pcsOf, cell, setLine, lines, inCartons };
 }
 
 export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () => void }) {
@@ -55,9 +60,11 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   // No prices typed: the bill window opens after the goods are in, as before. With the switch off: no prices here.
   const isAdmin = billNow, costs = useCosts(isAdmin), [price, setPrice] = useState<Record<string, string>>({});
   const costOf = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd) || 0])), [costs.data]);
-  const nOf = (p: Product) => Math.max(0, parseInt(qty.lines[p.id]?.n ?? '') || 0), ctnLine = (p: Product) => qty.lines[p.id]?.u === 'ctn' && per(p) > 1;
+  // how many units the unit price is for: cartons when every entry of the item is in cartons, else pcs
+  const ctnLine = (p: Product) => qty.inCartons(p), nOf = (p: Product) => (ctnLine(p) ? pcsOf(p) / per(p) : pcsOf(p));
   const unitCost = (p: Product) => (costOf.get(p.id) ?? 0) * (ctnLine(p) ? per(p) : 1);
-  const up = (p: Product) => { const v = price[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
+  // an empty box is the item's cost price now (shown in it): it is on the bill and its total unless another price is typed
+  const up = (p: Product) => { const v = price[p.id]; if (v !== undefined && v.trim() !== '') return Number(v); const c = Math.round(unitCost(p) * 10000) / 10000; return c > 0 ? c : null; };
   const amountOf = (p: Product) => { const u = up(p); return u === null || isNaN(u) ? null : Math.round(u * nOf(p) * 100) / 100; };
   const pricedN = chosen.filter((p) => up(p) !== null).length, billTotal = Math.round(sum(chosen, (p) => amountOf(p) ?? 0) * 100) / 100;
   // with "Update selling prices when goods are received" on, the Admin may type a new selling price per pc on a line: it
@@ -71,7 +78,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const sellN = chosen.filter((p) => newSell(p) !== null && !p.is_bundle).length;
   const priceCols = isAdmin ? [
     { th: 'Unit price (USD)', td: (p: Product) => <input className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={price[p.id] ?? ''}
-        placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}`} /> },
+        placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}. Empty: the cost price now`} /> },
     { th: 'Amount', td: (p: Product) => { const v = amountOf(p); return nOf(p) && v !== null ? <b className="nw">{fUSD(v)}</b> : <span className="code">-</span>; } },
   ] : [];
   const afterCols = [...sellCols, ...priceCols];
@@ -80,12 +87,12 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     if (!sup) throw new Error('Choose the supplier first');
     if (noStore && !sid) throw new Error('Choose the shop the goods go into');
     if (!chosen.length) throw new Error(promoChosen.length ? 'Promo items come with goods on the bill: enter the quantity of at least one item received' : 'Enter a quantity for at least one item');
-    if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without), or leave all prices empty to enter the bill later`);
+    if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without a price or a cost price)`);
     if (pricedN && chosen.some((p) => (up(p) ?? 0) < 0 || isNaN(up(p) ?? 0))) throw new Error('A unit price cannot be negative');
     const bad = chosen.find((p) => !p.is_bundle && newSell(p) !== null && !((newSell(p) ?? 0) > 0));
     if (bad) throw new Error(`The new price of ${bad.name} must be a number above 0, or left empty`);
-    if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices, or leave them all empty');
-    const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: qty.lines[p.id]?.u === 'ctn' && per(p) > 1 })),
+    if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices');
+    const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: ctnLine(p) })),
       ...(sellN ? { prices: chosen.filter((p) => !p.is_bundle && newSell(p) !== null).map((p) => ({ product_id: p.id, price: newSell(p) })) } : {}),
       ...(promoChosen.length ? { promo: promoChosen.map((p) => ({ product_id: p.id, qty: promoQty.pcsOf(p) })) } : {}) } });
     const where = noStore ? open.find((x) => x.id === sid)?.name ?? 'the shop' : 'the store';
@@ -132,13 +139,13 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
         ? <StockPicker key="promo" all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={promoQty} codes={!!settings.data?.features?.barcode}
             cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Promo (free)" aria={(p) => `Promo quantity ${p.name}`}
             badge={(p) => (pcsOf(p) > 0 ? <> <span className="chip">also on the bill</span></> : null)} sideTitle="Promo items" sideNote="Free: in the stock, not on the bill" />
-        : <StockPicker key="bill" all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={qty} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
+        : <StockPicker key="bill" repeat all={all} base={theirs.size ? (p) => theirs.has(p.id) : undefined} qty={qty} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
         cols={[noStore ? { th: 'In shop', td: (p) => (sid ? <QtyCell p={p} q={inShop.get(p.id) ?? 0} /> : <span className="code">-</span>) } : { th: 'In store', td: (p) => <QtyCell p={p} q={p.wh_qty} /> }]} qtyHead="Received" aria={(p) => `Quantity ${p.name}`} after={afterCols}
         badge={(p) => (theirs.has(p.id) ? <> <span className="chip ok">from this supplier</span></> : null)} sideTitle="To receive" sideNote={s ? `From ${s.name}${ref ? `, ${ref}` : ''}` : 'Choose the supplier'} />}
       <div className="field" style={{ marginTop: 12 }}><label>Note (optional)</label><input className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. 2 cartons damaged, refused" /></div>
       {isAdmin ? (pricedN
           ? <div className="note" id="gbill" style={{ alignItems: 'center' }}><Icon n="receipt" /><div style={{ flex: 1 }}>Supplier's bill, entered with the goods: <b>{pricedN} of {chosen.length}</b> item{chosen.length === 1 ? '' : 's'} priced. Bill no. {ref.trim() || 'the goods receipt number'}, today, in USD.</div><b style={{ fontSize: 20 }}>{fUSD(billTotal)}</b></div>
-          : <Note>Type the supplier's <b>unit price</b> (per carton or pc, as received) on each line: the amount shows, and the supplier's bill for the total is entered with the goods. Leave the prices empty to enter the bill later.</Note>)
+          : <Note>Type the supplier's <b>unit price</b> (per carton or pc, as received) on each line; an empty box is the item's cost price now. The amount shows, and the supplier's bill for the total is entered with the goods. Items with no cost price and no price typed: the bill is entered later.</Note>)
         : <Note>No prices here: the Admin enters the supplier's bill and its amounts.</Note>}
       <div className="lerr">{a.err}</div>
       {newOpen ? <NewItemsModal all={products.data ?? []} onAdded={added} onClose={() => { setNewOpen(false); setTimeout(() => document.getElementById('pscan')?.focus(), 50); }} /> : null}
@@ -146,11 +153,12 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   );
 }
 
-type NewRow = { name: string; cat: string; qty: string; cost: string; price: string };
-const NEW_COLS = ['name', 'cat', 'qty', 'cost', 'price'] as const;
-const blankNew = (cat = ''): NewRow => ({ name: '', cat, qty: '', cost: '', price: '' });
-/** New items made while receiving goods: name, category, quantity received (pcs), cost and selling price per pc. Enter goes
- * to the next box, from the price to a new line; Enter on an empty name makes the items and puts them on the receipt. */
+type NewRow = { name: string; cat: string; qty: string; cost: string; price: string; code: string };
+const NEW_COLS = ['name', 'cat', 'qty', 'cost', 'price', 'code'] as const;
+const blankNew = (cat = ''): NewRow => ({ name: '', cat, qty: '', cost: '', price: '', code: '' });
+/** New items made while receiving goods: name, category, quantity received (pcs), cost and selling price per pc, and a
+ * barcode if it has one. Enter goes to the next box, from the barcode (typed or left empty) to a new line; Enter on an
+ * empty name makes the items and puts them on the receipt. */
 function NewItemsModal({ all, onAdded, onClose }: { all: Product[]; onAdded: (made: { id: string; qty: number }[]) => void; onClose: () => void }) {
   const cats = useCategories(), refresh = useRefresh(), toast = useToast(), a = useAction();
   const [rows, setRows] = useState<NewRow[]>([blankNew()]);
@@ -162,7 +170,7 @@ function NewItemsModal({ all, onAdded, onClose }: { all: Product[]; onAdded: (ma
     const list = rows.map((x, i) => ({ ...x, i })).filter((x) => x.name.trim());
     if (!list.length) { onClose(); return; }
     const names = new Set(all.filter((p) => p.active).map((p) => p.name.trim().toLowerCase()));
-    const seen = new Set<string>();
+    const seen = new Set<string>(), codes = new Set<string>();
     for (const x of list) {
       const n = x.name.trim().replace(/\s+/g, ' '), at = `Line ${x.i + 1} (${n})`;
       if (names.has(n.toLowerCase())) { go(x.i, 0); throw new Error(`${at}: an item with this name exists already. Search for it in the list instead`); }
@@ -172,12 +180,17 @@ function NewItemsModal({ all, onAdded, onClose }: { all: Product[]; onAdded: (ma
       if (!/^\d+$/.test(x.qty.trim()) || !(Number(x.qty) > 0)) { go(x.i, 2); throw new Error(`${at}: enter the quantity received, in pcs`); }
       if (x.cost.trim() === '' || !(Number(x.cost) >= 0)) { go(x.i, 3); throw new Error(`${at}: enter the cost price per pc`); }
       if (!(Number(x.price) > 0)) { go(x.i, 4); throw new Error(`${at}: enter the selling price per pc`); }
+      const c = x.code.replace(/\s+/g, '');
+      if (c && codes.has(c)) { go(x.i, 5); throw new Error(`${at}: this barcode is on two lines`); }
+      const owner = c ? all.find((p) => barcodesOf(p).some((b) => b.toLowerCase() === c.toLowerCase())) : undefined;
+      if (owner) { go(x.i, 5); throw new Error(`${at}: barcode ${c} is already on ${owner.name}`); }
+      if (c) codes.add(c);
     }
     const made: { id: string; qty: number }[] = [], done = new Set<number>();
     try {
       for (const x of list) {
         const id = await rpc<string>('save_product', { p: { id: null, name: x.name.trim().replace(/\s+/g, ' '), category: x.cat, is_bundle: false, carton_cost: Number(x.cost), per_carton: 1, pc: Number(x.price), half: 0, dzn: 0, ctn: 0,
-          set_cost: 0, set_price: 0, pcs: 0, piece: 0, net_cost: null, qty_cartons: 0, qty_loose: 0, reorder: 0, barcode: '' } });
+          set_cost: 0, set_price: 0, pcs: 0, piece: 0, net_cost: null, qty_cartons: 0, qty_loose: 0, reorder: 0, barcode: x.code.replace(/\s+/g, '') } });
         made.push({ id, qty: Number(x.qty) }); done.add(x.i);
       }
     } finally {
@@ -198,14 +211,15 @@ function NewItemsModal({ all, onAdded, onClose }: { all: Product[]; onAdded: (ma
   const filled = rows.filter((x) => x.name.trim()).length;
   return (
     <Modal title="New items received" icon="plus" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="nidone" disabled={a.busy} onClick={() => void finish()}><Icon n="check" /> Make {filled} item{filled === 1 ? '' : 's'} and put them on the receipt</button></>}>
-      <Note>Type each box and press <b>Enter</b> to go to the next; after the selling price, Enter starts a new line. <b>Enter on an empty name</b> makes the items and puts them on the receipt. Quantities, cost and price are per pc (pcs per carton, barcode and other prices can be added later in Inventory).</Note>
-      <div className="tw"><table className="t" id="newitems"><thead><tr><th>#</th><th>Item name</th><th>Category</th><th className="r">Received (pcs)</th><th className="r">Cost price per pc (USD)</th><th className="r">Selling price per pc (USD)</th><th /></tr></thead><tbody>
+      <Note>Type each box and press <b>Enter</b> to go to the next; the <b>barcode</b> is optional: Enter on it, typed or empty, starts a new line. <b>Enter on an empty name</b> makes the items and puts them on the receipt. Quantities, cost and price are per pc (pcs per carton and other prices can be added later in Inventory).</Note>
+      <div className="tw"><table className="t" id="newitems"><thead><tr><th>#</th><th>Item name</th><th>Category</th><th className="r">Received (pcs)</th><th className="r">Cost price per pc (USD)</th><th className="r">Selling price per pc (USD)</th><th>Barcode (optional)</th><th /></tr></thead><tbody>
         {rows.map((x, r) => <tr key={r}><td className="code">{r + 1}</td>
           <td><input id={`ni-${r}-0`} className="input" maxLength={60} value={x.name} onChange={(e) => set(r, 'name', e.target.value)} onKeyDown={key(r, 0)} aria-label={`Name, line ${r + 1}`} /></td>
           <td><select id={`ni-${r}-1`} className="input" value={x.cat} onChange={(e) => set(r, 'cat', e.target.value)} onKeyDown={key(r, 1)} aria-label={`Category, line ${r + 1}`}><option value="">Choose</option>{(cats.data ?? []).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}</select></td>
           <td className="r"><input id={`ni-${r}-2`} className="input" type="number" min="1" inputMode="numeric" style={{ width: 100 }} value={x.qty} onChange={(e) => set(r, 'qty', e.target.value)} onKeyDown={key(r, 2)} aria-label={`Received, line ${r + 1}`} /></td>
           <td className="r"><input id={`ni-${r}-3`} className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ width: 110 }} value={x.cost} onChange={(e) => set(r, 'cost', e.target.value)} onKeyDown={key(r, 3)} aria-label={`Cost price, line ${r + 1}`} /></td>
           <td className="r"><input id={`ni-${r}-4`} className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ width: 110 }} value={x.price} onChange={(e) => set(r, 'price', e.target.value)} onKeyDown={key(r, 4)} aria-label={`Selling price, line ${r + 1}`} /></td>
+          <td><input id={`ni-${r}-5`} className="input" maxLength={40} autoComplete="off" spellCheck={false} style={{ width: 160 }} value={x.code} onChange={(e) => set(r, 'code', e.target.value)} onKeyDown={key(r, 5)} placeholder="Scan or type" aria-label={`Barcode, line ${r + 1}`} /></td>
           <td>{rows.length > 1 ? <button className="btn sm" onClick={() => setRows((y) => y.filter((_, i) => i !== r))} aria-label={`Remove line ${r + 1}`}><Icon n="x" /></button> : null}</td></tr>)}
       </tbody></table></div>
       <div className="lerr">{a.err}</div>
