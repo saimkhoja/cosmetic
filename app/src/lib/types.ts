@@ -94,7 +94,9 @@ export interface PromoReport extends PromoData {
 }
 /** What vendeur_pay answers: amount is what came off the debt, in CDF; the rest says how it was paid. */
 export interface VendeurPaid { id: string; no: string; amount: number; amount_cdf?: number; at: string; by_name: string; vendeur: string; before: number; state: VendeurState;
-  paid_usd: number; paid_cdf: number; usd_rate: number | null; change_cdf: number }
+  paid_usd: number; paid_cdf: number; usd_rate: number | null; change_cdf: number;
+  /** when it was entered, for a payment made on an earlier day */
+  entered_at?: string | null }
 export interface VendeurStatement {
   vendeur: Omit<Vendeur, keyof VendeurState>; from: string; to: string; brought_forward: number; total_dr: number; total_cr: number; closing: number;
   /** dr and cr in USD; cdf what the line was in Francs (goods at their sale's rate) */
@@ -102,7 +104,7 @@ export interface VendeurStatement {
     /** the items of a sale on credit, each with its amount in USD */
     items?: { name: string; unit: string; qty: number; amount: number }[] | null }[];
   promos: { id: string; no: string; date: string; value: number; status: 'open' | 'settled'; note: string; invoice: string | null; items: { name: string; unit: string; qty: number; line: number }[] }[];
-  payments: { id: string; no: string; at: string; amount: number; amount_cdf?: number; note: string; status: 'ok' | 'cancelled'; by_name: string; cancel_reason: string | null;
+  payments: { id: string; no: string; at: string; entered_at?: string | null; amount: number; amount_cdf?: number; note: string; status: 'ok' | 'cancelled'; by_name: string; cancel_reason: string | null;
     paid_usd?: number; paid_cdf?: number; usd_rate?: number | null; change_cdf?: number }[];
   state: VendeurState;
 }

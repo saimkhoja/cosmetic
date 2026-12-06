@@ -2635,4 +2635,26 @@ select t.as('00000000-0000-0000-0000-00000000000c');
 select t.ok(jsonb_array_length(public.open_sales_mine(t.get('dev1')::uuid)) = 0, 'a closed sale does not come back to the till');
 reset role;
 
+-- ---------- a vendeur's payment made on an earlier day ----------
+update settings set features = features || '{"vendeurs": true}' where id = 1;
+update vendeurs set created_at = now() - interval '20 days' where id = t.get('v_sale')::uuid;
+select t.put('vtz', (select tz from settings where id = 1));
+select t.put('vday', (((now() at time zone t.get('vtz'))::date) - 3)::text);
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.vendeur_pay('{"vendeur_id":"%s","paid_usd":1,"paid_on":"%s"}')$$, t.get('v_sale'), ((now() at time zone t.get('vtz'))::date + 1)), 'cannot be after today', 'a payment cannot be dated after today');
+select t.fails(format($$select public.vendeur_pay('{"vendeur_id":"%s","paid_usd":1,"paid_on":"%s"}')$$, t.get('v_sale'), ((now() at time zone t.get('vtz'))::date - 30)), 'cannot be before', 'nor before the vendeur was added');
+select t.put('vlate', public.vendeur_pay(jsonb_build_object('vendeur_id', t.get('v_sale'), 'paid_usd', 1, 'paid_on', t.get('vday')))::text);
+select t.put('vlate_sr', public.sales_report(t.get('vday')::date, t.get('vday')::date, t.get('gom')::uuid)::text);
+select t.put('vlate_st', public.vendeur_statement(t.get('v_sale')::uuid, t.get('vday')::date, t.get('vday')::date)::text);
+reset role;
+select t.ok((select (at at time zone t.get('vtz'))::date = t.get('vday')::date and (at at time zone t.get('vtz'))::time = '23:59:59' and entered_at is not null and amount_usd = 1
+  from vendeur_payments where id = (t.get('vlate')::jsonb->>'id')::uuid), 'a payment entered late counts at the end of the day it was paid');
+select t.ok((select date = t.get('vday')::date from vouchers where source_type = 'vendeur_payment' and source_id = (t.get('vlate')::jsonb->>'id')::uuid),
+  'it is booked on that day');
+select t.ok(exists (select 1 from jsonb_array_elements(t.get('vlate_st')::jsonb->'lines') l where l->>'no' = t.get('vlate')::jsonb->>'no' and l->>'date' = t.get('vday') and (l->>'cr')::numeric = 1)
+  and t.get('vlate_st')::jsonb#>>'{payments,0,entered_at}' is not null, 'the statement shows it on the day paid, with when it was entered');
+select t.ok(t.get('vlate_sr')::jsonb::text like '%Sale vendeur%', 'that day''s report counts it in the collections');
+select t.ok(t.logged('Payment % from vendeur Sale vendeur: $1.00 %. Paid on %, entered today'), 'the activity log says it was entered later');
+
 \echo ALL TESTS PASSED
