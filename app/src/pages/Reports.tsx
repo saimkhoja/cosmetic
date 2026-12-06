@@ -1,12 +1,14 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { tillLabel, useCategories, useRefresh, useReport, useSettings, useShifts, useShops, useTills } from '../data/queries';
 import { bookRate, dt, fCDF, fUSD, ld, tm, today } from '../lib/format';
-import { cashBookHTML, printHTML, reportHTML, shiftSlipHTML, type CashBook, type CategorySales, type Slip } from '../lib/print';
+import { cashBookHTML, printHTML, receiptHTML, reportHTML, shiftSlipHTML, type CashBook, type CategorySales, type Slip } from '../lib/print';
 import { Bars, Dual2, Empty, Head, HList, Kpi, Modal, Note, useAction } from '../components/ui';
-import { rpc } from '../lib/supabase';
+import { rows, rpc, supabase } from '../lib/supabase';
+import type { Invoice } from '../lib/types';
 import { CategoryChart, unitsText } from '../components/CategoryChart';
 import { PromoReportModal } from './Vendeurs';
 import { ExcelBtn, ItemSalesModal } from '../components/AdminReports';
@@ -27,7 +29,7 @@ export default function Reports() {
   const toUsd = (v: number) => (r && r.total ? (v * r.total_usd) / r.total : v / (settings.data?.rate || 1));
   const shortUSD = (v: number) => (v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v >= 1e4 ? '$' + Math.round(v / 1e3) + 'k' : '$' + Math.round(v));
   // with Vendeurs on, Sales opens its breakdown: cash sales and credit sales
-  const splitOn = !!settings.data?.features?.vendeurs && !!r?.credit, [split, setSplit] = useState(false);
+  const splitOn = !!settings.data?.features?.vendeurs && !!r?.credit, [split, setSplit] = useState(false), [discs, setDiscs] = useState(false);
   const shopName = (id: string) => shops.data?.find((s) => s.id === id)?.name ?? '';
   const setRange = (k: string) => { const n = Date.now(), D = 864e5; setTo(today()); setFrom(k === 'today' ? today() : k === '7' ? ld(n - 6 * D) : k === '30' ? ld(n - 29 * D) : today().slice(0, 8) + '01');
     // whole months before this one: last month, the last 3 months
@@ -111,6 +113,7 @@ export default function Reports() {
         </tbody></table></div> : <Empty i="wallet" t="No credit sales in these dates" />}
         <Note i="wallet" style={{ marginTop: 12 }}>A credit sale counts at what the vendeur owes in USD; cash sales at the rate the till took dollars. What vendeurs paid back is in the shift end report and on Vendeurs.</Note>
       </Modal> : null}
+      {discs && r && isAdmin ? <DiscountsModal from={r.from} to={r.to} sid={sid} shopName={shopName} toUsd={toUsd} onClose={() => setDiscs(false)} /> : null}
       {promo ? <PromoReportModal month={today().slice(0, 8) + '01'} shopName={shopName(profile!.shop_id ?? '')} onClose={() => setPromo(false)} /> : null}
       {!r ? <div className="card"><Empty i={rep.error ? 'alert' : 'refresh'} t={rep.error ? (rep.error as Error).message : 'Loading the report'} /></div> : <>
         <div className="kpis">
@@ -118,7 +121,9 @@ export default function Reports() {
           {(() => { const k = <Kpi i="receipt" l={splitOn ? 'Sales, VAT included · cash and credit ›' : 'Sales, VAT included'} tone="ok"><Dual2 b={fUSD(r.total_usd)} s={`${fCDF(r.total)} · ${r.n} invoices${r.capped ? ' · up to the shop limit' : ''}`} /></Kpi>;
             return splitOn ? <button type="button" className="kpibtn" id="salesplit" onClick={() => setSplit(true)} title="Cash sales and credit sales">{k}</button> : k; })()}
           <Kpi i="cart" l="Items sold"><Dual2 b={r.items} s={`${fUSD(r.n ? toUsd(r.total) / r.n : 0)} average sale (${fCDF(r.n ? r.total / r.n : 0)})`} /></Kpi>
-          <Kpi i="tag" l="Discounts given" tone="warn"><Dual2 b={fUSD(toUsd(r.disc))} s={`${fCDF(r.disc)} · VAT ${fUSD(toUsd(r.vat))}`} /></Kpi>
+          {/* the Admin opens the invoices that had a discount (the Shop Admin's invoices stay behind the Invoices passcode) */}
+          {(() => { const open = isAdmin && r.disc > 0, k = <Kpi i="tag" l={open ? 'Discounts given ›' : 'Discounts given'} tone="warn"><Dual2 b={fUSD(toUsd(r.disc))} s={`${fCDF(r.disc)} · VAT ${fUSD(toUsd(r.vat))}`} /></Kpi>;
+            return open ? <button type="button" className="kpibtn" id="discopen" onClick={() => setDiscs(true)} title="Invoices with a discount">{k}</button> : k; })()}
           {isAdmin ? <Kpi i="chart" l="Gross profit, after VAT on the margin"><Dual2 b={fUSD(r.profit_usd ?? 0)} s={fCDF((r.profit_usd ?? 0) * bookRate(settings.data))} /></Kpi> : <Kpi i="cash" l="Cash taken"><Dual2 b={fUSD(r.cash ? r.cash.usd : r.total_usd)} s={`${fCDF(r.cash ? r.cash.total : r.total)}${r.credit?.n ? ' · cash sales only' : ' · all sales are cash'}`} /></Kpi>}
         </div>
         {r.capped ? <Note i="lock" warn>These figures stop at the shop's limit for each day: the sales made after it are not counted here. Print the shift end report, with its passcode, for the real sales.</Note> : null}
@@ -167,6 +172,49 @@ export default function Reports() {
       {avg ? <ItemSalesModal init={{ from: from <= to ? from : to, to: from <= to ? to : from, shop }} onClose={() => setAvg(false)} /> : null}
       {doc ? <Modal title={doc.title} icon="doc" wide={!doc.slip} onClose={() => setDoc(null)} foot={<><button className="btn" onClick={() => setDoc(null)}>Close</button>{doc.slip ? null : <ExcelBtn html={doc.html} name={doc.title} />}<button className="btn primary" onClick={() => printHTML(doc.html)}><Icon n="printer" /> Print</button></>}>
         <div className={doc.slip ? 'rwrap' : ''} id="slips" style={doc.slip ? { display: 'grid', gap: 14 } : undefined} dangerouslySetInnerHTML={{ __html: doc.html }} /></Modal> : null}
+    </>
+  );
+}
+
+/** The Admin's list of the invoices of the period that had a discount, newest first, each with View to see the invoice. */
+function DiscountsModal({ from, to, sid, shopName, toUsd, onClose }: { from: string; to: string; sid: string | null; shopName: (id: string) => string; toUsd: (v: number) => number; onClose: () => void }) {
+  const settings = useSettings(), shops = useShops();
+  const [view, setView] = useState<Invoice | null>(null);
+  const list = useQuery({
+    queryKey: ['invoices', 'discounts', from, to, sid], staleTime: 0,
+    queryFn: async () => {
+      let q = supabase.from('invoices').select('*, items:invoice_items(line_no,product_id,name,unit,mult,piece,qty,price,line,price_usd,line_usd), edits:invoice_edits(at,by_name,reason,from_total,to_total)')
+        .gt('disc', 0).gte('t', new Date(from + 'T00:00:00').toISOString()).lt('t', new Date(new Date(to + 'T00:00:00').getTime() + 864e5).toISOString()).order('t', { ascending: false }).limit(1000);
+      if (sid) q = q.eq('shop_id', sid);
+      const l = rows<Invoice>(await q);
+      l.forEach((i) => { i.items.sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0)); i.edits?.sort((a, b) => a.at.localeCompare(b.at)); i.synced = true; });
+      return l;
+    },
+  });
+  const invs = list.data ?? [];
+  const total = invs.reduce((a, i) => a + Number(i.disc), 0);
+  const shop = view ? shops.data?.find((s) => s.id === view.shop_id) : undefined;
+  return (
+    <>
+      <Modal title="Discounts given" icon="tag" xl onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
+        <p className="code">{from === to ? from : `${from} to ${to}`}{sid ? `, ${shopName(sid)}` : ', all shops'}</p>
+        {list.isLoading ? <Empty i="refresh" t="Loading the invoices" /> : list.error ? <Note warn i="alert">{(list.error as Error).message}</Note> : !invs.length ? <Empty i="tag" t="No invoices with a discount in these dates" /> : <>
+          <p><b>{invs.length}</b> invoice{invs.length === 1 ? '' : 's'} with a discount, <b>{fUSD(toUsd(total))}</b> ({fCDF(total)}) in all.</p>
+          <div className="tw"><table className="t" id="disclist"><thead><tr><th>Invoice</th><th className="dw">Date</th>{!sid ? <th className="dw">Shop</th> : null}<th className="dw">Customer</th><th className="dw">Cashier</th><th className="r dw">Before discount</th><th className="r">Discount</th><th className="r dw">Total</th><th /></tr></thead><tbody>
+            {invs.map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.edits?.length ? <> <span className="chip warn">Edited</span></> : null}
+                {/* on a phone the details go under the number, so View stays in sight */}
+                <div className="code dn">{dt(i.t)}{!sid ? ` · ${shopName(i.shop_id)}` : ''}<br />{i.customer || '-'} · {i.cashier_name}<br />Before {fCDF(i.gross)} · <b>Total {fCDF(i.total)}</b></div></td>
+              <td className="nw dw">{dt(i.t)}</td>{!sid ? <td className="dw">{shopName(i.shop_id)}</td> : null}<td className="dw">{i.customer || '-'}</td><td className="dw">{i.cashier_name}</td>
+              <td className="r nw dw">{fCDF(i.gross)}</td><td className="r nw"><b>{fCDF(i.disc)}</b><div className="code">{i.gross ? Math.round((i.disc * 1000) / i.gross) / 10 : 0}%</div></td><td className="r nw dw"><b>{fCDF(i.total)}</b></td>
+              <td className="r"><button className="btn sm" onClick={() => setView(i)}><Icon n="eye" /> View</button></td></tr>)}
+          </tbody></table></div>
+          {(list.data ?? []).length >= 1000 ? <Note i="alert" warn>Only the newest 1000 are shown. Pick fewer days to see the rest.</Note> : null}
+        </>}
+      </Modal>
+      {view && shop && settings.data ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<button className="btn" onClick={() => setView(null)}>Close</button>}>
+        <div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, settings.data.company, shop, { copy: 'client', dup: true, cash: !!settings.data.features?.cash_change }) }} />
+        {view.edits?.length ? <Note i="edit" warn>Edited {view.edits.length} time{view.edits.length > 1 ? 's' : ''}. Last change by {view.edits.at(-1)!.by_name} on {dt(view.edits.at(-1)!.at)}: {view.edits.at(-1)!.reason}</Note> : null}
+      </Modal> : null}
     </>
   );
 }
