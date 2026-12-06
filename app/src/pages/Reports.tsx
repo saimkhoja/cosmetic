@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { tillLabel, useCategories, useRefresh, useReport, useSettings, useShifts, useShops, useTills } from '../data/queries';
 import { bookRate, dt, fCDF, fUSD, ld, tm, today } from '../lib/format';
-import { cashBookHTML, printHTML, receiptHTML, reportHTML, shiftSlipHTML, type CashBook, type CategorySales, type Slip } from '../lib/print';
+import { cashBookHTML, invUsd, printHTML, receiptHTML, reportHTML, shiftSlipHTML, type CashBook, type CategorySales, type Report, type Slip } from '../lib/print';
 import { Bars, Dual2, Empty, Head, HList, Kpi, Modal, Note, useAction } from '../components/ui';
 import { rows, rpc, supabase } from '../lib/supabase';
 import type { Invoice } from '../lib/types';
@@ -101,18 +101,7 @@ export default function Reports() {
       </div></div>
       {isAdmin && monthsIn(from <= to ? from : to, from <= to ? to : from) > 1 ? <Note i="chart" style={{ marginBottom: 12 }}>More than a month: see each item's stock and average sales per month for these dates{sid ? '' : ', all shops together and shop by shop'}. <button className="linkbtn" id="avgnote" onClick={() => setAvg(true)}>Stock and average sales by item</button></Note> : null}
       {cb.err ? <Note warn i="alert">{cb.err}</Note> : null}
-      {split && r?.credit ? <Modal title="Sales: cash and credit" icon="receipt" wide onClose={() => setSplit(false)} foot={<button className="btn" onClick={() => setSplit(false)}>Close</button>}>
-        <p className="code">{r.from === r.to ? r.from : `${r.from} to ${r.to}`}{sid ? `, ${shopName(sid)}` : ', all shops'}</p>
-        <div className="kpis" id="splitkpis">
-          <Kpi i="cash" l="Cash sales" tone="ok"><Dual2 b={fUSD(r.cash?.usd ?? 0)} s={`${fCDF(r.cash?.total ?? 0)} · ${r.cash?.n ?? 0} invoices`} /></Kpi>
-          <Kpi i="wallet" l="Credit sales to vendeurs" tone="warn"><Dual2 b={fUSD(r.credit.usd)} s={`${fCDF(r.credit.total)} at the internal rate · ${r.credit.n} invoices`} /></Kpi>
-          <Kpi i="receipt" l="All sales"><Dual2 b={fUSD((r.cash?.usd ?? 0) + r.credit.usd)} s={`${r.n} invoices`} /></Kpi>
-        </div>
-        {(r.by_vendeur ?? []).length ? <div className="tw"><table className="t" id="splitvend"><thead><tr><th>Vendeur</th><th className="r">Invoices</th><th className="r">On credit</th><th className="r">Share</th></tr></thead><tbody>
-          {r.by_vendeur!.map((v) => <tr key={v.name}><td><b>{v.name}</b></td><td className="r">{v.n}</td><td className="r nw"><b>{fUSD(v.usd)}</b><div className="code">{fCDF(v.total)}</div></td><td className="r">{r.credit!.usd ? Math.round((v.usd * 1000) / r.credit!.usd) / 10 : 0}%</td></tr>)}
-        </tbody></table></div> : <Empty i="wallet" t="No credit sales in these dates" />}
-        <Note i="wallet" style={{ marginTop: 12 }}>A credit sale counts at what the vendeur owes in USD; cash sales at the rate the till took dollars. What vendeurs paid back is in the shift end report and on Vendeurs.</Note>
-      </Modal> : null}
+      {split && r?.credit ? <SalesSplit r={r} sid={sid} shopName={shopName} onClose={() => setSplit(false)} /> : null}
       {discs && r && isAdmin ? <DiscountsModal from={r.from} to={r.to} sid={sid} shopName={shopName} toUsd={toUsd} onClose={() => setDiscs(false)} /> : null}
       {promo ? <PromoReportModal month={today().slice(0, 8) + '01'} shopName={shopName(profile!.shop_id ?? '')} onClose={() => setPromo(false)} /> : null}
       {!r ? <div className="card"><Empty i={rep.error ? 'alert' : 'refresh'} t={rep.error ? (rep.error as Error).message : 'Loading the report'} /></div> : <>
@@ -136,7 +125,7 @@ export default function Reports() {
           <div className="card"><h3><Icon n="users" /> By cashier</h3><HList arr={r.by_cashier.map((x) => ({ name: x.name, val: x.v, txt: fUSD(toUsd(x.v)) }))} /></div>
         </div>
         <div className="card p0"><div style={{ padding: '16px 16px 0' }}><h3><Icon n="receipt" /> Invoices in this period</h3></div>{r.invoices.length ? <div className="tw"><table className="t"><thead><tr><th>Invoice</th><th>Date</th>{!sid ? <th>Shop</th> : null}<th>Customer</th><th>Cashier</th><th className="r">Items</th><th className="r">Discount</th><th className="r">Total</th></tr></thead><tbody>
-          {r.invoices.slice(0, 150).map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.edited ? <> <span className="chip warn">Edited</span></> : null}</td><td>{dt(i.t)}</td>{!sid ? <td>{shopName(i.shop_id)}</td> : null}<td>{i.customer || '-'}</td><td>{i.cashier_name}</td><td className="r">{i.items}</td><td className="r">{i.disc ? fCDF(i.disc) : '-'}</td><td className="r"><b>{fCDF(i.total)}</b></td></tr>)}
+          {r.invoices.slice(0, 150).map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.edited ? <> <span className="chip warn">Edited</span></> : null}{i.vendeur_id ? <> <span className="chip warn">Credit</span></> : null}</td><td>{dt(i.t)}</td>{!sid ? <td>{shopName(i.shop_id)}</td> : null}<td>{(i.vendeur_id ? i.vendeur || i.customer : i.customer) || '-'}</td><td>{i.cashier_name}</td><td className="r">{i.items}</td><td className="r">{i.disc ? fCDF(i.disc) : '-'}</td><td className="r"><b>{fCDF(i.total)}</b></td></tr>)}
         </tbody></table></div> : <Empty i="receipt" t="No invoices in these dates" />}</div>
       </>}
       {cat && r ? <Modal title={`${cat.category}: items sold`} icon="box" wide onClose={() => setCat(null)} foot={<button className="btn" onClick={() => setCat(null)}>Close</button>}>
@@ -173,6 +162,40 @@ export default function Reports() {
       {doc ? <Modal title={doc.title} icon="doc" wide={!doc.slip} onClose={() => setDoc(null)} foot={<><button className="btn" onClick={() => setDoc(null)}>Close</button>{doc.slip ? null : <ExcelBtn html={doc.html} name={doc.title} />}<button className="btn primary" onClick={() => printHTML(doc.html)}><Icon n="printer" /> Print</button></>}>
         <div className={doc.slip ? 'rwrap' : ''} id="slips" style={doc.slip ? { display: 'grid', gap: 14 } : undefined} dangerouslySetInnerHTML={{ __html: doc.html }} /></Modal> : null}
     </>
+  );
+}
+
+/** Sales: cash and credit. The three cards choose the list: the cash sale invoices, each vendeur's credit, or every
+ *  invoice together; each list ends with its totals. */
+function SalesSplit({ r, sid, shopName, onClose }: { r: Report; sid: string | null; shopName: (id: string) => string; onClose: () => void }) {
+  const [view, setView] = useState<'cash' | 'credit' | 'all'>('all');
+  const credit = r.credit!, cash = r.cash ?? { n: 0, total: 0, usd: 0 };
+  const list = r.invoices.filter((i) => (view === 'all' ? true : view === 'cash' ? !i.vendeur_id : !!i.vendeur_id));
+  const want = view === 'cash' ? cash.n : view === 'credit' ? credit.n : r.n;
+  const card = (k: typeof view, el: ReactNode) => <button type="button" className={'kpibtn' + (view === k ? ' on' : '')} id={'split' + k} aria-pressed={view === k} onClick={() => setView(k)}>{el}</button>;
+  const tot = (l: string, n: number, cdf: number, usd: number) => <tr className="sumrow"><td colSpan={sid ? 3 : 4}><b>{l}</b> <span className="code">{n} invoice{n === 1 ? '' : 's'}</span></td>{view === 'all' ? <td /> : null}<td className="r nw"><b>{fUSD(usd)}</b><div className="code">{fCDF(cdf)}</div></td></tr>;
+  return (
+    <Modal title="Sales: cash and credit" icon="receipt" wide onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
+      <p className="code">{r.from === r.to ? r.from : `${r.from} to ${r.to}`}{sid ? `, ${shopName(sid)}` : ', all shops'}</p>
+      <div className="kpis" id="splitkpis">
+        {card('cash', <Kpi i="cash" l="Cash sales" tone="ok"><Dual2 b={fUSD(cash.usd)} s={`${fCDF(cash.total)} · ${cash.n} invoices`} /></Kpi>)}
+        {card('credit', <Kpi i="wallet" l="Credit sales to vendeurs" tone="warn"><Dual2 b={fUSD(credit.usd)} s={`${fCDF(credit.total)} at the internal rate · ${credit.n} invoices`} /></Kpi>)}
+        {card('all', <Kpi i="receipt" l="All sales"><Dual2 b={fUSD(cash.usd + credit.usd)} s={`${r.n} invoices`} /></Kpi>)}
+      </div>
+      {view === 'credit' ? (r.by_vendeur ?? []).length ? <div className="tw"><table className="t" id="splitvend"><thead><tr><th>Vendeur</th><th className="r">Invoices</th><th className="r">On credit</th><th className="r">Share</th></tr></thead><tbody>
+        {r.by_vendeur!.map((v) => <tr key={v.name}><td><b>{v.name}</b></td><td className="r">{v.n}</td><td className="r nw"><b>{fUSD(v.usd)}</b><div className="code">{fCDF(v.total)}</div></td><td className="r">{credit.usd ? Math.round((v.usd * 1000) / credit.usd) / 10 : 0}%</td></tr>)}
+      </tbody></table></div> : <Empty i="wallet" t="No credit sales in these dates" />
+        : !list.length ? <Empty i="receipt" t={view === 'cash' ? 'No cash sales in these dates' : 'No sales in these dates'} />
+        : <div className="tw"><table className="t" id="splitlist"><thead><tr><th>Invoice</th><th>Date</th>{!sid ? <th>Shop</th> : null}<th>{view === 'all' ? 'Customer / vendeur' : 'Customer'}</th>{view === 'all' ? <th>Sale</th> : null}<th className="r">Amount</th></tr></thead><tbody>
+          {list.map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.edited ? <> <span className="chip warn">Edited</span></> : null}</td><td className="nw">{dt(i.t)}</td>{!sid ? <td>{shopName(i.shop_id)}</td> : null}
+            <td>{(i.vendeur_id ? i.vendeur || i.customer : i.customer) || '-'}<div className="code">{i.cashier_name}</div></td>
+            {view === 'all' ? <td>{i.vendeur_id ? <span className="chip warn">Credit</span> : <span className="chip ok">Cash</span>}</td> : null}
+            <td className="r nw"><b>{fUSD(invUsd(r, i))}</b><div className="code">{fCDF(i.total)}</div></td></tr>)}
+          {view === 'all' ? <>{tot('Cash sales', cash.n, cash.total, cash.usd)}{tot('Credit sales', credit.n, credit.total, credit.usd)}{tot('TOTAL', r.n, r.total, cash.usd + credit.usd)}</> : tot('TOTAL', cash.n, cash.total, cash.usd)}
+        </tbody></table></div>}
+      {view !== 'credit' && list.length < want ? <Note i="alert" warn style={{ marginTop: 12 }}>The newest {list.length} of {want} invoices are listed; the totals count them all. Pick fewer days to list every invoice.</Note> : null}
+      <Note i="wallet" style={{ marginTop: 12 }}>A credit sale counts at what the vendeur owes in USD; cash sales at the rate the till took dollars. What vendeurs paid back is in the shift end report and on Vendeurs.</Note>
+    </Modal>
   );
 }
 
