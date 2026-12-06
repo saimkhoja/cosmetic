@@ -202,18 +202,22 @@ function PayModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
   const refresh = useRefresh(), toast = useToast(), a = useAction(), settings = useSettings(), shops = useShops();
   const book = bookRate(settings.data);
   const [cdf, setCdf] = useState(''), [usd, setUsd] = useState(''), [note, setNote] = useState(''), [print, setPrint] = useState(true);
+  // the day the vendeur paid: today, or an earlier day for a payment entered late (it counts at the end of that day)
+  const now = today(), [day, setDay] = useState(now), first = ld(v.created_at), past = !!day && day < now;
   const rate = String(book);
   const P = vendeurPayment(v.balance, usd, cdf, rate, book), any = P.value > 0;
   const go = () => a.run(async () => {
     if (!any) throw new Error('Enter the amount paid, in USD or CDF');
     if (P.err) throw new Error(P.err);
+    if (!day || day > now) throw new Error('Choose the date paid: today or an earlier day');
+    if (day < first) throw new Error(`The date paid cannot be before ${v.name} was added (${ddmm(first)})`);
     // the till this is taken on, so that till's own shift end report counts it too (none for the central store)
     const dev = v.shop_id ? await getDevice(v.shop_id) : null;
-    const r = await rpc<VendeurPaid>('vendeur_pay', { p: { vendeur_id: v.id, paid_cdf: P.cdf, paid_usd: P.usd, rate: P.rate, note, device_id: dev?.id ?? null } });
+    const r = await rpc<VendeurPaid>('vendeur_pay', { p: { vendeur_id: v.id, paid_cdf: P.cdf, paid_usd: P.usd, rate: P.rate, note, device_id: dev?.id ?? null, paid_on: past ? day : null } });
     const shop = v.shop_id ? shops.data?.find((s) => s.id === v.shop_id) : STORE_SHOP;
     if (print && shop) printHTML(vendeurPaymentHTML(r, settings.data?.company ?? {}, shop));
     await refresh('vendeurs', 'audit', 'report');
-    toast(`Payment ${r.no} from ${v.name}: ${fUSD(r.amount)}${r.change_cdf ? `, give back ${fCDF(r.change_cdf)}` : ''}. ${r.state.balance > 0 ? `Still owes ${fUSD(r.state.balance)}.` : 'Nothing left to pay.'}`); onClose();
+    toast(`Payment ${r.no} from ${v.name}${past ? `, paid on ${ddmm(day)}` : ''}: ${fUSD(r.amount)}${r.change_cdf ? `, give back ${fCDF(r.change_cdf)}` : ''}. ${r.state.balance > 0 ? `Still owes ${fUSD(r.state.balance)}.` : 'Nothing left to pay.'}`); onClose();
   });
   const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); void go(); } };
   return (
@@ -236,6 +240,8 @@ function PayModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
       {any && P.err ? <Note warn i="alert">{P.err}</Note> : null}
       {any && !P.err ? <Note i="check">{P.cdf > 0 ? <>{fCDF(P.cdf)} at {P.rate} = <b>{fUSD(Math.round((P.cdf / P.rate) * 100) / 100)}</b>{P.usd > 0 ? <> + {fUSD(P.usd)}</> : null}. </> : null}{P.change ? <>{fUSD(P.amount)} off the debt. </> : null}
         {P.after > 0 ? <>After this payment {v.name} owes {fUSD(P.after)}; credit left {fUSD(v.available + P.amount)}.</> : <>{v.name} has nothing left to pay.</>} The oldest goods are paid first.</Note> : null}
+      <div className="field"><label htmlFor="vpday">Date paid</label><input id="vpday" className="input" type="date" min={first} max={now} value={day} onChange={(e) => setDay(e.target.value)} />
+        <span className="hint">{past ? <>Paid on <b>{ddmm(day)}</b>: it counts at the end of that day, in the statement, that day's collections and day end report, and the cash. <button type="button" className="linkbtn" onClick={() => setDay(now)}>Today</button></> : 'Today. For a payment made on an earlier day, choose that day.'}</span></div>
       <div className="field"><label htmlFor="vnote">Note</label><input id="vnote" className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" /></div>
       <label className="switch"><input type="checkbox" checked={print} onChange={(e) => setPrint(e.target.checked)} /><span>Print a receipt for the vendeur</span></label>
       <Note>{v.shop_id ? "Francs go into the shop's cash, dollars into its USD cash; both show on the shift end report." : "Francs go into the central store's cash, dollars into its USD cash (Accounts)."}</Note>
@@ -282,7 +288,7 @@ function StatementModal({ v, onClose }: { v: Vendeur; onClose: () => void }) {
           <tr><td>{ddmm(st.from)}</td><td /><td><b>Brought forward</b></td><td /><td /><td className="r">{fUSD(st.brought_forward)}</td></tr>
           {st.lines.map((l, i) => { run += l.dr - l.cr; return <tr key={i}><td className="nw">{ddmm(l.date)}</td><td className="nw">{l.no}</td><td>{l.what}{(l.items ?? []).map((it, k) => <div key={k} className="stitem"><span>{it.qty} {it.unit} {it.name}</span><span>{fUSD(it.amount)}</span></div>)}{l.due ? <div className="code">due {ddmm(l.due)}</div> : null}</td><td className="r nw">{l.dr ? fUSD(l.dr) : ''}</td><td className="r nw">{l.cr ? fUSD(l.cr) : ''}</td><td className="r nw">{fUSD(run)}</td></tr>; })}
           <tr><td colSpan={3}><b>Totals</b></td><td className="r nw"><b>{fUSD(st.total_dr)}</b></td><td className="r nw"><b>{fUSD(st.total_cr)}</b></td><td className="r nw"><b>{fUSD(st.closing)}</b></td></tr></tbody></table></div>
-        {st.payments.length ? <><h3 style={{ marginTop: 16 }}><Icon n="cash" /> Payments</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{st.payments.map((x) => <tr key={x.id}><td className="nw">{x.no}<div className="code">{dt(x.at)}, {x.by_name}</div></td><td><div>{[x.paid_usd ? fUSD(x.paid_usd) : '', x.paid_cdf ? `${fCDF(x.paid_cdf)} at ${x.usd_rate ?? ''}` : ''].filter(Boolean).join(' + ')}{x.change_cdf ? `, ${fCDF(x.change_cdf)} given back` : ''}</div>{x.note}{x.status === 'cancelled' ? <div className="code bad">Cancelled: {x.cancel_reason}</div> : null}</td>
+        {st.payments.length ? <><h3 style={{ marginTop: 16 }}><Icon n="cash" /> Payments</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{st.payments.map((x) => <tr key={x.id}><td className="nw">{x.no}<div className="code">{x.entered_at ? ddmm(ld(x.at)) : dt(x.at)}, {x.by_name}</div>{x.entered_at ? <div className="code">entered {dt(x.entered_at)}</div> : null}</td><td><div>{[x.paid_usd ? fUSD(x.paid_usd) : '', x.paid_cdf ? `${fCDF(x.paid_cdf)} at ${x.usd_rate ?? ''}` : ''].filter(Boolean).join(' + ')}{x.change_cdf ? `, ${fCDF(x.change_cdf)} given back` : ''}</div>{x.note}{x.status === 'cancelled' ? <div className="code bad">Cancelled: {x.cancel_reason}</div> : null}</td>
           <td className="r nw">{x.status === 'cancelled' ? <s>{fUSD(x.amount)}</s> : fUSD(x.amount)}</td><td style={{ width: 1 }}>{x.status === 'ok' && !ro ? <button className="btn sm" disabled={a.busy} onClick={() => cancelPay(x.id, x.no)}><Icon n="x" /> Cancel</button> : null}</td></tr>)}</tbody></table></div></> : null}
         {st.promos.length ? <><h3 style={{ marginTop: 16 }}><Icon n="gift" /> Promo items given (not owed)</h3><div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{st.promos.map((p) => <tr key={p.id}><td className="nw">{p.no}<div className="code">{ddmm(p.date)}{p.invoice ? `, with ${p.invoice}` : ''}</div></td>
           <td>{(p.items ?? []).map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ')}{p.note ? <div className="code">{p.note}</div> : null}</td><td className="r nw">{sum(p.items ?? [], (i) => i.qty)} pcs</td>

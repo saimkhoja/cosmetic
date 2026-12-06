@@ -50,7 +50,7 @@ export function debtorsHTML(c: Company, rows: AgeRow[], where: string, asOf: str
 }
 
 // ---------- collections ----------
-export interface Collection { id: string; no: string; at: string; vendeur_id: string; vendeur: string; shop_id: string; shop_name: string; amount_usd: number; amount_cdf: number; paid_usd: number; paid_cdf: number; by_name: string }
+export interface Collection { id: string; no: string; at: string; entered_at?: string | null; vendeur_id: string; vendeur: string; shop_id: string; shop_name: string; amount_usd: number; amount_cdf: number; paid_usd: number; paid_cdf: number; by_name: string }
 export interface CollectionsData { from: string; to: string; payments: Collection[] }
 export function collectionsByVendeur(p: Collection[]) {
   const m = new Map<string, { vendeur: string; shop_name: string; n: number; usd: number }>();
@@ -66,7 +66,7 @@ export function collectionsBody(d: CollectionsData, shops: boolean) {
   <tr><td><b>TOTAL</b></td>${shops ? '<td></td>' : ''}<td class="r"><b>${d.payments.length}</b></td><td class="r"><b>${n2(total)}</b></td></tr></tbody></table>
   <h3 style="margin:16px 0 6px">Payments</h3>
   <table class="t"><thead><tr><th>Date</th><th>No.</th><th>Vendeur</th>${shops ? '<th>Shop</th>' : ''}<th>Taken by</th><th class="r">USD</th></tr></thead><tbody>
-  ${d.payments.map((x) => `<tr><td>${dt(x.at)}</td><td>${esc(x.no)}</td><td>${esc(x.vendeur)}</td>${shops ? `<td>${esc(x.shop_name)}</td>` : ''}<td>${esc(x.by_name)}</td><td class="r">${n2(Number(x.amount_usd))}</td></tr>`).join('') || `<tr><td colspan="${shops ? 6 : 5}">No payments in these dates</td></tr>`}</tbody></table>`;
+  ${d.payments.map((x) => `<tr><td>${dt(x.at)}${x.entered_at ? `<div class="small">entered ${dt(x.entered_at)}</div>` : ''}</td><td>${esc(x.no)}</td><td>${esc(x.vendeur)}</td>${shops ? `<td>${esc(x.shop_name)}</td>` : ''}<td>${esc(x.by_name)}</td><td class="r">${n2(Number(x.amount_usd))}</td></tr>`).join('') || `<tr><td colspan="${shops ? 6 : 5}">No payments in these dates</td></tr>`}</tbody></table>`;
 }
 
 // ---------- stock and average sales by item ----------
