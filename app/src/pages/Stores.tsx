@@ -84,15 +84,15 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const sellOn = profile?.role === 'admin' && !!settings.data?.features?.price_on_receive, [sell, setSell] = useState<Record<string, string>>({});
   const newSell = (p: Product) => { const v = sell[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
   const sellCols = sellOn ? [
-    { th: 'New price per pc (USD)', td: (p: Product) => (p.is_bundle ? <span className="code">-</span> : <div><input id={'gsell-' + p.id} className={`input${sellBad(p) ? ' bad sellbad' : ''}`} type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={sell[p.id] ?? ''}
+    { th: 'New price per pc (USD)', td: (p: Product) => (p.is_bundle ? <span className="code">-</span> : <input id={'gsell-' + p.id} className={`input${sellBad(p) ? ' bad sellbad' : ''}`} type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={sell[p.id] ?? ''}
         placeholder={Number(p.price_usd).toFixed(2)} onChange={(e) => setSell((x) => ({ ...x, [p.id]: e.target.value }))} aria-invalid={sellBad(p) || undefined}
         onKeyDown={(e) => { if (e.key === 'Enter' && sellBad(p)) { e.preventDefault(); e.stopPropagation(); e.currentTarget.select(); } }}
-        aria-label={`New price per pc ${p.name}`} title={`Now ${fUSD(Number(p.price_usd))} per ${p.stock_unit}. Empty: kept`} />
-        {sellBad(p) ? <div className="code sellrange">{sellRange(costPc(p)!).txt}</div> : null}</div>) },
+        aria-label={`New price per pc ${p.name}`} title={sellBad(p) ? `More than 10% above or below the cost: ${sellRange(costPc(p)!).txt}` : `Now ${fUSD(Number(p.price_usd))} per ${p.stock_unit}. Empty: kept`} />) },
   ] : [];
   const sellN = chosen.filter((p) => newSell(p) !== null && !p.is_bundle).length;
   // the selling price per pc must be within 10% of the cost per pc: the unit price typed on the line (per carton or pc as
-  // received; empty: the cost price now), or with no bill prices here the cost price now
+  // received; empty: the cost price now), or with no bill prices here the cost price now. Typing the unit price after the
+  // selling price checks it again at once
   const costPc = (p: Product) => { const u = isAdmin ? up(p) : costOf.get(p.id) ?? null; if (u === null || !isFinite(u) || u <= 0) return null; return isAdmin && ctnLine(p) ? u / per(p) : u; };
   const sellBad = (p: Product) => { const v = newSell(p), c = costPc(p); return !p.is_bundle && v !== null && c !== null && sellOut(v, c); };
   const sellBadN = chosen.filter(sellBad).length;
@@ -101,7 +101,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
         placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}. Empty: the cost price now`} /> },
     { th: 'Amount', td: (p: Product) => { const v = amountOf(p); return nOf(p) && v !== null ? <b className="nw">{fUSD(v)}</b> : <span className="code">-</span>; } },
   ] : [];
-  const afterCols = [...priceCols, ...sellCols];
+  const afterCols = [...sellCols, ...priceCols];
   const pricesTxt = sellN ? `; new selling price for ${sellN} item${sellN === 1 ? '' : 's'}` : '';
   const save = () => a.run(async () => {
     if (!sup) throw new Error('Choose the supplier first');

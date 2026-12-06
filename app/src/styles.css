@@ -653,4 +653,3 @@ button.uchip svg{font-size:11px}
 
 /* Goods in: a selling price more than 10% above or below the cost */
 .input.sellbad{background:var(--bad-l);color:var(--bad);font-weight:700}
-.sellrange{color:var(--bad);margin-top:4px;white-space:nowrap}
