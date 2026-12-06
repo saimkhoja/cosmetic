@@ -1,6 +1,6 @@
 // Goods in from suppliers, returns from the shops to the central store, and the stock and
 // shop statements the warehouse can read.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { useCategories, useCosts, useGrns, useLedgers, useProducts, useRefresh, useReturns, useSettings, useShops, useStock, useSupplierReturns, useSupplierReturnValues, useSuppliers } from '../data/queries';
@@ -34,25 +34,17 @@ export function useQtyLines(init: Record<string, Line> = {}) {
   return { pcsOf, cell, setLine, lines, inCartons };
 }
 
-/** A new price is this many times the price now, or more: probably a typing mistake (0.17 typed as 17.92). */
-export const PRICE_HIGH = 10;
-export interface PriceHigh { p: Product; kind: 'sell' | 'cost'; val: number; old: number; per: string; key: string }
-/** A price typed far above the price now, unless it was already kept (Continue) or there is no price now to go by. */
-export function priceHigh(p: Product, kind: PriceHigh['kind'], val: number, old: number, per: string, kept: Set<string>): PriceHigh | null {
-  const key = `${kind}:${p.id}:${val}`;
-  // compared to the hundredth of a cent, so exactly 10 times counts (0.17 x 10 is 1.7000000000000002 in floating point)
-  return isFinite(val) && old > 0 && Math.round(val * 1e6) >= Math.round(old * PRICE_HIGH * 1e6) && !kept.has(key) ? { p, kind, val, old, per, key } : null;
+/** A new selling price per pc must be within this share of the cost per pc, above or below it (10%: a cost of $0.17
+ *  takes $0.16 to $0.18). Outside it the box turns red, Enter stays in it and the goods cannot be saved. */
+export const SELL_RANGE = 0.1;
+/** The selling prices allowed for a cost per pc: [lowest, highest], and the same in whole cents when there are any. */
+export function sellRange(costPc: number) {
+  const lo = costPc * (1 - SELL_RANGE), hi = costPc * (1 + SELL_RANGE);
+  const clo = Math.ceil(Math.round(lo * 1e6) / 1e4) / 100, chi = Math.floor(Math.round(hi * 1e6) / 1e4) / 100;
+  return { lo, hi, txt: clo <= chi ? `$${clo.toFixed(2)} to $${chi.toFixed(2)}` : `$${lo.toFixed(4)} to $${hi.toFixed(4)}` };
 }
-/** Asks about a price far above the price now. Enter (the button in focus) goes back to the box to correct it. */
-function PriceHighModal({ h, onFix, onKeep }: { h: PriceHigh; onFix: () => void; onKeep: () => void }) {
-  const what = h.kind === 'sell' ? 'selling price' : 'cost price';
-  return (
-    <Modal title="Price much higher than before" icon="alert" onClose={onFix} foot={<><button className="btn" id="phkeep" onClick={onKeep}>Continue with {fUSD(h.val)}</button><button className="btn primary" id="phfix" autoFocus onClick={onFix}><Icon n="edit" /> Change the price (Enter)</button></>}>
-      <Note i="alert" warn><div><b>{h.p.name}</b>: the new {what} <b>{fUSD(h.val)}</b> per {h.per} is <b>{Math.round(h.val / h.old)} times</b> the {what} now, {fUSD(h.old)} per {h.per}.</div></Note>
-      <p>Press <b>Enter</b> to go back and correct it, or <b>Continue</b> if {fUSD(h.val)} is right.</p>
-    </Modal>
-  );
-}
+/** A selling price outside the range (compared to the millionth, so the ends count: 10% of 0.17 is not cut by float noise). */
+export const sellOut = (val: number, costPc: number) => { const r = sellRange(costPc), v = Math.round(val * 1e6); return v < Math.round(r.lo * 1e6) || v > Math.round(r.hi * 1e6); };
 
 export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () => void }) {
   const products = useProducts(), suppliers = useSuppliers(), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction();
@@ -78,7 +70,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   // with "Enter the bill when goods are received" on, the Admin types the supplier's unit price (USD, per carton or pc as
   // received) on each line: the amount is the price × the quantity, and the bill for the total is entered with the goods.
   // No prices typed: the bill window opens after the goods are in, as before. With the switch off: no prices here.
-  const isAdmin = billNow, costs = useCosts(isAdmin), [price, setPrice] = useState<Record<string, string>>({});
+  const isAdmin = billNow, costs = useCosts(isAdmin || (profile?.role === 'admin' && !!settings.data?.features?.price_on_receive)), [price, setPrice] = useState<Record<string, string>>({});
   const costOf = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd) || 0])), [costs.data]);
   // how many units the unit price is for: cartons when every entry of the item is in cartons, else pcs
   const ctnLine = (p: Product) => qty.inCartons(p), nOf = (p: Product) => (ctnLine(p) ? pcsOf(p) / per(p) : pcsOf(p));
@@ -92,22 +84,25 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const sellOn = profile?.role === 'admin' && !!settings.data?.features?.price_on_receive, [sell, setSell] = useState<Record<string, string>>({});
   const newSell = (p: Product) => { const v = sell[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
   const sellCols = sellOn ? [
-    { th: 'New price per pc (USD)', td: (p: Product) => (p.is_bundle ? <span className="code">-</span> : <input id={'gsell-' + p.id} className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={sell[p.id] ?? ''}
-        placeholder={Number(p.price_usd).toFixed(2)} onChange={(e) => setSell((x) => ({ ...x, [p.id]: e.target.value }))} onBlur={(e) => check(sellHigh(p), e.relatedTarget)} aria-label={`New price per pc ${p.name}`} title={`Now ${fUSD(Number(p.price_usd))} per ${p.stock_unit}. Empty: kept`} />) },
+    { th: 'New price per pc (USD)', td: (p: Product) => (p.is_bundle ? <span className="code">-</span> : <input id={'gsell-' + p.id} className={`input${sellBad(p) ? ' bad sellbad' : ''}`} type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={sell[p.id] ?? ''}
+        placeholder={Number(p.price_usd).toFixed(2)} onChange={(e) => setSell((x) => ({ ...x, [p.id]: e.target.value }))} aria-invalid={sellBad(p) || undefined}
+        onKeyDown={(e) => { if (e.key === 'Enter' && sellBad(p)) { e.preventDefault(); e.stopPropagation(); e.currentTarget.select(); } }}
+        aria-label={`New price per pc ${p.name}`} title={sellBad(p) ? `More than 10% above or below the cost: ${sellRange(costPc(p)!).txt}` : `Now ${fUSD(Number(p.price_usd))} per ${p.stock_unit}. Empty: kept`} />) },
   ] : [];
   const sellN = chosen.filter((p) => newSell(p) !== null && !p.is_bundle).length;
-  // a price typed far above the item's price now (0.17 typed as 17.92) is asked about when the box is left and before
-  // saving: Enter goes back to the box to correct it, Continue keeps it (it is not asked again for that price)
-  const [high, setHigh] = useState<PriceHigh | null>(null), okHigh = useRef(new Set<string>()), after = useRef<Element | null>(null);
-  const sellHigh = (p: Product): PriceHigh | null => { const v = newSell(p); return p.is_bundle || v === null ? null : priceHigh(p, 'sell', v, Number(p.price_usd), 'pc', okHigh.current); };
-  const costHigh = (p: Product): PriceHigh | null => { const v = price[p.id]; return v === undefined || v.trim() === '' ? null : priceHigh(p, 'cost', Number(v), unitCost(p), ctnLine(p) ? 'carton' : 'pc', okHigh.current); };
-  const check = (h: PriceHigh | null, next: Element | null) => { if (h) { after.current = next; setHigh(h); } };
+  // the selling price per pc must be within 10% of the cost per pc: the unit price typed on the line (per carton or pc as
+  // received; empty: the cost price now), or with no bill prices here the cost price now. Typing the unit price after the
+  // selling price checks it again at once
+  const costPc = (p: Product) => { const u = isAdmin ? up(p) : costOf.get(p.id) ?? null; if (u === null || !isFinite(u) || u <= 0) return null; return isAdmin && ctnLine(p) ? u / per(p) : u; };
+  const sellBad = (p: Product) => { const v = newSell(p), c = costPc(p); return !p.is_bundle && v !== null && c !== null && sellOut(v, c); };
+  const sellBadN = chosen.filter(sellBad).length;
   const priceCols = isAdmin ? [
     { th: 'Unit price (USD)', td: (p: Product) => <input id={'gcost-' + p.id} className="input" type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={price[p.id] ?? ''}
-        placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} onBlur={(e) => check(costHigh(p), e.relatedTarget)} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}. Empty: the cost price now`} /> },
+        placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}. Empty: the cost price now`} /> },
     { th: 'Amount', td: (p: Product) => { const v = amountOf(p); return nOf(p) && v !== null ? <b className="nw">{fUSD(v)}</b> : <span className="code">-</span>; } },
   ] : [];
-  const afterCols = [...sellCols, ...priceCols];
+  // the unit price first: the new selling price is checked against it (10% above or below), then the amount
+  const afterCols = isAdmin ? [priceCols[0], ...sellCols, priceCols[1]] : sellCols;
   const pricesTxt = sellN ? `; new selling price for ${sellN} item${sellN === 1 ? '' : 's'}` : '';
   const save = () => a.run(async () => {
     if (!sup) throw new Error('Choose the supplier first');
@@ -115,8 +110,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     if (!chosen.length) throw new Error(promoChosen.length ? 'Promo items come with goods on the bill: enter the quantity of at least one item received' : 'Enter a quantity for at least one item');
     if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without a price or a cost price)`);
     if (pricedN && chosen.some((p) => (up(p) ?? 0) < 0 || isNaN(up(p) ?? 0))) throw new Error('A unit price cannot be negative');
-    const h = chosen.map((p) => sellHigh(p) ?? costHigh(p)).find((x) => x);
-    if (h) { check(h, null); return; }
+    if (sellBadN) return;                                                                 // a red selling price: fixed first
     const bad = chosen.find((p) => !p.is_bundle && newSell(p) !== null && !((newSell(p) ?? 0) > 0));
     if (bad) throw new Error(`The new price of ${bad.name} must be a number above 0, or left empty`);
     if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices');
@@ -154,7 +148,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const added = (made: { id: string; qty: number }[]) => made.forEach((m) => qty.setLine({ id: m.id, per_carton: 1, is_bundle: false, by_weight: false } as Product, { n: String(m.qty), u: 'pcs' }));
   if (billFor) return <BillModal grn={billFor} onClose={onClose} />;
   return (<>
-    <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{promoUnits ? ` + ${promoUnits} promo` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
+    <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy || sellBadN > 0} title={sellBadN ? 'A selling price in red is more than 10% above or below the cost' : undefined} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{promoUnits ? ` + ${promoUnits} promo` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
       <div className="frow"><div className="field"><label>Supplier</label><select id="gsup" className="input" value={sup} onChange={(e) => setSup(e.target.value)}><option value="">Choose the supplier</option>{(suppliers.data ?? []).filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         {suppliers.data && !suppliers.data.length ? <span className="hint">No suppliers yet. The Admin adds them under Accounts, Suppliers.</span> : null}</div>
         <div className="field"><label>Supplier's delivery note or invoice no. (optional)</label><input id="gref" className="input" maxLength={60} value={ref} onChange={(e) => setRef(e.target.value)} /></div>
@@ -178,9 +172,6 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
       <div className="lerr">{a.err}</div>
       {newOpen ? <NewItemsModal all={products.data ?? []} onAdded={added} onClose={() => { setNewOpen(false); setTimeout(() => document.getElementById('pscan')?.focus(), 50); }} /> : null}
     </Modal>
-    {/* after the window, so it sits on top of it */}
-    {high ? <PriceHighModal h={high} onFix={() => { const id = (high.kind === 'sell' ? 'gsell-' : 'gcost-') + high.p.id; setHigh(null); setTimeout(() => { const el = document.getElementById(id) as HTMLInputElement | null; el?.focus(); el?.select(); }, 0); }}
-      onKeep={() => { okHigh.current.add(high.key); setHigh(null); const n = after.current; setTimeout(() => { if (n instanceof HTMLElement) n.focus(); }, 0); }} /> : null}
   </>);
 }
 
