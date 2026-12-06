@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Icon } from '../lib/icons';
+import { downloadExcel } from '../lib/excel';
 import { useAuth } from '../auth/AuthProvider';
 import { useArrivals, useDeliveries, useInvoices, useInvoiceTotals, useOrders, useProducts, useRanks, useRefresh, useReport, useSettings, useShops, useStock, useStockRequests } from '../data/queries';
 import { rpc } from '../lib/supabase';
@@ -57,11 +58,12 @@ export function ShopStock() {
   const rate = settings.data?.rate ?? 0, at = new Map((stock.data ?? []).map((r) => [r.product_id, r])), hot = hotSet(ranks.data);
   const live = hotSort((products.data ?? []).filter((p) => p.active), ranks.data), ql = q0.trim().toLowerCase();
   const list = live.filter((p) => !ql || (p.name + ' ' + p.sku + ' ' + p.category).toLowerCase().includes(ql));
+  const countSheet = () => stockCountHTML(settings.data?.company ?? {}, shops.data?.find((x) => x.id === sid)?.name ?? 'Shop', profile!.name, [...live].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)).map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })));
   const v = stockValue(live.map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })), rate), low = live.filter((p) => at.has(p.id) && at.get(p.id)!.qty <= 5).length;
   return (
     <>
       <Head t="Shop stock" s={`Prices come from the Admin and are locked. ${settings.data?.features?.stock_only ? 'Items with none left cannot be sold (Settings: sell only what is in stock).' : 'Items can still be sold when stock reaches zero; the shortage shows here in red.'} Best sellers of the last 30 days come first.`}
-        a={<><button className="btn ghost" onClick={() => printHTML(stockCountHTML(settings.data?.company ?? {}, shops.data?.find((x) => x.id === sid)?.name ?? 'Shop', profile!.name, [...live].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)).map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 }))))}><Icon n="printer" /> Print stock count sheet</button>
+        a={<><button className="btn ghost" onClick={() => downloadExcel(countSheet(), 'Stock count sheet')}><Icon n="download" /> Excel</button><button className="btn ghost" onClick={() => printHTML(countSheet())}><Icon n="printer" /> Print stock count sheet</button>
           {arrivals.data?.length ? <button className="btn" id="stockrecv" onClick={() => setReceived(true)}><Icon n="download" /> Stock received</button> : null}
           <button className="btn primary" onClick={() => setTickets(true)}><Icon n="tag" /> Price tickets</button></>} />
       <div className="kpis" id="stockvalue"><Kpi i="tag" l="Stock at selling price" tone="ok"><Dual2 b={fUSD(v.usd)} s={`${fCDF(v.cdf)} · ${v.lines} items, ${v.units} units in the shop`} /></Kpi>

@@ -6,6 +6,7 @@ import { rpc } from '../lib/supabase';
 import { ctnTxt, hotSort, pcValue, stockValue } from '../lib/units';
 import { searchTexts } from '../lib/items';
 import { dt, fCDF, fUSD, ld, sum, toCDF, today } from '../lib/format';
+import { downloadExcel } from '../lib/excel';
 import { deliveryNoteHTML, printHTML, stockCountHTML, stockReportHTML, stockValueHTML, type StockReportRow } from '../lib/print';
 import { Dual, Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
 import { QtyCell } from './Inventory';
@@ -238,20 +239,21 @@ export function ShopStockAll() {
       {send ? <DeliveryModal d={null} pid={send.pid || undefined} sid={send.sid} onClose={() => setSend(null)} /> : null}
       {stockIn ? <StockInModal sid={only !== 'all' ? only : undefined} onClose={() => setStockIn(false)} /> : null}
       {report ? <StockReport first={only} cost={cost} onClose={() => setReport(false)} /> : null}
-      {count ? <CountSheet onClose={() => setCount(false)} first={only} values={isAdmin} print={(where, sid, zero, values) => {
+      {count ? <CountSheet onClose={() => setCount(false)} first={only} values={isAdmin} print={(where, sid, zero, values, excel) => {
         const all = live.map((p) => ({ p, qty: qtyAt(sid, p) })).filter((r) => zero || r.qty !== 0).sort((a, b) => a.p.category.localeCompare(b.p.category) || a.p.name.localeCompare(b.p.name));
-        printHTML(values ? stockValueHTML(settings.data?.company ?? {}, where, profile!.name, all, rate, (p) => cost.get(p.id) ?? 0) : stockCountHTML(settings.data?.company ?? {}, where, profile!.name, all)); setCount(false);
+        const h = values ? stockValueHTML(settings.data?.company ?? {}, where, profile!.name, all, rate, (p) => cost.get(p.id) ?? 0) : stockCountHTML(settings.data?.company ?? {}, where, profile!.name, all);
+        if (excel) downloadExcel(h, values ? 'Stock valuation' : 'Stock count sheet'); else printHTML(h); setCount(false);
       }} /> : null}
     </>
   );
 }
 
-function CountSheet({ first, values, onClose, print }: { first: string; values: boolean; onClose: () => void; print: (where: string, sid: string | null, zero: boolean, values: boolean) => void }) {
+function CountSheet({ first, values, onClose, print }: { first: string; values: boolean; onClose: () => void; print: (where: string, sid: string | null, zero: boolean, values: boolean, excel?: boolean) => void }) {
   const shops = useShops();
   const [w, setW] = useState(first === 'all' ? 'store' : first), [zero, setZero] = useState(true), [val, setVal] = useState(false);
   const name = w === 'store' ? 'Central store' : shops.data?.find((s) => s.id === w)?.name ?? '';
   return (
-    <Modal title="Print stock count sheet" icon="printer" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="cntprint" onClick={() => print(name, w === 'store' ? null : w, zero, val)}><Icon n="printer" /> Print</button></>}>
+    <Modal title="Print stock count sheet" icon="printer" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn" id="cntexcel" onClick={() => print(name, w === 'store' ? null : w, zero, val, true)}><Icon n="download" /> Excel</button><button className="btn primary" id="cntprint" onClick={() => print(name, w === 'store' ? null : w, zero, val)}><Icon n="printer" /> Print</button></>}>
       <p>A sheet with every item and the stock SIM shows, and empty columns to write what you count, to check the system against the shelves.</p>
       <div className="field"><label>Where</label><select id="cntwhere" className="input" value={w} onChange={(e) => setW(e.target.value)}><option value="store">Central store</option>{(shops.data ?? []).filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
       <label className="switch"><input type="checkbox" checked={zero} onChange={(e) => setZero(e.target.checked)} /><span>Include items with no stock in the system</span></label>
@@ -283,7 +285,7 @@ function StockReport({ first, cost, onClose }: { first: string; cost: Map<string
   });
   return (
     <Modal title="Stock report" icon="doc" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Close</button>
-        {html ? <button className="btn" id="repprint" onClick={() => printHTML(html)}><Icon n="printer" /> Print</button> : null}
+        {html ? <><button className="btn" id="repexcel" onClick={() => downloadExcel(html, 'Stock report')}><Icon n="download" /> Excel</button><button className="btn" id="repprint" onClick={() => printHTML(html)}><Icon n="printer" /> Print</button></> : null}
         <button className="btn primary" id="repshow" disabled={a.busy} onClick={() => void show()}><Icon n="check" /> {html ? 'Refresh report' : 'Show report'}</button></>}>
       <p>The stock that came into the shop between two dates: deliveries received, stock added straight in and goods received from a supplier. Amounts in USD.</p>
       <div className="frow three">

@@ -29,3 +29,12 @@ describe('money exchange', () => {
     expect(paths('till', { money_exchange: true })).not.toContain('/exchange');
   });
 });
+
+describe('vendeurs', () => {
+  it('the Admin sees the Vendeurs tab when vendeurs are turned on, as the Shop Admin does', () => {
+    expect(paths('admin', {})).not.toContain('/vendeurs');
+    expect(paths('admin', { vendeurs: true })).toContain('/vendeurs');
+    expect(paths('shopadmin', { vendeurs: true })).toContain('/vendeurs');
+    expect(paths('whop', { vendeurs: true })).not.toContain('/vendeurs');
+  });
+});

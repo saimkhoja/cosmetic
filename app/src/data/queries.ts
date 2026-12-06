@@ -109,7 +109,7 @@ export interface MoneyExchange { id: string; no: string; shop_id: string; shop_n
 export interface ExchangeList { list: MoneyExchange[]; bought_usd: number; sold_usd: number; cdf_in: number; cdf_out: number; gain_usd: number; n: number }
 export const useExchanges = (from: string, to: string, shop: string | null) => useQuery({ queryKey: ['exchanges', from, to, shop], staleTime: 0, queryFn: () => rpc<ExchangeList>('exchange_list', { p_from: from, p_to: to, p_shop: shop }) });
 /** The promo report of a period: the promo items given out from one day to another, by quantity. */
-export const usePromoRange = (from: string, to: string, enabled = true) => useQuery({ queryKey: ['vendeurs', 'promo', 'range', from, to], enabled: enabled && !!from && !!to, staleTime: 0, queryFn: () => rpc<PromoReport>('promo_report_range', { p_from: from, p_to: to }) });
+export const usePromoRange = (from: string, to: string, enabled = true, shop: string | null = null) => useQuery({ queryKey: ['vendeurs', 'promo', 'range', from, to, shop], enabled: enabled && !!from && !!to, staleTime: 0, queryFn: () => rpc<PromoReport>('promo_report_range', { p_from: from, p_to: to, p_shop: shop }) });
 export const usePromoReport = (month: string, enabled = true) => useQuery({ queryKey: ['vendeurs', 'promo', month], enabled, staleTime: 0, queryFn: () => rpc<PromoReport>('promo_report', { p_month: month }) });
 export function useRefresh() {
   const qc = useQueryClient();
