@@ -35,12 +35,13 @@ export function useQtyLines(init: Record<string, Line> = {}) {
 }
 
 /** A new price is this many times the price now, or more: probably a typing mistake (0.17 typed as 17.92). */
-export const PRICE_HIGH = 3;
+export const PRICE_HIGH = 10;
 export interface PriceHigh { p: Product; kind: 'sell' | 'cost'; val: number; old: number; per: string; key: string }
 /** A price typed far above the price now, unless it was already kept (Continue) or there is no price now to go by. */
 export function priceHigh(p: Product, kind: PriceHigh['kind'], val: number, old: number, per: string, kept: Set<string>): PriceHigh | null {
   const key = `${kind}:${p.id}:${val}`;
-  return isFinite(val) && old > 0 && val >= old * PRICE_HIGH && !kept.has(key) ? { p, kind, val, old, per, key } : null;
+  // compared to the hundredth of a cent, so exactly 10 times counts (0.17 x 10 is 1.7000000000000002 in floating point)
+  return isFinite(val) && old > 0 && Math.round(val * 1e6) >= Math.round(old * PRICE_HIGH * 1e6) && !kept.has(key) ? { p, kind, val, old, per, key } : null;
 }
 /** Asks about a price far above the price now. Enter (the button in focus) goes back to the box to correct it. */
 function PriceHighModal({ h, onFix, onKeep }: { h: PriceHigh; onFix: () => void; onKeep: () => void }) {
