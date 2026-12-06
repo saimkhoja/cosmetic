@@ -24,8 +24,8 @@ export const useSettings = (enabled = true) => useQuery({ queryKey: ['settings']
 export const useShops = () => useQuery({ queryKey: ['shops'], queryFn: async () => rows<Shop>(await supabase.from('shops').select('*').order('name')) });
 export const useProducts = () => useQuery({ queryKey: ['products'], ...BIG, queryFn: async () => (await all<Product>((a, b) => supabase.from('products').select('*').order('name').order('id').range(a, b))).map(asSold) });
 export const useCosts = (enabled: boolean) => useQuery({ queryKey: ['costs'], enabled, ...BIG, queryFn: () => all<Cost>((a, b) => supabase.from('product_costs').select('*').order('product_id').range(a, b)) });
-export const useStock = (shopId?: string | null) => useQuery({
-  queryKey: ['stock', shopId ?? 'all'], staleTime: 60_000, refetchOnWindowFocus: false,
+export const useStock = (shopId?: string | null, enabled = true) => useQuery({
+  queryKey: ['stock', shopId ?? 'all'], enabled, staleTime: 60_000, refetchOnWindowFocus: false,
   queryFn: () => all<StockRow>((a, b) => { let q = supabase.from('shop_stock').select('*'); if (shopId) q = q.eq('shop_id', shopId); return q.order('shop_id').order('product_id').range(a, b); }),
 });
 export const useDeliveries = (shopId?: string | null, enabled = true) => useQuery({
