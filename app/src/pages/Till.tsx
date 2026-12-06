@@ -19,6 +19,7 @@ import { isNetworkError, startSync, syncOutbox } from '../offline/sync';
 import type { Category, Invoice, Product, Rank, SaleOrder, Settings, Shop, StockRow } from '../lib/types';
 import { PromoPicker, promoLines } from './Vendeurs';
 import { registerOnce } from '../offline/device';
+import { delOpenSale, flushOpen, getOpenSale, queueOpen, serverOpenSales, setOpenSale, type OpenSync, type ServerSale, type SyncLine } from '../offline/opensales';
 import { all } from '../data/queries';
 
 /** Tiles drawn at first on the till; more on "Show more". */
@@ -113,7 +114,18 @@ export default function Till() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const busy = useRef(false), scan = useRef<HTMLInputElement>(null), custIn = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => setSlot(document.getElementById('topslot')), []);
-  useEffect(() => { void getParked(shopId).then(setParkedList); }, [shopId]);
+  // the sale on the till: its id and when it started. It is kept on the device with every change and sent to the server
+  // until it is sold, parked or cleared, so a refresh brings it back and it cannot disappear unseen
+  const uid = profile!.id, saleRef = useRef<{ id: string; t: string }>({ id: crypto.randomUUID(), t: '' }), ending = useRef<null | 'done' | 'parked' | 'cleared'>(null), lastSale = useRef<OpenSync | null>(null);
+  const [restored, setRestored] = useState(false), cartRef = useRef(cart), parkedRef = useRef(parked);
+  cartRef.current = cart; parkedRef.current = parked;
+  useEffect(() => {
+    void Promise.all([getParked(shopId).catch(() => [] as Parked[]), getOpenSale(shopId, uid).catch(() => undefined)]).then(([pk, o]) => {
+      setParkedList(pk); parkedRef.current = pk;
+      if (o?.lines.length) { saleRef.current = { id: o.id, t: o.t }; setCart(o.lines); setDp(o.dp); setCustomer(o.customer); setTok(o.tok ?? null); }
+      setRestored(true);
+    });
+  }, [shopId, uid]);
   // only the sale list scrolls to the highlighted line, never the page
   useEffect(() => {
     const el = sel && document.getElementById('ln-' + sel.k), box = el?.parentElement; if (!el || !box) return;
@@ -147,7 +159,7 @@ export default function Till() {
     }
   }, [shopId, isAdmin]);
   useEffect(() => {
-    void load(); startSync(); loadOutbox();
+    void load(); startSync(); loadOutbox(); void flushOpen();
     const fresh = () => { if (navigator.onLine) void refreshSnapshot(shopId).then(setSnap).catch(() => {}); };
     const t = setInterval(fresh, 120000);
     // a change to the items (a new price…) is heard at once and the items come again within seconds; each till waits a
@@ -173,6 +185,53 @@ export default function Till() {
   const rate = snap?.settings.rate ?? 0, vat = snap?.settings.vat ?? 0;
   const priced = useMemo(() => cartPriced(cart.filter((l) => byId.has(l.pid)), byId, rate), [cart, byId, rate]);
   const T = totals(priced, dp, vat);
+  // a sale as the server keeps it: its lines with names and prices, its total
+  const record = (status: OpenSync['status'], o: { id: string; t: string; customer: string; lines: CartLine[]; dp: Disc; tok?: string | null }, reason?: string): OpenSync => {
+    const pr = cartPriced(o.lines.filter((l) => byId.has(l.pid)), byId, rate), S = totals(pr, o.dp, vat);
+    const lines: SyncLine[] = pr.map((l) => ({ pid: l.pid, ui: l.ui, qty: l.qty, name: l.p.name, unit: l.u.piece ? 'piece' : unitLabel(l.u), price: l.price, line: lineAmount(l.price, l.qty) }));
+    return { id: o.id, status, t: o.t || new Date().toISOString(), customer: o.customer, lines, disc: o.dp, tok: o.tok ?? null, total: S.total, items: S.count, device_id: dev?.id ?? null, reason };
+  };
+  // every change of the sale: kept on the device at once, and sent to the server. When the sale goes, the server is told
+  // how: sold, parked, or cleared (the Clear button, or every item taken off one by one)
+  useEffect(() => {
+    if (!restored || !snap) return;
+    if (cart.length) {
+      if (!saleRef.current.t) saleRef.current.t = new Date().toISOString();
+      const o = { ...saleRef.current, customer, lines: cart, dp, tok };
+      void setOpenSale(shopId, uid, o).catch(() => undefined);
+      const rec = record('open', o); lastSale.current = rec; queueOpen(rec);
+    } else {
+      void delOpenSale(shopId, uid).catch(() => undefined);
+      const prev = lastSale.current, why = ending.current; lastSale.current = null; ending.current = null;
+      if (prev && why !== 'parked') queueOpen({ ...prev, status: why === 'done' ? 'done' : 'cleared', reason: why ? undefined : 'every item taken off the sale' }, why === 'done' ? 1200 : 0);
+      if (prev && !why) saleRef.current = { id: crypto.randomUUID(), t: '' };
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart, dp, customer, tok, restored, !!snap]);
+  // once the till is registered: the parked sales already on the device go to the server too, and the sales this till
+  // operator left open elsewhere, or parked on this till, come back (after the browser was cleared, or on another device)
+  const pulled = useRef(false);
+  useEffect(() => {
+    if (!restored || !snap || !dev || pulled.current) return;
+    pulled.current = true;
+    for (const x of parkedRef.current) queueOpen(record('parked', x));
+    void serverOpenSales(dev.id).then((l) => {
+      const have = new Set([saleRef.current.id, ...parkedRef.current.map((x) => x.id)]), back = l.filter((x) => !have.has(x.id));
+      if (!back.length) return;
+      const asParked = (x: ServerSale): Parked => ({ id: x.id, t: x.started_at, customer: x.customer, lines: x.lines.map(({ pid, ui, qty }) => ({ pid, ui, qty })), dp: x.disc ?? 0, total: x.total, count: x.items, by: x.user_name, tok: x.tok });
+      const mine = !cartRef.current.length ? back.find((x) => x.status === 'open' && x.mine) : undefined, rest = back.filter((x) => x !== mine);
+      if (mine) { const p = asParked(mine); saleRef.current = { id: p.id, t: p.t }; setCart(p.lines); setDp(p.dp); setCustomer(p.customer); setTok(p.tok ?? null); }
+      if (rest.length) { const add = rest.map(asParked); saveParked([...parkedRef.current, ...add]); add.forEach((x) => queueOpen(record('parked', x))); }
+      toast(`${back.length === 1 ? 'A sale' : back.length + ' sales'} not finished came back${mine ? ': it is on the till' : ''}${rest.length ? `${mine ? ', the rest' : ''} in Parked` : ''}.`, 'warn');
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, !!snap, dev?.id]);
+  // a parked sale the Shop Admin or the Admin closed leaves Parked
+  useEffect(() => {
+    const f = (e: Event) => { const ids = new Set((e as CustomEvent<string[]>).detail), l = parkedRef.current; if (l.some((x) => ids.has(x.id))) saveParked(l.filter((x) => !ids.has(x.id))); };
+    addEventListener('sim-open-closed', f); return () => removeEventListener('sim-open-closed', f);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // the Till passcode (Settings): a till operator needs it for a discount and to take anything off a sale
   const locked = !isAdmin && !!snap?.settings.features?.till_passcode;
   const guarded = (what: string, go: () => void) => { if (locked) setGuard({ what, go }); else go(); };
@@ -209,7 +268,8 @@ export default function Till() {
     String(orderTotal(o)), ...o.items.map((i) => byId.get(i.product_id)?.name ?? '')].join(' ').toLowerCase().includes(rql));
 
   const startCustomer = () => { const c = custDraft.trim().replace(/\s+/g, ' ').slice(0, 60); if (!c) { if (optCust) scan.current?.focus(); else toast('Type the customer name, then press Enter', 'warn'); return; } setCustomer(c); setCustDraft(''); setTimeout(() => scan.current?.focus(), 50); };
-  const resetSale = () => { setCart([]); setDp(0); setTok(null); setCustomer(''); setSel(null); setPromoLn({}); };
+  // why the sale leaves the till: sold (or sent for approval), parked, or cleared; the next sale gets a new id
+  const resetSale = (why: 'done' | 'parked' | 'cleared' = 'cleared') => { ending.current = why; saleRef.current = { id: crypto.randomUUID(), t: '' }; setCart([]); setDp(0); setTok(null); setCustomer(''); setSel(null); setPromoLn({}); };
   const hi = (k: string) => { setSel((s) => ({ k, n: (s?.n ?? 0) + 1 })); setFlash(true); setTimeout(() => setFlash(false), 600); };
   // "Sell only what is in stock" (Settings): nothing beyond what the shop holds goes into the sale
   const stockOnly = !!snap?.settings.features?.stock_only;
@@ -313,9 +373,11 @@ export default function Till() {
         tendered: T.total, change: 0, copies: oneCopy ? 1 : 2, printed: oneCopy ? 1 : 2, items, edits: [], synced: false, customer, order_id: id, prepared_by_name: null };
       await outboxPut({ kind: 'order', id, t, shop_id: shopId, tries: 0, total: T.total, created_by: profile!.id,
         payload: { id, customer, t, no, device_id: dev.id, rate, vat_rate: vat, ...tillDisc(dp, T.disc), items: items.map(({ product_id, unit, mult, piece, qty, price }) => ({ product_id, unit, mult, piece, qty, price })) } });
+      // sent: the sale kept on the device goes at once, so a crash while printing cannot bring it back to sell again
+      void delOpenSale(shopId, uid).catch(() => undefined);
       printHTML(saleCopies(inv, snap.settings.company, snap.shop, false, oneCopy));
       toast(`Invoice ${no} for ${custName(customer)}, ${fCDF(T.total)}, printed and sent to the shop admin for approval.`);
-      resetSale(); void syncOutbox();
+      resetSale('done'); void syncOutbox();
     } finally { busy.current = false; }
   };
 
@@ -340,6 +402,8 @@ export default function Till() {
       const inv: Invoice = { id, no, shop_id: shopId, cashier_id: profile!.id, cashier_name: profile!.name, t, rate, vat_rate: vat, gross: S.gross, disc_pct: S.pct, disc: S.disc, total: S.total, vat: S.vat, ht: S.ht, tendered: tend, change: tend - S.total, paid_usd: usd?.paid_usd ?? 0, paid_cdf: usd ? usd.paid_cdf : tend, change_usd: usd?.change_usd ?? 0, change_cdf: tend - S.total - Math.round((usd?.change_usd ?? 0) * (usd?.usd_rate ?? rate)), usd_rate: usd ? usd.usd_rate : null, copies: oneCopy ? 1 : 2, printed: oneCopy ? 1 : 2, items, edits: [], synced: false,
         customer: cust, order_id: order?.id ?? null, prepared_by_name: order?.created_by_name ?? null, revised_from: revised ? tillInv!.total ?? null : null };
       await outboxPut({ id, t, shop_id: shopId, tries: 0, invoice: inv, payload: { id, no, device_id: tillInv ? tillInv.device_id! : dev.id, cashier_id: profile!.id, t, rate, vat_rate: vat, ...(isAdmin ? (typeof disc === 'number' ? { disc_pct: disc } : { disc: S.disc }) : tillDisc(disc, S.disc)), tendered: tend, ...(usd ? { paid_usd: usd.paid_usd, paid_cdf: usd.paid_cdf, change_usd: usd.change_usd, usd_rate: usd.usd_rate } : {}), customer: cust, order_id: order?.id ?? null, items: items.map(({ product_id, unit, mult, piece, qty, price }) => ({ product_id, unit, mult, piece, qty, price })) } });
+      // sold: the sale kept on the device goes at once, so a crash while printing cannot bring it back to sell again
+      if (!order) void delOpenSale(shopId, uid).catch(() => undefined);
       const stock = { ...snap.stock };
       for (const l of pr) stock[l.pid] = takeLocal(stock[l.pid] ?? { qty: 0, open_pieces: 0 }, l.qty, l.u.piece ? 0 : l.u.mult, !!l.u.piece, l.p.pieces_per_set);
       // promo items with the sale: out of the till's stock now, recorded on the server just after (it needs the connection)
@@ -364,8 +428,8 @@ export default function Till() {
   // with the cash step on, the payment window asks what the customer hands over; otherwise the sale prints at once
   const pay = () => {
     if (!priced.length || !ready) return;
-    if (!cashStep) { void sell(cart, dp, customer, null).then((ok) => { if (ok) resetSale(); }); return; }
-    setCashFor({ total: T.total, info: `${custName(customer)} · ${T.count} ${T.count === 1 ? 'item' : 'items'}`, go: async (t) => { const ok = await sell(cart, dp, customer, null, t); if (ok) resetSale(); return ok; }, cancel: () => {} });
+    if (!cashStep) { void sell(cart, dp, customer, null).then((ok) => { if (ok) resetSale('done'); }); return; }
+    setCashFor({ total: T.total, info: `${custName(customer)} · ${T.count} ${T.count === 1 ? 'item' : 'items'}`, go: async (t) => { const ok = await sell(cart, dp, customer, null, t); if (ok) resetSale('done'); return ok; }, cancel: () => {} });
   };
   // approving an order: with the switch on, the cash received is asked first
   const sellOrder = async (lines: CartLine[], d: Disc, o: SaleOrder) => {
@@ -377,23 +441,30 @@ export default function Till() {
   };
   // a parked sale waits on this till (it survives a restart) while the next customer is served
   const saveParked = (l: Parked[]) => { setParkedList(l); void setParked(shopId, l); };
-  const withCurrent = (l: Parked[]) => [...l, { id: crypto.randomUUID(), t: new Date().toISOString(), customer, lines: cart, dp, total: T.total, count: T.count, by: profile!.name, tok }];
+  // the sale on the till joins Parked under its own id (the server sees the same sale, now parked)
+  const withCurrent = (l: Parked[]) => {
+    const x: Parked = { id: saleRef.current.id, t: new Date().toISOString(), customer, lines: cart, dp, total: T.total, count: T.count, by: profile!.name, tok };
+    queueOpen(record('parked', { ...x, t: saleRef.current.t || x.t }), 0);
+    return [...l, x];
+  };
   const park = () => {
     if (!priced.length) return;
     if (parked.length >= 20) { toast('20 sales are parked already. Finish or delete one first.', 'warn'); return; }
-    saveParked(withCurrent(parked)); toast(`Sale for ${custName(customer)} parked. Open Parked to finish it.`); resetSale();
+    saveParked(withCurrent(parked)); toast(`Sale for ${custName(customer)} parked. Open Parked to finish it.`); resetSale('parked');
     setTimeout(() => (optCust ? scan : custIn).current?.focus(), 50);
   };
   const resume = (x: Parked) => {
     const rest = parked.filter((y) => y.id !== x.id), swap = priced.length > 0;
     saveParked(swap ? withCurrent(rest) : rest); setTok(x.tok ?? null);
+    // the parked sale is the sale on the till again, under its own id
+    saleRef.current = { id: x.id, t: x.t };
     const lines = x.lines.filter((l) => byId.has(l.pid));
     setCart(lines); setDp(x.dp); setCustomer(x.customer); setShowParked(false);
     setSel(lines.length ? { k: keyOf(lines[lines.length - 1]), n: (sel?.n ?? 0) + 1 } : null);
     toast(`Sale for ${custName(x.customer)} back on the till${swap ? `; the sale for ${custName(customer)} is parked` : ''}`);
     setTimeout(() => scan.current?.focus(), 50);
   };
-  const unpark = (x: Parked) => { if (confirm(`Delete the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}? Nothing was sold.`)) guarded(`deleted the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}`, () => saveParked(parked.filter((y) => y.id !== x.id))); };
+  const unpark = (x: Parked) => { if (confirm(`Delete the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}? Nothing was sold.`)) guarded(`deleted the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}`, () => { saveParked(parkedRef.current.filter((y) => y.id !== x.id)); queueOpen(record('cleared', x, 'parked sale deleted'), 0); }); };
   const approve = async (o: SaleOrder) => {
     const { lines, missing } = orderLines(o);
     if (missing.length) { toast(`Open the order with Edit: ${missing.join(', ')} can no longer be sold this way`, 'warn'); setEditing(o); return; }
@@ -433,7 +504,7 @@ export default function Till() {
       <div className="cart-h"><b><Icon n="cart" /> {sells ? 'Current sale' : 'New order'}</b><span className="chip">{T.count} {T.count === 1 ? 'item' : 'items'}</span>
         {parked.length ? <button id="parked" className="btn sm ghost" onClick={() => setShowParked(true)} title="Sales put aside on this till"><Icon n="pause" /><span className="lbl">Parked</span><em className="badge">{parked.length}</em></button> : null}
         {sells && last ? <button className="btn sm" onClick={() => setView(last)} title={`Last sale ${last.no}, ${fCDF(last.total)}`} aria-label="Last sale"><Icon n="receipt" /><span className="lbl">Last sale</span></button> : null}
-        {cart.length || customer ? <button className="iconbtn dark" onClick={() => (cart.length ? guarded(`cleared the sale for ${custName(customer)}: ${T.count} ${T.count === 1 ? 'item' : 'items'}, ${fCDF(T.total)}`, resetSale) : resetSale())} title="Clear" aria-label="Clear sale"><Icon n="trash" /></button> : null}</div>
+        {cart.length || customer ? <button className="iconbtn dark" onClick={() => (cart.length ? guarded(`cleared the sale for ${custName(customer)}: ${T.count} ${T.count === 1 ? 'item' : 'items'}, ${fCDF(T.total)}`, () => resetSale('cleared')) : resetSale())} title="Clear" aria-label="Clear sale"><Icon n="trash" /></button> : null}</div>
       {priced.length ? <div className="lhead" aria-hidden="true"><span>#</span><span>Item</span><span className="c">Qty</span><span className="r">Price</span><span className="r">Amount</span><span /></div> : null}
       <div className="lines">{priced.length ? priced.map((l, i) => { const k = keyOf(l), on = sel?.k === k, short = !l.u.piece && st(l.p).qty - (inCart.get(l.pid) ?? 0) < 0, many = unitsOf(l.p).length > 1; return (
         <div key={k} id={'ln-' + k} className={`line ${on ? 'on' : ''} ${on && flash ? 'flash' : ''}`} onClick={() => { if (!on) setSel({ k, n: (sel?.n ?? 0) + 1 }); }}>
