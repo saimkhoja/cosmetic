@@ -101,7 +101,8 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
         placeholder={unitCost(p) ? unitCost(p).toFixed(2) : '0.00'} onChange={(e) => setPrice((x) => ({ ...x, [p.id]: e.target.value }))} aria-label={`Unit price ${p.name}`} title={`Per ${ctnLine(p) ? 'carton' : p.stock_unit}. Empty: the cost price now`} /> },
     { th: 'Amount', td: (p: Product) => { const v = amountOf(p); return nOf(p) && v !== null ? <b className="nw">{fUSD(v)}</b> : <span className="code">-</span>; } },
   ] : [];
-  const afterCols = [...sellCols, ...priceCols];
+  // the unit price first: the new selling price is checked against it (10% above or below), then the amount
+  const afterCols = isAdmin ? [priceCols[0], ...sellCols, priceCols[1]] : sellCols;
   const pricesTxt = sellN ? `; new selling price for ${sellN} item${sellN === 1 ? '' : 's'}` : '';
   const save = () => a.run(async () => {
     if (!sup) throw new Error('Choose the supplier first');
