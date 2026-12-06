@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { shiftSlipHTML, type Slip } from './print';
+import { reportHTML, shiftSlipHTML, type Report, type Slip } from './print';
+import type { Company } from './types';
 
 const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const base: Slip = { shop_name: 'Gombe', n: 3, value_fc: 60000, value_usd: 21.05, collected: 60000, returned: 0, collected_usd: 0, collected_cdf: 60000 };
@@ -28,5 +29,22 @@ describe('shift end report', () => {
     expect(t).toContain('Expenses CDF : -20000');
     expect(t).toContain('Balance USD : 90.000');       // 45 + 50 - 5
     expect(t).toContain('Balance CDF : -65000');      // 90 000 + (-135 000) - 20 000
+  });
+});
+
+describe('sales report of a period', () => {
+  const inv = (no: string, total: number, usd: number, v?: string) => ({ id: no, no, t: '2026-12-01T10:00:00Z', shop_id: 's', cashier_name: 'Ann', customer: '', items: 2, disc: 0, total, edited: false, vendeur_id: v ? 'v' + v : null, vendeur: v ?? null, usd });
+  const r: Report = { from: '2026-12-01', to: '2026-12-06', n: 3, total: 85000, total_usd: 30, disc: 0, vat: 0, items: 6, edited: 0, profit_usd: null,
+    by_day: [{ day: '2026-12-01', n: 2, q: 4, d: 0, v: 57000 }, { day: '2026-12-02', n: 1, q: 2, d: 0, v: 28000 }], top: [], by_cashier: [], slips: [],
+    invoices: [inv('A1', 28500, 10), inv('A2', 28500, 10), inv('C1', 28000, 10, 'ESTHER')],
+    cash: { n: 2, total: 57000, usd: 20 }, credit: { n: 1, total: 28000, usd: 10 } };
+  const c = { name: 'Co', address: '', rccm: '', idnat: '', nif: '' } as Company;
+  it('lists cash and credit sales together, with the totals at the end', () => {
+    const t = text(reportHTML(r, c, 'Gombe', 'admin', () => '', false, 16));
+    expect(t).toMatch(/C1 .* ESTHER Ann Credit 28 000 CDF \$10\.00/);
+    expect(t).toContain('Cash');
+    expect(t).toContain('TOTAL 85 000 CDF $30.00');
+    expect(t.indexOf('Totals')).toBeGreaterThan(t.indexOf('Invoices'));
+    expect(t).toMatch(/Cash sales 2 57 000 CDF \$20\.00 Credit sales to vendeurs 1 28 000 CDF \$10\.00 TOTAL SALES \(cash and credit\) 3 85 000 CDF \$30\.00/);
   });
 });

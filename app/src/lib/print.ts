@@ -185,7 +185,9 @@ export interface Report {
   from: string; to: string; n: number; total: number; total_usd: number; disc: number; vat: number; items: number; edited: number; profit_usd: number | null;
   by_day: { day: string; n: number; q: number; d: number; v: number }[]; top: { name: string; qty: number; val: number }[];
   by_cashier: { name: string; v: number }[]; slips: (Slip & { shop_id: string; code: string })[];
-  invoices: { id: string; no: string; t: string; shop_id: string; cashier_name: string; customer?: string; items: number; disc: number; total: number; edited: boolean }[];
+  /** newest first, up to 3000 (the totals cover every invoice). vendeur_id: goods on credit to that vendeur; usd: the
+   *  invoice in USD as the totals count it (missing before migration 75) */
+  invoices: { id: string; no: string; t: string; shop_id: string; cashier_name: string; customer?: string; items: number; disc: number; total: number; edited: boolean; vendeur_id?: string | null; vendeur?: string | null; usd?: number }[];
   /** true when sales were left out to keep the figures under the shop's daily limit (the Shop Admin only) */
   capped?: boolean;
   /** cash sales and credit sales to vendeurs apart (credit in USD as the vendeurs owe it), and each vendeur's */
@@ -198,19 +200,32 @@ export interface CategorySales {
   category: string; val: number; pcs: number;
   items: { product_id: string; name: string; val: number; pcs: number; pieces: number; units: Record<string, number> }[];
 }
+/** An invoice of the sales report in USD, as the totals count it (a credit sale at what the vendeur owes). */
+export const invUsd = (r: Report, i: Report['invoices'][number]) => i.usd ?? (r.total ? (i.total * r.total_usd) / r.total : 0);
+/** The printed sales report of a period: day by day, best sellers and every invoice, cash and credit sales together,
+ *  each table ending with its total, and the totals of cash sales, credit sales and all sales at the end. */
 export function reportHTML(r: Report, c: Company, where: string, by: string, shopName: (id: string) => string, allShops: boolean, vat: number) {
+  const credit = !!r.credit?.n, cash = r.cash ?? { n: r.n, total: r.total, usd: r.total_usd }, cr = r.credit ?? { n: 0, total: 0, usd: 0 };
+  const cols = 5 + (allShops ? 1 : 0) + (credit ? 1 : 0), sumBy = (f: (d: Report['by_day'][number]) => number) => sum(r.by_day, f);
+  const tot = (l: string, n: number, cdf: number, usd: number, big = false) => `<tr${big ? ' style="font-size:14px"' : ''}><td><b>${l}</b></td><td class="r"><b>${n}</b></td><td class="r"><b>${fCDF(cdf)}</b></td><td class="r"><b>${fUSD(usd)}</b></td></tr>`;
   return `<div class="doc"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h2>${esc(c.name)}</h2><div>${esc(c.address)}</div><div>RCCM ${esc(c.rccm)}, ID NAT ${esc(c.idnat)}, NIF ${esc(c.nif)}</div></div>
   <div style="text-align:right"><h2>Sales report</h2><div>${r.from} to ${r.to}</div><div>${esc(where)}</div><div>Printed ${dt(Date.now())} by ${esc(by)}</div></div></div>
   <hr style="border:0;border-top:1px solid #ccc;margin:14px 0">
-  <table class="t"><tbody><tr><td><b>Invoices</b></td><td>${r.n}</td><td><b>Items sold</b></td><td>${r.items}</td><td><b>Discounts</b></td><td>${fCDF(r.disc)}</td></tr>
-  <tr><td><b>VAT included</b></td><td>${fCDF(r.vat)}</td><td><b>Sales excl. VAT</b></td><td>${fCDF(r.total - r.vat)}</td><td><b>Total sales</b></td><td><b>${fCDF(r.total)}</b></td></tr></tbody></table>
   <h3 style="margin:16px 0 6px">Day by day</h3>
-  <table class="t"><thead><tr><th>Date</th><th class="r">Invoices</th><th class="r">Items</th><th class="r">Discounts</th><th class="r">Total CDF</th></tr></thead><tbody>${r.by_day.map((d) => `<tr><td>${d.day}</td><td class="r">${d.n}</td><td class="r">${d.q}</td><td class="r">${fCDF(d.d)}</td><td class="r"><b>${fCDF(d.v)}</b></td></tr>`).join('') || '<tr><td colspan="5">No sales in this period</td></tr>'}</tbody></table>
-  <h3 style="margin:16px 0 6px">Items sold</h3>
+  <table class="t"><thead><tr><th>Date</th><th class="r">Invoices</th><th class="r">Items</th><th class="r">Discounts</th><th class="r">Total CDF</th></tr></thead><tbody>${r.by_day.map((d) => `<tr><td>${d.day}</td><td class="r">${d.n}</td><td class="r">${d.q}</td><td class="r">${fCDF(d.d)}</td><td class="r"><b>${fCDF(d.v)}</b></td></tr>`).join('') || '<tr><td colspan="5">No sales in this period</td></tr>'}
+  ${r.by_day.length ? `<tr><td><b>TOTAL</b></td><td class="r"><b>${sumBy((d) => d.n)}</b></td><td class="r"><b>${sumBy((d) => d.q)}</b></td><td class="r"><b>${fCDF(sumBy((d) => d.d))}</b></td><td class="r"><b>${fCDF(sumBy((d) => d.v))}</b></td></tr>` : ''}</tbody></table>
+  <h3 style="margin:16px 0 6px">Best sellers</h3>
   <table class="t"><thead><tr><th>Item</th><th class="r">Quantity</th><th class="r">Value CDF</th></tr></thead><tbody>${r.top.map((x) => `<tr><td>${esc(x.name)}</td><td class="r">${x.qty}</td><td class="r">${fCDF(x.val)}</td></tr>`).join('') || '<tr><td colspan="3">No items</td></tr>'}</tbody></table>
-  <h3 style="margin:16px 0 6px">Invoices</h3>
-  <table class="t"><thead><tr><th>Invoice</th><th>Date and time</th>${allShops ? '<th>Shop</th>' : ''}<th>Customer</th><th>Cashier</th><th class="r">Items</th><th class="r">Total CDF</th></tr></thead><tbody>${r.invoices.map((i) => `<tr><td>${esc(i.no)}${i.edited ? ' (edited)' : ''}</td><td>${dt(i.t)}</td>${allShops ? `<td>${esc(shopName(i.shop_id))}</td>` : ''}<td>${esc(i.customer || '-')}</td><td>${esc(i.cashier_name)}</td><td class="r">${i.items}</td><td class="r">${fCDF(i.total)}</td></tr>`).join('') || '<tr><td colspan="6">No invoices</td></tr>'}</tbody></table>
-  <p style="margin-top:14px">All amounts in Congolese Francs, VAT ${vat}% included. Payments are in cash.</p>
+  <h3 style="margin:16px 0 6px">Invoices${credit ? ': cash and credit sales' : ''}</h3>
+  <table class="t tight"><thead><tr><th>Invoice</th><th>Date</th>${allShops ? '<th>Shop</th>' : ''}<th>Customer</th><th>Cashier</th>${credit ? '<th>Sale</th>' : ''}<th class="r">Total CDF</th><th class="r">Total USD</th></tr></thead><tbody>${r.invoices.map((i) => `<tr><td>${esc(i.no)}${i.edited ? ' (edited)' : ''}</td><td>${dt(i.t)}</td>${allShops ? `<td>${esc(shopName(i.shop_id))}</td>` : ''}<td>${esc((i.vendeur_id ? i.vendeur || i.customer : i.customer) || '-')}</td><td>${esc(i.cashier_name)}</td>${credit ? `<td>${i.vendeur_id ? '<b>Credit</b>' : 'Cash'}</td>` : ''}<td class="r nw">${fCDF(i.total)}</td><td class="r nw">${fUSD(invUsd(r, i))}</td></tr>`).join('') || `<tr><td colspan="${cols + 1}">No invoices</td></tr>`}
+  ${r.invoices.length ? `<tr><td colspan="${cols - 1}"><b>TOTAL</b>${r.invoices.length < r.n ? ` (all ${r.n} invoices)` : ''}</td><td class="r nw"><b>${fCDF(r.total)}</b></td><td class="r nw"><b>${fUSD(cash.usd + cr.usd)}</b></td></tr>` : ''}</tbody></table>
+  ${r.invoices.length < r.n ? `<p>The newest ${r.invoices.length} of the ${r.n} invoices are listed; the totals count them all. Pick fewer days to list every invoice.</p>` : ''}
+  <h3 style="margin:16px 0 6px">Totals</h3>
+  <table class="t"><thead><tr><th></th><th class="r">Invoices</th><th class="r">CDF</th><th class="r">USD</th></tr></thead><tbody>
+  <tr><td>Discounts given</td><td></td><td class="r">${fCDF(r.disc)}</td><td></td></tr><tr><td>VAT included</td><td></td><td class="r">${fCDF(r.vat)}</td><td></td></tr><tr><td>Sales excl. VAT</td><td></td><td class="r">${fCDF(r.total - r.vat)}</td><td></td></tr>
+  ${credit ? tot('Cash sales', cash.n, cash.total, cash.usd) + tot('Credit sales to vendeurs', cr.n, cr.total, cr.usd) : ''}
+  ${tot(credit ? 'TOTAL SALES (cash and credit)' : 'TOTAL SALES', r.n, r.total, cash.usd + cr.usd, true)}</tbody></table>
+  <p style="margin-top:14px">VAT ${vat}% included. ${credit ? 'Cash sales in USD at the rate the till took dollars; credit sales at what the vendeurs owe in USD (in CDF at the internal rate), not paid at the till.' : 'Payments are in cash; USD at the rate the till took dollars.'}</p>
   <div style="margin-top:26px">Signature ____________________</div></div>`;
 }
 

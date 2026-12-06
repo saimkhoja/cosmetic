@@ -2581,4 +2581,17 @@ select t.fails($$select public.vendeur_collections('2000-01-01', '2100-01-01')$$
 select t.fails($$select public.item_sales('2000-01-01', '2100-01-01')$$, '', 'only the Admin sees the item sales report');
 reset role;
 
+-- the sales report says which invoices are credit sales (with the vendeur) and each one in USD, as the totals count it
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('screp', public.sales_report(current_date - 400, current_date + 1)::text);
+reset role;
+select t.ok((select count(*) from jsonb_array_elements(t.get('screp')::jsonb->'invoices') x where x->>'vendeur_id' is not null) = (t.get('screp')::jsonb#>>'{credit,n}')::int
+  and (t.get('screp')::jsonb#>>'{credit,n}')::int > 0
+  and not exists (select 1 from jsonb_array_elements(t.get('screp')::jsonb->'invoices') x where x->>'vendeur_id' is not null and coalesce(x->>'vendeur', '') = ''),
+  'sales report: the credit sales are marked, with the vendeur');
+select t.ok(abs((select sum((x->>'usd')::numeric) from jsonb_array_elements(t.get('screp')::jsonb->'invoices') x where x->>'vendeur_id' is null) - (t.get('screp')::jsonb#>>'{cash,usd}')::numeric) < 0.05
+  and abs((select sum((x->>'usd')::numeric) from jsonb_array_elements(t.get('screp')::jsonb->'invoices') x where x->>'vendeur_id' is not null) - (t.get('screp')::jsonb#>>'{credit,usd}')::numeric) < 0.05,
+  'sales report: the invoices in USD add up to the cash and the credit totals');
+
 \echo ALL TESTS PASSED
