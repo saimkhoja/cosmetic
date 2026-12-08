@@ -566,7 +566,7 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
 reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000d');
@@ -585,11 +585,11 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings)));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb,
   'saving settings without the switches leaves them as they were, so an older app cannot turn one off');
 -- sending a switch as off does turn it off
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":false,"barcode":false}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb,
   'and sending it as off does turn it off');
 reset role;
 
@@ -2656,5 +2656,19 @@ select t.ok(exists (select 1 from jsonb_array_elements(t.get('vlate_st')::jsonb-
   and t.get('vlate_st')::jsonb#>>'{payments,0,entered_at}' is not null, 'the statement shows it on the day paid, with when it was entered');
 select t.ok(t.get('vlate_sr')::jsonb::text like '%Sale vendeur%', 'that day''s report counts it in the collections');
 select t.ok(t.logged('Payment % from vendeur Sale vendeur: $1.00 %. Paid on %, entered today'), 'the activity log says it was entered later');
+
+-- ---------- the Till passcode for discounts only ----------
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'features', jsonb_build_object('till_passcode', true, 'till_passcode_disc', true)));
+reset role;
+select t.ok((select (features->>'till_passcode')::boolean and (features->>'till_passcode_disc')::boolean from settings), 'the Till passcode can be set to discounts only');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'features', jsonb_build_object('till_passcode', false, 'till_passcode_disc', true)));
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'features', jsonb_build_object('till_passcode', true)));
+reset role;
+select t.ok((select (features->>'till_passcode')::boolean and not (features->>'till_passcode_disc')::boolean from settings),
+  'turned off, discounts only goes too; turned on again the passcode is for everything');
 
 \echo ALL TESTS PASSED
