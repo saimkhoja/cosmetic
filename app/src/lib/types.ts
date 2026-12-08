@@ -7,6 +7,8 @@ export interface Features { customer_optional?: boolean; barcode?: boolean; till
   no_warehouse?: boolean;
   /** a till operator needs the Till passcode for a discount and to remove an item, lower a quantity or clear a sale */
   till_passcode?: boolean;
+  /** with till_passcode on: the Till passcode is asked for discounts only; taking items off a sale is free */
+  till_passcode_disc?: boolean;
   /** the till and credit sales stop at the stock the shop holds (off: items can be sold on order) */
   stock_only?: boolean;
   /** the Admin enters the supplier's bill straight after receiving goods */

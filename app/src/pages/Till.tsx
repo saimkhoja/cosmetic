@@ -234,7 +234,9 @@ export default function Till() {
   }, []);
   // the Till passcode (Settings): a till operator needs it for a discount and to take anything off a sale
   const locked = !isAdmin && !!snap?.settings.features?.till_passcode;
-  const guarded = (what: string, go: () => void) => { if (locked) setGuard({ what, go }); else go(); };
+  // "Discounts only" (Settings): taking anything off a sale needs no passcode
+  const guardOn = locked && !snap?.settings.features?.till_passcode_disc;
+  const guarded = (what: string, go: () => void) => { if (guardOn) setGuard({ what, go }); else go(); };
   const lineText = (k: string, n?: number) => { const l = priced.find((x) => keyOf(x) === k); return l ? `${n ?? l.qty} ${unitLabel(l.u)} ${l.p.name}` : 'an item'; };
   // what the sale already takes of each item (pcs), worked out once per change of the sale, not once per tile
   const inCart = useMemo(() => { const m = new Map<string, number>(); for (const l of priced) if (!l.u.piece) m.set(l.pid, (m.get(l.pid) ?? 0) + l.u.mult * l.qty); return m; }, [priced]);
