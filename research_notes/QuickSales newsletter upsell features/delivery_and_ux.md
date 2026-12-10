@@ -1,5 +1,7 @@
 # Delivering business insights to small retail owners in Kinshasa: channels, formats, interaction patterns, timing, trust and localization for "QuickSales Insights" and "QuickSales Boost"
 
+> Scope update (from the user, mid-research): the newsletters will be delivered in **English only**, not in French or Lingala. The French-writing-style and Lingala material has been removed. Section 6 now covers plain, simple English for owners who may not be native English speakers. "Ask your data" Q&A and voice-note ideas are in English. All message and button examples below are written in English.
+>
 > Research method note (read first): research date 2026-12-10. In this session, direct page fetches were blocked for several key primary hosts (datareportal.com, developers.facebook.com, microsave.net). Those hosts must be allowed in the session's network settings before the pages can be opened. Findings below therefore rely on web-search result extracts of those pages plus other sources that could be reached. Figures that come only from an extract are marked "(search extract)". Please re-verify them against the primary page before publishing any number externally. Older-than-2024 data is flagged inline.
 
 ---
@@ -7,7 +9,7 @@
 ## 1. Channel: WhatsApp vs. email vs. in-app vs. SMS vs. printed PDF for owners in DRC / Francophone Africa
 
 ### Takeaway
-WhatsApp should be the main delivery channel for both newsletters. Two reasons: it is where African SMEs already do business, and its measured read and click rates are well above email's. The cost per message is about half a US cent for "utility" messages in the "Rest of Africa" price band. Keep a data-light web page or PDF for the detail ("voir détails"), and use SMS only as a fallback for critical alerts. DRC connectivity is still thin and affordability-constrained, which is a strong argument for text-first, small-payload messages.
+WhatsApp should be the main delivery channel for both newsletters. Two reasons: it is where African SMEs already do business, and its measured read and click rates are well above email's. The cost per message is about half a US cent for "utility" messages in the "Rest of Africa" price band. Keep a data-light web page or PDF for the detail ("See details"), and use SMS only as a fallback for critical alerts. DRC connectivity is still thin and affordability-constrained, which is a strong argument for text-first, small-payload messages.
 
 ### Cited Findings
 **DRC connectivity (national; Kinshasa is likely much higher, but I found no Kinshasa-specific figure)**
@@ -46,7 +48,7 @@ WhatsApp should be the main delivery channel for both newsletters. Two reasons: 
 ### Inferences
 - **Recommended channel stack:**
   - (1) A WhatsApp template message as the primary carrier for each weekly newsletter: text first, with one optional small chart image and up to 3 quick-reply buttons.
-  - (2) A "Voir détails" link to a lightweight mobile web page inside QuickSales, or a small PDF. The PDF is useful for owners who forward it to a manager or print it for a weekly meeting.
+  - (2) A "See details" link to a lightweight mobile web page inside QuickSales, or a small PDF. The PDF is useful for owners who forward it to a manager or print it for a weekly meeting.
   - (3) An in-app inbox that archives every newsletter and records the actions taken.
   - (4) Email as an optional archive copy, not the primary channel.
   - (5) SMS only as a fallback for critical alerts (stock-out imminent, supplier bill due) when WhatsApp delivery fails.
@@ -66,7 +68,7 @@ WhatsApp should be the main delivery channel for both newsletters. Two reasons: 
 ## 2. Format best practices for owner summaries (one-screen "top 3 actions", traffic lights, plain language, simple charts, insight → why → action → impact)
 
 ### Takeaway
-The evidence favours short, specific, action-first messages. Simple "rules of thumb" outperform full financial training for micro-entrepreneurs. Specific reminders work and generic ones do not. Leading platforms (Shopify, Toast, Square) cap and prioritize recommendations instead of sending dashboards. Use one headline sentence, at most 3 prioritized actions written as "constat → pourquoi → action → gain attendu", and visuals limited to length/position encodings: bars, sparklines, arrows.
+The evidence favours short, specific, action-first messages. Simple "rules of thumb" outperform full financial training for micro-entrepreneurs. Specific reminders work and generic ones do not. Leading platforms (Shopify, Toast, Square) cap and prioritize recommendations instead of sending dashboards. Use one headline sentence, at most 3 prioritized actions written as "what happened → why → do this → expected gain" in plain English, and visuals limited to length/position encodings: bars, sparklines, arrows.
 
 ### Cited Findings
 - **Simplicity beats completeness for micro-entrepreneurs (older, 2014, foundational RCT).** In the Dominican Republic, standard fundamentals-based accounting training had no significant effect. A simplified rule-of-thumb training produced "significant and economically meaningful improvements in business practices and outcomes". Effects were largest for owners with lower skills or weaker initial practices. — [Drexler, Fischer & Schoar, AEJ: Applied 2014](https://www.aeaweb.org/articles?id=10.1257/app.6.2.1); [open copy](https://dspace.mit.edu/handle/1721.1/88086)
@@ -87,16 +89,16 @@ The evidence favours short, specific, action-first messages. Simple "rules of th
 
 ### Inferences
 - **One-screen template for both newsletters.** In WhatsApp this means about 600–900 characters, under the platform's roughly 1,024-character body limit:
-  1. **Headline sentence** (Knaflic's Big Idea), e.g. "Semaine correcte : ventes en hausse, mais 2 produits phares vont manquer avant vendredi."
-  2. **3 KPI lines max** with an arrow and % vs last week: Ventes, Marge brute, Valeur du stock. Use a red/orange/green status marker (coloured-circle emoji) only for status. Never colour alone: always pair it with a word ("Urgent", "À surveiller", "OK").
-  3. **Top 3 actions, ranked by money at stake**, each as one line: *Constat → Pourquoi → Action → Gain attendu*. Example (illustrative, fictional figures): "Crème X : stock pour ~5 jours (se vend 14/jour) → Commander 4 cartons chez Fournisseur Y → évite ~650 000 FC de ventes perdues."
-  4. **Buttons:** [Commander] [Voir détails] [Pas utile].
+  1. **Headline sentence** (Knaflic's Big Idea), in plain English, e.g. "Good week: sales are up. But 2 top products will run out before Friday."
+  2. **3 KPI lines max**, each with an arrow and % vs last week: Sales, Profit, Stock value. Use a red/orange/green status marker (coloured-circle emoji) only for status. Never use colour alone: always pair it with a word ("Urgent", "Watch", "OK").
+  3. **Top 3 actions, ranked by money at stake.** Each action uses fixed labels: *What happened / Why / Do this / Expected gain*. Example (illustrative, fictional figures): "Cream X: 5 days of stock left. Why: you sell 14 a day. Do this: order 4 boxes from Supplier Y. Expected gain: you avoid about 650 000 FC of lost sales."
+  4. **Buttons:** [Order now] [See details] [Not useful].
 - **Split between the two newsletters:**
   - "QuickSales Insights" (Monday): reorder, stock transfer between shops and depot, slow-movers, supplier-credit due dates.
   - "QuickSales Boost" (later in the week): a single promo, placement or price suggestion with its expected uplift. One idea per message reduces choice overload and gives a clean "did they act" signal.
 - **Charts:** at most one image per message. Use a horizontal bar chart (top 5 products or shop vs shop) or a 7-day sparkline with today's value labelled. Avoid pies and gauges, per NN/g on angle/area. Put the number in the text too, so the message works without downloading the image.
-- **Rules of thumb over raw data:** express each recommendation as a simple rule the owner can learn. Examples: "réapprovisionner quand il reste moins de 7 jours de stock"; "un produit qui ne s'est pas vendu en 30 jours = à mettre en promo ou à transférer". Drexler et al. suggest this builds lasting skill, especially for less-schooled owners.
-- **Fight engagement decay** (Mehmood): every message must be about the owner's own shops and money, never generic tips. Vary the "hook" (a new product winner, a vendeur/shop comparison). Show cumulative value, e.g. "ce mois, vos actions QuickSales ont évité X FC de ruptures".
+- **Rules of thumb over raw data:** express each recommendation as a simple rule the owner can learn. Examples: "Reorder when less than 7 days of stock is left"; "No sale in 30 days = put it on promotion or move it to another shop". Drexler et al. suggest this builds lasting skill, especially for less-schooled owners.
+- **Fight engagement decay** (Mehmood): every message must be about the owner's own shops and money, never generic tips. Vary the "hook" (a new product winner, a vendeur/shop comparison). Show cumulative value, e.g. "This month, your QuickSales actions avoided X FC of lost sales from empty shelves".
 
 ### Gaps
 - I did not find published A/B evidence that "top 3 actions" or traffic-light formats raise action rates for SME owners specifically. The support is indirect: reminder specificity, rule-of-thumb RCTs, and NN/g perceptual research.
@@ -104,10 +106,10 @@ The evidence favours short, specific, action-first messages. Simple "rules of th
 
 ---
 
-## 3. Interactivity: one-tap actions, WhatsApp buttons/lists, conversational "ask your data" in French, voice notes / TTS
+## 3. Interactivity: one-tap actions, WhatsApp buttons/lists, conversational "ask your data" (English), voice notes / TTS
 
 ### Takeaway
-WhatsApp natively supports exactly the one-tap patterns needed: up to 3 quick-reply buttons, list menus of up to 10 options, and in-chat forms (Flows). These turn a newsletter into a decision tool: approve reorder, create promo, mark done, not useful. Conversational Q&A over business data is now mainstream (Square AI, Shopify Sidekick), but answers must be grounded in the owner's numbers. Voice should be used as an *output* (short audio summaries) more than an *input*, given the poor Lingala speech-recognition accuracy and field evidence that voice input is awkward in busy, noisy, multilingual shops.
+WhatsApp natively supports exactly the one-tap patterns needed: up to 3 quick-reply buttons, list menus of up to 10 options, and in-chat forms (Flows). These turn a newsletter into a decision tool: approve reorder, create promo, mark done, not useful. Conversational Q&A over business data is now mainstream (Square AI, Shopify Sidekick), but answers must be grounded in the owner's numbers. Voice should be used as an *output* (short English audio summaries) more than an *input*. Field evidence shows voice input is awkward in busy, noisy, multilingual shops, and recognition breaks on background speech and local slang.
 
 ### Cited Findings
 **WhatsApp interaction primitives**
@@ -126,7 +128,7 @@ WhatsApp natively supports exactly the one-tap patterns needed: up to 3 quick-re
   - Public beta for all US sellers from June 2025. Only account owners and admins can use it. Square says sensitive business data is not sent to model providers. — [Square press, open beta](https://squareup.com/us/en/press/square-ai-open-beta)
   - By Oct 2025 sellers had asked nearly 200,000 questions. About 60% of queries concern business operations: item performance, revenue trends, staff, customers. Larger sellers adopt most. — [Square: early insights](https://squareup.com/us/en/press/square-ai-beta-insights)
   - Charts generated by Square AI can be pinned to the dashboard. Web and local context was added in Oct 2025. — [Square releases](https://squareup.com/us/en/press/square-releases-ai)
-  - Launched in Canada in March 2026, including a French-language page. — [Square Canada FR](https://squareup.com/ca/fr/press/square-ai)
+  - Launched in Canada in March 2026. — [Square Canada](https://squareup.com/ca/en/press/square-ai)
 - **Moniepoint (Nigeria)** launched "M" in Oct 2025, an LLM chatbot over its merchant/transaction data. It targets informal-economy insights (policymakers, journalists, researchers, SMEs), not an individual merchant's own books. — [Technology Times](https://technologytimes.ng/moniepoint-unveils-m-ai-chatbot-for-nigeria/); [Innovation Village](https://innovation-village.com/moniepoint-launches-m-an-ai-chatbot-built-on-data-from-10-million-merchants)
 - Moniepoint's Moniebook offers inventory, sales tracking and reports. — [Techpoint](https://techpoint.africa/news/moniepoint-introduces-moniebook/)
 - Meta's own free business AIs on WhatsApp handled about 10 M conversations a week by March 2026. — [TechCrunch](https://techcrunch.com/2026/04/30/meta-says-its-business-ai-now-facilitates-10-million-conversations-a-week)
@@ -139,8 +141,6 @@ WhatsApp natively supports exactly the one-tap patterns needed: up to 3 quick-re
   - The model did not understand local slang (e.g., "bob" for money).
   - Some participants were simply uncomfortable using voice at work.
   - — [Microsoft Research](https://www.microsoft.com/en-us/research/publication/dukawalla-voice-interfaces-for-small-businesses-in-africa/); [arXiv 2505.05170](https://arxiv.org/html/2505.05170v1); [ICTworks commentary](https://www.ictworks.org/why-voice-only-interfaces-are-failing-small-businesses-in-lmics/)
-- **Lingala speech tech is immature.** A Lingala ASR model (MMS-300M fine-tuned on the WAXAL corpus) reports 42.6% word error rate and 18.9% character error rate. — [Hugging Face model card](https://huggingface.co/waxal-benchmarking/mms-300m-waxal-lin). A community Lingala TTS model (VITS, about 71.6 h of Bible audio) publishes no evaluation. — [Hugging Face](https://huggingface.co/DigitalUmuganda/lingala_vits_tts)
-- Text input is a recognised barrier for speakers of low-resource languages, and WhatsApp voice-message transcription has been field-tested (isiXhosa, South Africa; Marathi, India). — [Swansea paper](https://cronfa.swansea.ac.uk/Record/cronfa59573/Download/59573__22666__12859841e0c34bc9949e1c476fc39f76.pdf)
 
 ### Inferences
 - **Button design per message.** Keep each label at 20 characters or fewer, in French:
