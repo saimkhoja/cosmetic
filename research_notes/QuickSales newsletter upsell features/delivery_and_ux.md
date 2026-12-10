@@ -143,22 +143,23 @@ WhatsApp natively supports exactly the one-tap patterns needed: up to 3 quick-re
   - — [Microsoft Research](https://www.microsoft.com/en-us/research/publication/dukawalla-voice-interfaces-for-small-businesses-in-africa/); [arXiv 2505.05170](https://arxiv.org/html/2505.05170v1); [ICTworks commentary](https://www.ictworks.org/why-voice-only-interfaces-are-failing-small-businesses-in-lmics/)
 
 ### Inferences
-- **Button design per message.** Keep each label at 20 characters or fewer, in French:
-  - Insights: [Valider commande] [Voir détails] [Pas utile]
-  - Boost: [Lancer la promo] [Plus tard] [Pas utile]
-  - Alerts: [C'est noté] [Commander] [Arrêter ce type]
-- **"Valider commande" should do real work.** It should create a draft purchase order in QuickSales and reply with a confirmation and a pre-filled supplier message the owner can forward to the supplier's WhatsApp. That keeps the human relationship with the supplier (see Q6).
-- **"Pas utile" should open a list message** with reasons: "Déjà fait", "Mauvais chiffre", "Pas le bon moment", "Je connais mieux mon marché", "Autre". This is cheap feedback that also trains the ranking.
-- **"Ask your data" in 2 tiers:**
-  - (1) A list-menu of the 10 most common questions: "Ventes d'hier", "Top 5 produits", "Stock faible", "Dettes fournisseurs", "Ventes par boutique", "Ventes par vendeur", etc. This needs no typing and works for low-literacy users.
-  - (2) Free-text French questions handled by an LLM that writes constrained queries against QuickSales data and always echoes the period, shops and numbers used, e.g. "Source : ventes du 1 au 7 déc., 3 boutiques".
+- **Button design per message.** Keep each label at 20 characters or fewer, in short, common English words:
+  - Insights: [Approve order] [See details] [Not useful]
+  - Boost: [Start promo] [Later] [Not useful]
+  - Alerts: [OK, noted] [Order now] [Stop these alerts]
+- **"Approve order" should do real work.** It should create a draft purchase order in QuickSales and reply with a confirmation and a pre-filled supplier message the owner can forward to the supplier's WhatsApp. That keeps the human relationship with the supplier (see Q6).
+- **"Not useful" should open a list message** with reasons: "Already done", "Wrong numbers", "Not now", "I know my market better", "Other". This is cheap feedback that also trains the ranking.
+- **"Ask your data" in English, in 2 tiers:**
+  - (1) A list-menu of the 10 most common questions, so no typing is needed: "Sales yesterday", "Top 5 products", "Low stock", "Money I owe suppliers", "Sales by shop", "Sales by seller", etc. Row titles must stay within 24 characters.
+  - (2) Free-text English questions handled by an LLM that writes constrained queries against QuickSales data and always echoes the period, shops and numbers used, e.g. "Based on: sales 1–7 Dec, 3 shops".
+  - Owners are not native English speakers, so the parser should tolerate spelling mistakes, simple grammar, and product or place names typed as staff say them. Answers should follow the plain-English rules in Q6: short sentences, digits, currency always labelled.
   - Restrict access to the owner/admin role, as Square does.
-- **Voice as an optional output.** Send a 30–60 s audio summary of the week's top 3 actions in French, with a Lingala option recorded or reviewed by a human. Generate it on demand ("Écouter le résumé" button) to save data. Do not depend on Lingala speech recognition for commands while WER is about 40%. If voice input is accepted, transcribe in French and confirm back with buttons before acting.
+- **Voice as an optional output.** Send a 30–60 s English audio summary of the week's top 3 actions, generated on demand with a "Listen" button to save data. Use a slow, clear voice and the same wording as the text message, so the owner can read and listen together. If voice input is accepted (English voice notes), always repeat back what was understood, e.g. "You asked: sales at Shop B last week. Correct?", with [Yes] [No] buttons before acting. Dukawalla shows background noise, multilingual speech and slang cause recognition errors.
 - **Use Flows** for multi-field actions such as creating a promo (product, discount %, dates, shops) or adjusting a reorder quantity.
 
 ### Gaps
 - I found no controlled study showing that WhatsApp buttons raise action rates relative to plain-text messages for SME owners. Vendor claims exist but were not verified. QuickSales should measure this itself.
-- I found no published accuracy figures for LLM question-answering over business data in French or Lingala. Search did not return Lingala LLM benchmarks (e.g., IrokoBench).
+- I found no published accuracy figures for LLM question-answering over small-retail business data. I also found none on speech-recognition accuracy for Congolese (French-first) speakers talking in English. Both should be tested with real owners before launch.
 - WhatsApp Flows availability and cost for DRC numbers was not confirmed.
 
 ---
@@ -187,14 +188,14 @@ Send each digest shortly after the business week closes, with a fixed, predictab
 - **Proposed default schedule (Kinshasa time, WAT/UTC+1), to be validated against each client's own sales-by-weekday and opening hours from QuickSales data:**
   - *QuickSales Insights*: Monday about 7:00–8:00, before shops open and before restocking trips to suppliers. It covers last week's sales, reorders, transfers and supplier bills due this week.
   - *QuickSales Boost*: Thursday about 7:00–8:00, early enough to set up a weekend promo or placement change before Friday/Saturday trade. Weekend peaks are an assumption to confirm in the data.
-  - Let the owner change both send times with one tap ("Changer l'heure"). Toast's fixed schedule is a deliberate simplicity choice, but owners in DRC may close or open at different times.
+  - Let the owner change both send times with one tap ("Change time"). Toast's fixed schedule is a deliberate simplicity choice, but owners in DRC may close or open at different times.
 - **Real-time alert budget** (separate from the 2 digests): at most about 1 alert a day, bundled. Only 3 alert types on by default:
   - (a) imminent stock-out of a top-20 product (fewer than N days of cover),
   - (b) unusual sales drop at a shop (e.g., below 60% of the same weekday's average by mid-afternoon, a possible cash or vendeur issue),
   - (c) supplier bill due in 48 h.
   - Everything else rolls into the weekly digest.
-  - Each alert carries [Arrêter ce type] and a quiet-hours setting.
-- **Use thresholds the owner understands** ("moins de 5 jours de stock") rather than opaque anomaly scores. This mirrors GA4's split between threshold and anomaly alerts.
+  - Each alert carries [Stop these alerts] and a quiet-hours setting.
+- **Use thresholds the owner understands** ("less than 5 days of stock left") rather than opaque anomaly scores. This mirrors GA4's split between threshold and anomaly alerts.
 - **Watch read and act rates by week**, and cut alert types whose act rate falls below a floor. That operationalizes "relevance over volume" (MoEngage) and counters decay (Mehmood).
 
 ### Gaps
@@ -206,7 +207,7 @@ Send each digest shortly after the business week closes, with a fixed, predictab
 ## 5. Trust and explainability: confidence, "why", feedback, tracking acted-on recommendations and showing gains
 
 ### Takeaway
-Owners adopt algorithmic advice more readily when they can see why it was made and can adjust it. Mature recommendation products (Google Ads) pair "apply / dismiss with reason" with a change history. For QuickSales, every recommendation should carry a one-line "pourquoi", a plain-language confidence cue, an editable quantity or discount, a "pas utile" reason, and a later follow-up showing the measured result. Trust is also about data safety: Kippa's collapse, which cut users off from their records, is a cautionary tale.
+Owners adopt algorithmic advice more readily when they can see why it was made and can adjust it. Mature recommendation products (Google Ads) pair "apply / dismiss with reason" with a change history. For QuickSales, every recommendation should carry a one-line "Why:", a plain-English confidence cue, an editable quantity or discount, a "Not useful" reason, and a later follow-up showing the measured result. Trust is also about data safety: Kippa's collapse, which cut users off from their records, is a cautionary tale.
 
 ### Cited Findings
 - **Algorithm aversion and the remedy.** People reject algorithms after seeing them err. They become "considerably more likely" to use an imperfect algorithm when they can modify its forecast, even slightly. Their preference was largely insensitive to how much they could adjust (10 vs 5 vs 2 units), and limited adjustment produced better long-run performance than unlimited adjustment. — [Dietvorst, Simmons & Massey, Management Science 2018](https://marketing.wharton.upenn.edu/wp-content/uploads/2020/07/Dietvorst-Overcoming-Algorithm-Aversion.pdf); [Wharton Knowledge](https://knowledge.wharton.upenn.edu/article/how-to-convince-people-to-trust-algorithms/)
@@ -229,14 +230,14 @@ Owners adopt algorithmic advice more readily when they can see why it was made a
 
 ### Inferences
 - **Anatomy of a trustworthy recommendation** in a QuickSales message:
-  - **Pourquoi** (one line, with the actual numbers): "vendu 14/jour sur 4 semaines, reste 70".
-  - **Confiance** in words, not percentages: "Fiable" (stable sales history), "À confirmer" (new product, little history), "Estimation" (promo uplift).
-  - **Editable:** "Commander 4 cartons" with [−] [+] or a Flow to change the quantity. Dietvorst suggests even limited editing (e.g., ±50%) is enough to raise uptake.
-  - **Feedback:** [Pas utile] + reason. Suppress that recommendation type for that product for 30 days, as Google Ads does.
-- **Close the loop on results.** Log every button tap and outcome: PO created, promo launched, transfer made. Two to four weeks later, report the result plainly with a fair counterfactual: "La promo Savon Z (−10 %) : +38 unités vendues vs les 4 semaines précédentes, marge +120 000 FC". Use Google's caveat style: "d'autres facteurs ont pu jouer".
-- **Monthly "Bilan QuickSales":** count actions taken and estimated value (stock-outs avoided, promo margin, supplier penalties avoided). This is the main retention and pricing lever: it turns the subscription into visible money.
+  - **Why** (one line, with the actual numbers): "You sold 14 a day for 4 weeks. Only 70 left."
+  - **Confidence** in plain words, not percentages: "Sure" (stable sales history), "Check first" (new product, little history), "Estimate" (promo uplift).
+  - **Editable:** "Order 4 boxes" with [−] [+] or a Flow to change the quantity. Dietvorst suggests even limited editing (e.g., ±50%) is enough to raise uptake.
+  - **Feedback:** [Not useful] + reason. Suppress that recommendation type for that product for 30 days, as Google Ads does.
+- **Close the loop on results.** Log every button tap and outcome: PO created, promo launched, transfer made. Two to four weeks later, report the result plainly with a fair counterfactual: "Soap Z promo (10% off): 38 more sold than the 4 weeks before. Extra profit: 120 000 FC." Use Google's caveat style: "Other things may also have helped."
+- **Monthly "QuickSales results" message:** count actions taken and estimated value (stock-outs avoided, promo margin, supplier penalties avoided). This is the main retention and pricing lever: it turns the subscription into visible money.
 - **Start conservative.** Show fewer, high-confidence recommendations at first. Broaden only as the owner's "acted on" rate stays high. This responds to the "tune it out" risk.
-- **Data reassurance as a feature:** an "Exporter mes données" button (Excel/PDF), a clear statement of where data is stored and who sees it, and owner-only access to profit and supplier-debt figures.
+- **Data reassurance as a feature:** a "Download my data" button (Excel/PDF), a clear statement of where data is stored and who sees it, and owner-only access to profit and supplier-debt figures.
 
 ### Gaps
 - I found no study of how SME owners in Africa specifically interpret confidence displays (words vs. percentages vs. stars). The recommendation to use words is an inference from the PAIR guidance and literacy data.
@@ -244,19 +245,41 @@ Owners adopt algorithmic advice more readily when they can see why it was made a
 
 ---
 
-## 6. Localization: French style for DRC owners, CDF/USD formatting, Lingala, cultural considerations (suppliers, vendeurs)
+## 6. Localization (English-only delivery): plain English for non-native readers, CDF/USD number formatting, cultural considerations (suppliers, vendeurs)
 
 ### Takeaway
-Write in short, concrete, polite business French by default, which is the language most Kinshasa residents read. Offer Lingala for audio summaries and greetings. Format money in French style with "FC" as the CDF symbol. Show both CDF and USD, because the economy is heavily dollarized but the central bank is pushing the franc and will ban foreign-currency cash payments from 9 April 2027. Frame supplier and vendeur recommendations to support relationships, not replace them.
+The newsletters are in English only, and most Kinshasa owners are French-first, so the English must be "global English":
+- short subject-verb-object sentences, at most about 20 words for instructions;
+- common words, one fixed word per concept, no idioms;
+- numbers written as digits.
+
+For money, label every amount with its currency. Group digits with spaces, not commas or dots, because French readers use the comma as the decimal mark. Show CDF and USD side by side. The economy is heavily dollarized, but the central bank will ban foreign-currency cash payments from 9 April 2027. Frame supplier and vendeur recommendations to support relationships, not replace them.
 
 ### Cited Findings
-**Language**
-- An OIF 2018 estimate, cited secondhand, says about 50.6% of Congolese can read and write French. In Kinshasa, 67% can read and write French and 68.5% can speak and understand it (older data, via Wikipedia). — [Wikipedia: Languages of the DRC](https://en.wikipedia.org/wiki/Languages_of_the_Democratic_Republic_of_the_Congo)
-- A 2021 survey reports Lingala used by 59% of the national population. Britannica describes Lingala as the main vernacular of Kinshasa and Brazzaville. — [Wikipedia: Languages of the DRC](https://en.wikipedia.org/wiki/Languages_of_the_Democratic_Republic_of_the_Congo); [Britannica](https://www.britannica.com/print/article/342347)
-- Local slang breaks AI systems: Dukawalla's model failed on "bob" (Kenyan slang for money). — [arXiv 2505.05170](https://arxiv.org/html/2505.05170v1)
+**Why plain English matters here (context only)**
+- In Kinshasa, an older (OIF 2018, cited secondhand) estimate says 67% of residents read and write French. French, not English, is the working language of business. English is therefore a second or third language for most owners, and their English reading level is unknown. — [Wikipedia: Languages of the DRC](https://en.wikipedia.org/wiki/Languages_of_the_Democratic_Republic_of_the_Congo)
 
-**Currency formatting**
-- CLDR/ICU locale fr_CD uses "FC" as the CDF currency symbol and "franc congolais" as its name, with a comma decimal separator. — [CLDR fr_CD.xml (Android mirror)](https://android.googlesource.com/platform/external/cldr/+/fd14fac5e856cd3dbb44518370a3ef832a81bba7/common/main/fr_CD.xml); [ICU fr_CD currency data](https://fuchsia.googlesource.com/third_party/icu/+/94d87ba24b0f6ea84f1e8970192b8b0af8edc43c/source/data/curr/fr_CD.txt); [LocalePlanet fr_CD](https://localeplanet.com/icu/fr_CD/index.html)
+**Plain / global English writing rules**
+- **Microsoft Writing Style Guide (global communications):**
+  - Use simple sentence structures and standard subject + verb + object word order.
+  - A sentence with more than a few commas is usually too complex: split it, or use a list or table.
+  - Avoid idioms, colloquial expressions and culture-specific references, because they confuse non-native English speakers.
+  - Keep articles ("the", "a"), and avoid long chains of modifiers, which confuse even native speakers.
+  - — [Microsoft: Global communications writing tips](https://learn.microsoft.com/en-us/style-guide/global-communications/writing-tips); [Global communications](https://learn.microsoft.com/en-us/style-guide/global-communications)
+- **ASD-STE100 Simplified Technical English** (free standard maintained by ASD, current issue 9, Jan 2025):
+  - Limits sentences to about 20 words for procedures and instructions and 25 for descriptions.
+  - Applies "one word, one meaning", active voice and simple tenses.
+  - These details come via Boeing's checker page and secondary summaries; the official text was not opened.
+  - — [ASD-STE100 (ASD)](https://asd-europe.org/standards-specifications/simplified-technical-english); [Boeing Simplified English Checker](https://www.boeing.com/company/simplified-english-checker); [Wikipedia: Simplified Technical English](https://en.wikipedia.org/wiki/Simplified_Technical_English)
+- **Numbers as digits (NN/g, 2007; older but still cited):**
+  - Write numbers as digits ("23", not "twenty-three"), even at the start of a sentence or bullet, because digit shapes stand out when people scan.
+  - Numbers represent facts, which users "relish".
+  - — [NN/g: Show numbers as numerals](https://www.nngroup.com/articles/web-writing-show-numbers-as-numerals/)
+  - Google's developer style guide instead spells out zero to nine. Guides differ on small numbers. — [Google developer style guide](https://developers.google.com/style/numbers)
+
+**Number formatting that works for French-first readers**
+- The SI convention (BIPM/NIST) groups digits in threes with a thin space and never inserts dots or commas between the groups. The reason is that the comma is a decimal marker in many countries. A non-breaking space also cannot be mistaken for a decimal marker (Apple style guide). — [NIST: Writing with SI](https://www.nist.gov/document/j-032-writing-si); [BIPM CGPM 2003 Resolution 10](https://www.bipm.org/en/-/resolution-cgpm-22-10); [Apple Style Guide](https://support.apple.com/en-asia/guide/applestyleguide/apsg1ff68b7e/web)
+- Locally, the CDF is labelled "FC" (franc congolais). The CLDR/ICU locale for DRC (fr_CD) uses the "FC" symbol and a comma decimal separator. This means Kinshasa owners are used to reading "1,5" as one and a half. — [CLDR fr_CD.xml (Android mirror)](https://android.googlesource.com/platform/external/cldr/+/fd14fac5e856cd3dbb44518370a3ef832a81bba7/common/main/fr_CD.xml); [LocalePlanet fr_CD](https://localeplanet.com/icu/fr_CD/index.html)
 
 **Dollarization and the 2027 rule**
 - At end-December 2025, CDF deposits were only 12.82% of total bank deposits (BCC data). Foreign-currency deposits were about 87%. — [Actualite.cd](https://actualite.cd/index.php/2026/03/01/rdc-les-depots-en-francs-congolais-ne-representent-que-1282-du-total-fin-decembre-2025)
@@ -267,37 +290,48 @@ Write in short, concrete, polite business French by default, which is the langua
 **Business culture**
 - A Kinshasa article on traders' financial management notes that traders often handle poorly the follow-up of debts and credit they extend to customers. Weak record-keeping is a constraint. — [ACP](https://acp.cd/business/kinshasa-la-maitrise-de-la-gestion-financiere-facteur-essentiel-de-croissance-des-commercants/)
 - Kinshasa supply chains run through wholesalers and semi-wholesalers with blurred roles (older, food-sector source). — [Memoire Online](https://www.memoireonline.com/02/08/958/m_approvisionnement-kinshasa-banane-dessert-banane-plantain16.html)
-- In Dukawalla, staff valued relational over transactional exchanges with customers, so tools that interrupt those interactions were resisted. — [Microsoft Research](https://www.microsoft.com/en-us/research/publication/dukawalla-voice-interfaces-for-small-businesses-in-africa/)
+- In Dukawalla (Nairobi), staff valued relational over transactional exchanges with customers, so tools that interrupt those interactions were resisted. The language model also failed on local slang ("bob" for money). — [Microsoft Research](https://www.microsoft.com/en-us/research/publication/dukawalla-voice-interfaces-for-small-businesses-in-africa/); [arXiv 2505.05170](https://arxiv.org/html/2505.05170v1)
 
 ### Inferences
-- **Writing style (French):**
-  - Use "vous", short sentences, verbs first ("Commandez", "Transférez", "Payez").
-  - Use concrete product names as staff say them; build a glossary from the client's own product names.
-  - Write dates as "lun. 8 déc." and avoid jargon: "jours de stock" rather than "couverture"; "marge" is fine.
-  - Write "Pourquoi :" and "Gain estimé :" as fixed labels so owners learn the pattern.
-  - Have a Kinshasa-based French speaker review templates for tone, because register in DRC business French can differ from France.
-- **Lingala:**
-  - Offer Lingala for greetings, the audio summary and button labels if testing shows owners or managers prefer them.
-  - Keep numbers and product names in French/digits, since mixed-language number words cause errors.
-  - Use native-speaker review rather than machine translation, given immature Lingala NLP.
-- **Number formatting:**
-  - Use the French style "12 450 000 FC", with a non-breaking (narrow) space as the thousands separator, so WhatsApp doesn't wrap numbers across lines.
-  - Write percentages as "+8 %" and decimals with a comma ("1,5 M FC").
-  - In headline lines, abbreviate large amounts ("12,4 M FC") for scanning; give exact figures in the detail page.
-  - Put the currency symbol after the number, in French style ("1 200 $" or "1 200 USD"). Confirm locally whether Kinshasa owners prefer "$1 200" or "1 200 $".
-- **Dual currency rules:**
-  - Show the owner's choice of base currency, with the other in parentheses, and always state the rate and its date: "taux utilisé : 1 $ = X FC, au 8 déc.".
-  - Show supplier debts in the invoice currency (often USD), with a CDF equivalent.
-  - Ahead of the April 2027 cash-FX ban, add an "aide 2027" insight: share of sales collected in USD cash vs CDF/mobile money, and readiness to price in CDF.
-- **Suppliers and vendeurs:**
-  - Frame supplier recommendations as helping the relationship: "Payer Fournisseur Y avant vendredi (échéance) – préserve votre crédit". Provide a ready-to-forward polite WhatsApp message rather than automating contact.
-  - For vendeur or shop comparisons, send performance details privately to the owner only. Phrase them as coaching ("Boutique B vend 30 % de moins le samedi : vérifier présence vendeur / stock") rather than blame, to avoid harming staff relationships.
+**Plain-English checklist for both newsletters**
+- **Sentences:**
+  - One idea per sentence, at most about 15–20 words.
+  - Start actions with a verb: "Order…", "Move…", "Pay…", "Start…".
+  - Use active voice and present tense: "You sold 14 a day", not "14 units were being sold daily".
+- **Words:**
+  - Use common, concrete words: "sales", "profit", "stock", "order", "shop", "seller", "supplier", "money you owe".
+  - Avoid jargon: "days of stock left", not "days of cover"; "slow product", not "slow-mover"; "product", not "SKU"; "sold out", not "OOS".
+  - Avoid idioms and phrasal verbs that confuse learners: "about", not "ballpark"; "easy win", not "low-hanging fruit"; "check", not "keep an eye on".
+- **One word, one meaning (STE):**
+  - Pick one term per concept and never vary it: always "stock", never also "inventory"; always "profit", never also "margin" or "gross margin".
+  - Publish a mini-glossary of about 15 words on the "See details" page.
+- **Cognates help French-first readers (inference, to test).** Where there is a choice, prefer English words that look like French: "product", "promotion", "client", "transfer", "total", "urgent", "important". Avoid false friends, e.g. "eventually" ("éventuellement" means "possibly").
+- **Fixed labels** in the same order every week, so owners learn the pattern once: "What happened:", "Why:", "Do this:", "Expected gain:", "Confidence:".
+- **Use names, not abstractions:** use product, shop and supplier names exactly as they appear in QuickSales, e.g. "Shop Matete", "Cream X 250 ml". Owners recognize names faster than categories.
+- **Test with 3–5 real owners or managers before launch.** Ask them to read one message aloud and say what they would do. Rewrite any sentence they hesitate on.
+
+**Numbers and currency formatting**
+- **Digits for all numbers:** "5 days", "4 boxes", "+8%".
+- **Group thousands with a narrow non-breaking space**, SI style: "12 450 000 FC", "1 200 $" or "$1 200". This is valid English (SI/ISO) and cannot be misread by French-first readers. "12,450" could be read as 12.45, and "1.200" as 1.2. The non-breaking space also stops WhatsApp from wrapping a number across two lines.
+- **Avoid decimals in money in headlines.** Round to whole francs or whole dollars, and say "about 12 million FC" rather than "12.4M FC". Avoid "k"/"M" abbreviations in the message body; exact amounts go in the detail page.
+- **Always label the currency; never send a bare number.** Pick one CDF label and use it everywhere. "FC" matches local usage; "CDF" is the ISO code. Test which owners prefer. Put "$" before USD amounts, as normal in English ("$1 200"), unless testing shows owners prefer "1 200 $".
+- **Dual-currency rule:**
+  - Show the owner's chosen main currency first and the other in brackets: "Sales: 12 450 000 FC (about $X)".
+  - Always state the exchange rate and its date: "Rate used: $1 = X FC, on 8 Dec".
+  - Show supplier debts in the invoice currency (often USD), with the FC amount in brackets.
+- **Dates:** write "Mon 8 Dec", never "08/12" or "12/08". All-number dates mean different days in US English and French order.
+- **2027 readiness insight.** Before the April 2027 cash-dollar ban, add a monthly line: "X% of your sales were paid in US dollar cash. From 9 April 2027, dollar cash payments are not allowed. Plan to price in FC or accept mobile money/card in USD."
+
+**Suppliers and vendeurs**
+- **Supplier recommendations should support the relationship.** Example: "Pay Supplier Y before Friday (due date). This keeps your credit with them." Offer a ready-to-forward, polite message the owner can edit and send. Do not contact suppliers automatically. A supplier message forwarded by the owner can be in English or rewritten by the owner in French; that is the owner's choice and outside the English-only newsletter.
+- **Seller and shop comparisons go privately to the owner only**, phrased as coaching, not blame. Example: "Shop B sells 30% less on Saturdays. Check: is the seller there? Is stock on the shelf?"
 
 ### Gaps
+- I found no data on English reading proficiency among Kinshasa shop owners and managers. The English-only decision makes this the biggest delivery risk. QuickSales should run a quick comprehension test with real clients, and track "See details" taps and "Not useful → Wrong numbers / didn't understand" feedback as early warning signs.
 - I found no study of supplier-credit practices or trust norms among Kinshasa cosmetics wholesalers and retailers. The World Bank's Kinshasa small-business ecosystem report may help but was not retrieved. — [World Bank](https://documents1.worldbank.org/curated/en/359431584001543127/pdf/Scaling-Up-Ecosystems-for-Small-Businesses-in-the-Democratic-Republic-of-Congo-Analysis-Based-on-Data-from-Kinshasa-Lubumbashi-Matadi-and-Goma.pdf)
-- I could not confirm the CLDR grouping separator or symbol position for fr_CD (normally inherited from "fr": narrow no-break space grouping, symbol after the number). Also not confirmed: whether Kinshasa traders write "$" before or after amounts in everyday use.
-- I found no data on Lingala reading literacy among Kinshasa shop owners. Lingala is widely spoken but much less often written in business contexts (unverified).
+- Not confirmed: whether Kinshasa traders write "$" before or after amounts in everyday use, and whether they prefer "FC" or "CDF" in written English.
 - I found no source on whether BCC rules also require prices to be displayed in CDF.
+- The official ASD-STE100 Issue 9 wording of the 20/25-word limits was not opened; it is cited via secondary summaries.
 
 ---
 
@@ -344,7 +378,7 @@ The products that stuck with micro-merchants (OkCredit, Khatabook, BukuWarung, M
   - (3) Send per-location summaries (Toast) plus a consolidated view, which matters for QuickSales' multi-shop and warehouse setup.
   - (4) Keep the core habit free or cheap and charge for value-adding layers.
 - **Implications for "keep paying":**
-  - Put the newsletters in a paid tier, but make the value visible every month (Q5 "Bilan").
+  - Put the newsletters in a paid tier, but make the value visible every month (the Q5 monthly results message).
   - Avoid Kippa's failure mode: owners must never lose access to their data, even if they stop paying. Read-only access plus export reduces churn anxiety and protects reputation.
   - The willingness-to-pay evidence from Kenya (about 50% paid twice the marginal cost for more SMS training) suggests small paid add-ons are viable even though engagement decays.
 - **A concrete low-effort build path for a small vendor:**
@@ -352,8 +386,8 @@ The products that stuck with micro-merchants (OkCredit, Khatabook, BukuWarung, M
   - (2) Add 3 reply buttons wired to QuickSales actions.
   - (3) Add a list-menu "Questions rapides".
   - (4) Add an LLM-backed free-text Q&A over a restricted SQL layer.
-  - (5) Add an optional French/Lingala audio summary.
-  - Measure at each step: read rate, button tap rate, actions completed, "pas utile" rate, and retention or payment.
+  - (5) Add an optional English audio summary.
+  - Measure at each step: read rate, button tap rate, actions completed, "Not useful" rate, and retention or payment.
 
 ### Gaps
 - I found no published outcome metrics (action rates, retention or revenue lift) for any of these tools' WhatsApp reports. BukuWarung's "3x engagement" and OkCredit's volumes are vendor claims.
