@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { useCosts, useDeliveries, useProducts, useRanks, useRefresh, useSettings, useShops, useStock, useStockRequests } from '../data/queries';
@@ -10,7 +10,8 @@ import { downloadExcel } from '../lib/excel';
 import { deliveryNoteHTML, printHTML, stockCountHTML, stockReportHTML, stockValueHTML, type StockReportRow } from '../lib/print';
 import { Dual, Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
 import { QtyCell } from './Inventory';
-import { blankLine, entryItem, entryPcs, per, StockPicker, type Line } from '../components/StockPicker';
+import { anyQty, clearDraft, hasDraft, loadDraft, saveDraft } from '../lib/draft';
+import { blankLine, entryBad, entryItem, entryPcs, per, q3, StockPicker, type Line } from '../components/StockPicker';
 import type { Delivery, Product, Shop } from '../lib/types';
 import { useNavigate } from 'react-router-dom';
 import { impStock, readCSV, readXlsx, saveBlob, templateXlsx, type StockImportRow } from '../lib/xlsx';
@@ -55,8 +56,9 @@ function NoteModal({ d, shop, products, onClose }: { d: Delivery; shop: Shop; pr
 }
 
 export default function Deliveries() {
+  const uid = useAuth().profile?.id;
   const shops = useShops(), products = useProducts(), dels = useDeliveries(), settings = useSettings();
-  const [q, setQ] = useState(''), [open, setOpen] = useState<Delivery | 'new' | null>(null), [note, setNote] = useState<Delivery | null>(null), [cancel, setCancel] = useState<Delivery | null>(null);
+  const [q, setQ] = useState(''), [open, setOpen] = useState<Delivery | 'new' | null>(() => (hasDraft('delivery', uid) ? 'new' : null)), [note, setNote] = useState<Delivery | null>(null), [cancel, setCancel] = useState<Delivery | null>(null);
   const nav = useNavigate();
   const byId = useMemo(() => new Map((products.data ?? []).map((p) => [p.id, p])), [products.data]);
   const shopOf = (id: string) => shops.data?.find((s) => s.id === id);
@@ -99,7 +101,7 @@ function ReceiveModal({ d, products, onClose }: { d: Delivery; products: Map<str
   const refresh = useRefresh(), toast = useToast(), a = useAction();
   const [got, setGot] = useState<Record<string, string>>(Object.fromEntries(d.delivery_items.map((i) => [i.product_id, String(i.qty)])));
   const [note, setNoteTxt] = useState('');
-  const n = (pid: string) => Math.max(0, parseInt(got[pid]) || 0);
+  const n = (pid: string) => Math.max(0, q3(parseFloat((got[pid] ?? '').replace(',', '.'))) || 0);
   const short = d.delivery_items.filter((i) => n(i.product_id) < i.qty), over = d.delivery_items.filter((i) => n(i.product_id) > i.qty);
   const save = () => a.run(async () => {
     if (over.length) throw new Error('You cannot receive more than was sent');
@@ -114,7 +116,7 @@ function ReceiveModal({ d, products, onClose }: { d: Delivery; products: Map<str
       <div className="tw"><table className="t"><thead><tr><th>Item</th><th className="r">Sent</th><th style={{ width: 150 }}>Received</th></tr></thead><tbody>
         {d.delivery_items.map((i) => { const p = products.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}{p && p.per_carton > 1 && !p.is_bundle ? ` · ${p.per_carton} pcs per carton` : ''}</div></td>
           <td className="r"><b>{i.qty}</b> {p?.stock_unit}{p && ctnTxt(p, i.qty) ? <div className="code">{ctnTxt(p, i.qty)}</div> : null}</td>
-          <td><input className="input" type="number" min="0" max={i.qty} inputMode="numeric" value={got[i.product_id]} style={{ minHeight: 42 }} onChange={(e) => setGot({ ...got, [i.product_id]: e.target.value })} aria-label={`Received ${p?.name}`} /></td></tr>; })}
+          <td><input className="input" type="number" min="0" max={i.qty} step="any" inputMode="decimal" value={got[i.product_id]} style={{ minHeight: 42 }} onChange={(e) => setGot({ ...got, [i.product_id]: e.target.value })} aria-label={`Received ${p?.name}`} /></td></tr>; })}
       </tbody></table></div>
       {short.length ? <Note i="alert" warn style={{ marginTop: 12 }}>Short: {short.map((i) => `${products.get(i.product_id)?.name} (${n(i.product_id)} of ${i.qty})`).join(', ')}. The missing goods stay in the central store.</Note> : null}
       <div className="field"><label>Note {short.length ? '(required, what happened?)' : '(optional)'}</label><input id="rnote" className="input" maxLength={120} value={note} onChange={(e) => setNoteTxt(e.target.value)} placeholder="e.g. 1 carton damaged in transport" /></div>
@@ -134,30 +136,51 @@ function ReasonModal({ title, text, button, fn, id, done, onClose }: { title: st
   );
 }
 
-export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | null; pid?: string; sid?: string; onClose: () => void; onSent?: (d: Delivery) => void }) {
+/** A new delivery being entered, kept on the device until it is sent or the window is closed. */
+type DeliveryDraft = { sel: string[]; lines: Record<string, Line> };
+/** A new delivery (or a correction of one). What is entered in a new delivery survives a page refresh or the screen lock:
+ *  it comes back when the window opens again (the Deliveries page opens it by itself), until it is sent or the window is
+ *  closed. */
+export function DeliveryModal(props: { d: Delivery | null; pid?: string; sid?: string; onClose: () => void; onSent?: (d: Delivery) => void }) {
+  const uid = useAuth().profile?.id, [n, setN] = useState(0), [draft] = useState(() => (props.d ? null : loadDraft<DeliveryDraft>('delivery', uid)));
+  if (props.d) return <DeliveryForm {...props} draft={null} />;
+  return <DeliveryForm key={n} {...props} uid={uid} draft={n ? null : draft} onRestart={() => { clearDraft('delivery', uid); setN((x) => x + 1); }}
+    onClose={() => { clearDraft('delivery', uid); props.onClose(); }} />;
+}
+
+function DeliveryForm({ d, pid, sid, uid, draft, onRestart, onClose, onSent }: { d: Delivery | null; pid?: string; sid?: string; uid?: string; draft: { at: number; v: DeliveryDraft } | null; onRestart?: () => void; onClose: () => void; onSent?: (d: Delivery) => void }) {
   const shops = useShops(), products = useProducts(), stock = useStock(), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction(), dels = useDeliveries();
   const init = () => {
-    const l: Record<string, Line> = {};
+    const l: Record<string, Line> = { ...(draft?.v.lines ?? {}) };
     d?.delivery_items.forEach((it) => { const p = products.data?.find((x) => x.id === it.product_id); const k = p ? per(p) : 0; l[it.product_id] = k && it.qty % k === 0 ? { n: String(it.qty / k), u: 'ctn' } : { n: String(it.qty), u: 'pcs' }; });
     const p = pid && !l[pid] ? products.data?.find((x) => x.id === pid) : undefined; if (p) l[p.id] = blankLine(p);
     return l;
   };
-  const [sel, setSel] = useState<string[]>(d ? [d.shop_id] : sid ? [sid] : []);
+  const [sel, setSel] = useState<string[]>(d ? [d.shop_id] : draft?.v.sel.length ? draft.v.sel : sid ? [sid] : []);
   const [lines, setLines] = useState<Record<string, Line>>(init);
   const [reason, setReason] = useState('');
-  const pcsOf = (p: Product) => { const l = lines[p.id]; if (!l) return 0; const n = Math.max(0, parseInt(l.n) || 0); return l.u === 'ctn' ? n * per(p) : n; };
+  // quantities with up to 3 decimals (kg, pcs by weight); cartons must make whole pcs
+  const pcsOf = (p: Product) => entryPcs(p, lines[p.id], true), ctnBad = (p: Product) => entryBad(p, lines[p.id]);
   // store stock not yet promised to deliveries waiting at a shop (this one excluded when editing)
   const avail = (p: Product) => p.wh_qty - sum((dels.data ?? []).filter((x) => x.status === 'pending' && x.id !== d?.id), (x) => sum(x.delivery_items.filter((i) => i.product_id === p.id), (i) => i.qty));
   const stockAt = (s: string, p: string) => stock.data?.find((r) => r.shop_id === s && r.product_id === p)?.qty ?? 0;
   const all = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]), chosen = all.filter((p) => pcsOf(p) > 0), k = sel.length;
-  const short = chosen.filter((p) => avail(p) < pcsOf(p) * Math.max(1, k));
-  const units = sum(chosen, pcsOf);
+  // more than the store has can still be sent, in red: on order, the store stock goes below 0 when it is received
+  const short = chosen.filter((p) => avail(p) < pcsOf(p) * Math.max(1, k)), bad = all.filter(ctnBad);
+  const units = q3(sum(chosen, pcsOf));
   const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
   const toggle = (s: string, on: boolean) => setSel(d ? [s] : on ? [...new Set([...sel, s])] : sel.filter((x) => x !== s));
+  // a new delivery is kept on the device as it is typed (not once sent); nothing typed: nothing kept
+  const done = useRef(false);
+  useEffect(() => {
+    if (d || done.current) return;
+    const t = setTimeout(() => { if (done.current) return; if (anyQty(lines)) saveDraft<DeliveryDraft>('delivery', uid, { sel, lines }); else clearDraft('delivery', uid); }, 300);
+    return () => clearTimeout(t);
+  }, [d, sel, lines, uid]);
   const save = () => a.run(async () => {
     if (!k) throw new Error('Pick at least one outlet');
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
-    if (short.length) throw new Error('Not enough in the store: ' + short.map((p) => p.name).join(', '));
+    if (bad.length) throw new Error(`${bad[0].name}: ${per(bad[0])} pcs to the carton, so the cartons must make whole pcs. Enter pcs instead`);
     const payload = chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) }));
     if (d) {
       if (reason.trim().length < 4) throw new Error('Write a short reason for the change');
@@ -167,22 +190,24 @@ export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | 
       onClose(); return;
     }
     const made = await rpc<{ id: string; no: string }[]>('create_deliveries', { p_shops: sel, p_lines: payload });
+    done.current = true; clearDraft('delivery', uid);                                   // sent: nothing to bring back
     await refresh('products', 'stock', 'deliveries', 'audit');
     toast(made.length === 1 ? `${made[0].no} sent. It is added to the shop stock when the shop admin receives it.` : `${made.length} deliveries sent: ${made.map((m) => m.no).join(', ')}. Each shop admin receives them.`);
     onClose();
     if (made.length === 1 && onSent) { const fresh = (await dels.refetch()).data?.find((x) => x.id === made[0].id); if (fresh) onSent(fresh); }
   });
   return (
-    <Modal title={d ? 'Edit delivery ' + d.no : 'New delivery to shops'} icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> {d ? 'Save changes' : 'Send stock'}{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}` : ''}</button></>}>
+    <Modal title={d ? 'Edit delivery ' + d.no : 'New delivery to shops'} icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy || bad.length > 0} title={bad.length ? 'A carton quantity in red does not make whole pcs' : undefined} onClick={() => void save()}><Icon n="check" /> {d ? 'Save changes' : 'Send stock'}{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}` : ''}</button></>}>
+      {draft ? <Note i="refresh"><span id="ddraft">Brought back what was being entered at {new Date(draft.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, before the page was refreshed or the screen locked. <button className="linkbtn" onClick={onRestart}>Start again</button></span></Note> : null}
       <div className="field"><label>{d ? 'Deliver to (one outlet)' : 'Send to these outlets'}</label>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{(shops.data ?? []).filter((s) => s.active).map((s) => <label key={s.id} className="chip" style={{ cursor: 'pointer', padding: '8px 12px', fontSize: 14, ...(sel.includes(s.id) ? { background: 'var(--btn)', color: '#fff' } : {}) }}><input type={d ? 'radio' : 'checkbox'} name="dshop" checked={sel.includes(s.id)} onChange={(e) => toggle(s.id, e.target.checked)} /> {s.name}</label>)}</div>
         {d ? null : <span className="hint">Tick one or more outlets. Each ticked outlet gets the same quantities and its own delivery note.</span>}</div>
-      <StockPicker all={all} qty={{ lines, setLine, pcsOf }} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
-        cols={[{ th: 'Store can send', td: (p) => <><QtyCell p={p} q={avail(p)} cls={avail(p) <= 0 ? 'bad' : ''} />{avail(p) !== p.wh_qty ? <div className="code">{p.wh_qty - avail(p)} promised</div> : null}</> },
+      <StockPicker all={all} qty={{ lines, setLine, pcsOf, dec: true }} codes={!!settings.data?.features?.barcode} initQ={pid ? all.find((p) => p.id === pid)?.name : ''}
+        cols={[{ th: 'Store can send', td: (p) => <><QtyCell p={p} q={avail(p)} cls={avail(p) <= 0 || avail(p) < pcsOf(p) * Math.max(1, k) ? 'bad' : ''} />{avail(p) !== p.wh_qty ? <div className="code">{p.wh_qty - avail(p)} promised</div> : null}</> },
           ...sel.map((s) => ({ th: `${shops.data?.find((x) => x.id === s)?.code} has`, td: (p: Product) => { const v = stockAt(s, p.id); return <QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} />; } }))]}
-        qtyHead="Send" aria={(p) => `Send ${p.name}`} warn={(p) => (avail(p) < pcsOf(p) * Math.max(1, k) ? `The store can send only ${avail(p)}` : null)}
-        sideTitle="To send" sideNote={k ? (k === 1 ? `To ${shops.data?.find((x) => x.id === sel[0])?.name}` : `To each of ${k} outlets, ${units * k} units in all`) : 'No outlet ticked yet'} />
-      <div className={`note ${short.length || !k ? 'warn' : ''}`} style={{ marginTop: 12 }}><Icon n={short.length ? 'alert' : 'truck'} /><div>{chosen.length} item{chosen.length === 1 ? '' : 's'}, {units} units to {k ? (k === 1 ? 'each outlet' : `each of ${k} outlets`) : <b>no outlet yet</b>}{k > 1 ? `, ${units * k} units in all` : ''}.{short.length ? <> <b>Not enough in the store:</b> {short.map((p) => p.name).join(', ')}.</> : null}</div></div>
+        qtyHead="Send" aria={(p) => `Send ${p.name}`} warn={(p) => (avail(p) < pcsOf(p) * Math.max(1, k) ? `The store has only ${q3(Math.max(0, avail(p)))}: the rest goes on order` : null)}
+        sideTitle="To send" sideNote={k ? (k === 1 ? `To ${shops.data?.find((x) => x.id === sel[0])?.name}` : `To each of ${k} outlets, ${q3(units * k)} units in all`) : 'No outlet ticked yet'} />
+      <div className={`note ${short.length || !k ? 'warn' : ''}`} style={{ marginTop: 12 }}><Icon n={short.length ? 'alert' : 'truck'} /><div>{chosen.length} item{chosen.length === 1 ? '' : 's'}, {units} units to {k ? (k === 1 ? 'each outlet' : `each of ${k} outlets`) : <b>no outlet yet</b>}{k > 1 ? `, ${q3(units * k)} units in all` : ''}.{short.length ? <> <b>Not enough in the store, sent on order:</b> {short.map((p) => p.name).join(', ')}. The store stock goes below 0 when the shop receives it.</> : null}</div></div>
       {d ? <div className="field"><label>Reason for the change</label><input id="dreason" className="input" maxLength={80} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong quantity counted at loading" /></div> : null}
       <div className="lerr">{a.err}</div>
     </Modal>
@@ -319,11 +344,13 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
   const allById = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]);
   // an item scanned again gets entries of its own ("<id>#<n>"); what goes into the shops is all its entries together,
   // added up once per change of the lines (not once per item of the catalogue)
-  const qtyBy = useMemo(() => { const m = new Map<string, number>(); for (const [key, l] of Object.entries(lines)) { const id = entryItem(key), p = allById.get(id); if (p) m.set(id, (m.get(id) ?? 0) + entryPcs(p, l)); } return m; }, [lines, allById]);
+  const qtyBy = useMemo(() => { const m = new Map<string, number>(); for (const [key, l] of Object.entries(lines)) { const id = entryItem(key), p = allById.get(id); if (p) m.set(id, q3((m.get(id) ?? 0) + entryPcs(p, l, true))); } return m; }, [lines, allById]);
   const pcsOf = (p: Product) => qtyBy.get(p.id) ?? 0;
   const chosen = useMemo(() => all.filter((p) => (qtyBy.get(p.id) ?? 0) > 0), [all, qtyBy]);
   const newRows = imp?.rows.filter((r) => r.kind === 'new') ?? [], bad = imp?.rows.filter((r) => r.kind === 'bad') ?? [], none = imp?.rows.filter((r) => r.kind === 'none') ?? [];
-  const units = sum(chosen, pcsOf) + sum(newRows, (r) => r.qty);
+  const units = q3(sum(chosen, pcsOf) + sum(newRows, (r) => r.qty));
+  // cartons with decimals must make whole pcs
+  const ctnBadIn = useMemo(() => [...new Set(Object.entries(lines).filter(([key, l]) => { const p = allById.get(entryItem(key)); return !!p && entryBad(p, l); }).map(([key]) => allById.get(entryItem(key))!))], [lines, allById]);
   const toggle = (s: string, on: boolean) => setSel(on ? [...new Set([...sel, s])] : sel.filter((x) => x !== s));
   const pick = async (f?: File) => {
     if (!f) return; setImpErr(''); setImp(null); setReading(true);
@@ -344,6 +371,7 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
     if (!k) throw new Error('Tick at least one shop');
     if (bad.length) throw new Error(`${bad.length} row${bad.length === 1 ? '' : 's'} of ${imp!.file} ${bad.length === 1 ? 'has an error' : 'have errors'}. Fix ${bad.length === 1 ? 'it' : 'them'} in Excel and choose the file again`);
     if (!chosen.length && !newRows.length) throw new Error('Enter a quantity for at least one item, or import an Excel file');
+    if (ctnBadIn.length) throw new Error(`${ctnBadIn[0].name}: ${per(ctnBadIn[0])} pcs to the carton, so the cartons must make whole pcs. Enter pcs instead`);
     const res = await rpc<{ created: number; items: number; units: number; shops: number }>('stock_in_shops', {
       p_shops: sel, p_lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })),
       p_new: newRows.map(({ n, row: { o, sku, barcode } }) => ({ row: n, name: o.name, category: o.category, carton_cost: o.carton_cost, net_cost: isNaN(o.net_cost) ? null : o.net_cost,
@@ -354,7 +382,7 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
     onClose();
   });
   return (
-    <Modal title="Add stock to shops" icon="plus" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="stockgo" disabled={a.busy || reading} onClick={() => void save()}><Icon n="check" /> Add stock{chosen.length + newRows.length ? ` · ${chosen.length + newRows.length} items` : ''}</button></>}>
+    <Modal title="Add stock to shops" icon="plus" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="stockgo" disabled={a.busy || reading || ctnBadIn.length > 0} title={ctnBadIn.length ? 'A carton quantity in red does not make whole pcs' : undefined} onClick={() => void save()}><Icon n="check" /> Add stock{chosen.length + newRows.length ? ` · ${chosen.length + newRows.length} items` : ''}</button></>}>
       <div className="field"><label>Add to these shops</label>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{(shops.data ?? []).filter((s) => s.active).map((s) => <label key={s.id} className="chip" style={{ cursor: 'pointer', padding: '8px 12px', fontSize: 14, ...(sel.includes(s.id) ? { background: 'var(--btn)', color: '#fff' } : {}) }}><input type="checkbox" checked={sel.includes(s.id)} onChange={(e) => toggle(s.id, e.target.checked)} /> {s.name}</label>)}</div>
         <span className="hint">{noStore ? 'There is no central store: the' : 'The'} stock goes straight into each shop ticked, the same quantities in each{noStore ? '' : ', without passing through the central store (whose stock does not change)'}.</span></div>
@@ -375,7 +403,7 @@ function StockInModal({ sid, onClose }: { sid?: string; onClose: () => void }) {
               {r.kind === 'new' && r.row.below ? <div><span className="chip bad" title={r.row.below}><Icon n="alert" /> Below cost</span><div className="code" style={{ color: 'var(--bad)' }}>{r.row.below}</div></div> : null}</td></tr>; })}
         </tbody></table></div> : null}
       </div></div> : null}
-      <StockPicker all={all} qty={{ lines, setLine, pcsOf }} codes={!!settings.data?.features?.barcode} repeat
+      <StockPicker all={all} qty={{ lines, setLine, pcsOf, dec: true }} codes={!!settings.data?.features?.barcode} repeat
         cols={sel.map((s) => ({ th: `${shops.data?.find((x) => x.id === s)?.code} has`, td: (p: Product) => { const v = stockAt(s, p.id); return <QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} />; } }))}
         qtyHead="Add" aria={(p) => `Add ${p.name}`} sideTitle="To add" sideNote={k ? (k === 1 ? `Into ${shops.data?.find((x) => x.id === sel[0])?.name}` : `Into each of ${k} shops`) : 'No shop ticked yet'} />
       <div className={`note ${!k ? 'warn' : ''}`} style={{ marginTop: 12 }}><Icon n="store" /><div>{chosen.length + newRows.length} item{chosen.length + newRows.length === 1 ? '' : 's'}{newRows.length ? ` (${newRows.length} new)` : ''}, {units} units into {k ? (k === 1 ? shops.data?.find((x) => x.id === sel[0])?.name : `each of ${k} shops`) : <b>no shop yet</b>}. Booked at cost as opening stock.</div></div>
