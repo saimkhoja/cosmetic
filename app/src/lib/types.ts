@@ -21,7 +21,9 @@ export interface Features { customer_optional?: boolean; barcode?: boolean; till
   /** the shop admin gives promo items free with cash sales (not invoiced); they add up in the monthly promo report */
   cash_promo?: boolean;
   /** the shop admin changes money at the counter: buys and sells dollars at the rates set in Settings */
-  money_exchange?: boolean }
+  money_exchange?: boolean;
+  /** a Shop Admin may send goods to another shop (TRF-0001); that shop's Shop Admin accepts or rejects them */
+  shop_transfers?: boolean }
 /** rate: the sales rate (prices, tickets, tills). book_rate: the internal rate (suppliers, expenses, vouchers). */
 export interface Settings {
   rate: number; book_rate?: number; vat: number; tz: string; company: Company; features?: Features;
@@ -152,6 +154,8 @@ export interface ShopReturn {
   received_by_name: string | null; received_at: string | null; received_note: string | null; return_items: { product_id: string; qty: number; received_qty: number | null }[];
   /** what became of it: received into the central store, or (no central store) the Admin's decision */
   outcome?: 'store' | 'supplier' | 'shop' | 'writeoff' | null; to_shop_id?: string | null; supplier_return_id?: string | null;
+  /** a transfer goes to another shop (to_shop_id) and waits for its Shop Admin; rejected: cancelled, with who rejected it */
+  kind?: 'return' | 'transfer'; rejected_at?: string | null; rejected_by_name?: string | null;
 }
 /** Stock added straight into a shop (no central store): the Shop Admin is told what came in. */
 export interface StockArrival {

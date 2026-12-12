@@ -2,11 +2,12 @@
 // the top right; opening it lists what came in with the selling prices, and "Got it" marks it seen.
 import { useMemo, useState } from 'react';
 import { Icon } from '../lib/icons';
-import { useArrivals, useProducts, useRefresh, useSettings } from '../data/queries';
+import { useAuth } from '../auth/AuthProvider';
+import { useArrivals, useProducts, useRefresh, useReturns, useSettings, useShops } from '../data/queries';
 import { rpc } from '../lib/supabase';
 import { dt, fCDF, fNum, sum, toCDF } from '../lib/format';
 import { ctnTxt, pcValue, unitLabel, unitsOf } from '../lib/units';
-import type { Product, StockArrival } from '../lib/types';
+import type { Product, ShopReturn, StockArrival } from '../lib/types';
 import { Empty, Modal, useAction, useToast } from './ui';
 
 /** "just now", "5 min ago", "2 h ago", or the date. */
@@ -81,10 +82,10 @@ export function ArrivalsModal({ list, fresh, onClose }: { list: StockArrival[]; 
   );
 }
 
-function ArrivalTable({ rows, byId, rate }: { rows: StockArrival['stock_arrival_items']; byId: Map<string, Product>; rate: number }) {
+function ArrivalTable({ rows, byId, rate, head = 'Received' }: { rows: StockArrival['stock_arrival_items']; byId: Map<string, Product>; rate: number; head?: string }) {
   const list = rows.map((i) => ({ i, p: byId.get(i.product_id) })).sort((x, y) => (x.p?.name ?? '').localeCompare(y.p?.name ?? ''));
   return (
-    <div className="tw"><table className="t arrival-t"><thead><tr><th>Item</th><th className="r">Received</th><th>Selling price</th><th className="r">Value</th></tr></thead><tbody>
+    <div className="tw"><table className="t arrival-t"><thead><tr><th>Item</th><th className="r">{head}</th><th>Selling price</th><th className="r">Value</th></tr></thead><tbody>
       {list.map(({ i, p }) => { const units = p ? unitsOf(p).filter((u) => u.usd > 0) : [], c = p ? ctnTxt(p, i.qty) : ''; return (
         <tr key={i.product_id}>
           <td><b>{p?.name ?? 'Item'}</b><div className="code">{p?.sku}{p?.category ? ` · ${p.category}` : ''}</div></td>
@@ -93,5 +94,102 @@ function ArrivalTable({ rows, byId, rate }: { rows: StockArrival['stock_arrival_
           <td className="r nw">{p ? fCDF(toCDF(pcValue(p), rate) * i.qty) : '-'}</td>
         </tr>); })}
     </tbody></table></div>
+  );
+}
+
+// ---------- stock transfers between shops ----------
+/** Transfers another shop sent to this one that wait for this shop's answer, oldest first. */
+export const incomingTransfers = (list: ShopReturn[], shopId?: string | null) =>
+  list.filter((x) => x.kind === 'transfer' && x.status === 'pending' && !!shopId && x.to_shop_id === shopId).sort((a, b) => a.created_at.localeCompare(b.created_at));
+
+/** Accept a transfer: the goods go into this shop's stock. */
+export function useAcceptTransfer() {
+  const refresh = useRefresh(), toast = useToast(), a = useAction();
+  const accept = (x: ShopReturn, done?: () => void) => a.run(async () => {
+    const t = arrivalTotals([{ stock_arrival_items: x.return_items }]);
+    try { await rpc('accept_transfer', { p_id: x.id }); } catch (e) { toast((e as Error).message, 'warn'); throw e; }
+    await refresh('returns', 'stock', 'audit');
+    toast(`${x.no} accepted: ${t.items} item${t.items === 1 ? '' : 's'}, ${fNum(t.units)} units added to your stock`);
+    done?.();
+  });
+  return { ...a, accept };
+}
+
+/** The Shop Admin's floating notices: a transfer from another shop first (accept, reject or review), then new stock. */
+export function ShopNotices() {
+  const { profile } = useAuth(), settings = useSettings();
+  const rets = useReturns(!!settings.data?.features?.shop_transfers);
+  const incoming = incomingTransfers(rets.data ?? [], profile?.shop_id);
+  const [later, setLater] = useState('');
+  const key = incoming.map((x) => x.id).join(',');
+  return incoming.length && later !== key ? <TransferNotice list={incoming} onLater={() => setLater(key)} /> : <ArrivalNotice />;
+}
+
+function TransferNotice({ list, onLater }: { list: ShopReturn[]; onLater: () => void }) {
+  const shops = useShops(), acc = useAcceptTransfer();
+  const [review, setReview] = useState(false), [reject, setReject] = useState(false);
+  const x = list[0], from = shops.data?.find((s) => s.id === x.shop_id)?.name ?? 'another shop';
+  const t = arrivalTotals([{ stock_arrival_items: x.return_items }]);
+  if (review) return <TransferModal x={x} from={from} onClose={() => setReview(false)} />;
+  if (reject) return <RejectTransfer x={x} from={from} onClose={() => setReject(false)} />;
+  return (
+    <div className="arrival trf" role="status" aria-live="polite" key={x.id}>
+      <div className="arrival-main">
+        <button className="arrival-body" onClick={() => setReview(true)} aria-label={`Stock transfer ${x.no} from ${from}. Open to review the items`}>
+          <span className="arrival-ic" aria-hidden="true"><Icon n="truck" /><i className="spark s1" /><i className="spark s2" /><i className="spark s3" /></span>
+          <span className="arrival-txt">
+            <b>Stock transfer from {from}</b>
+            <span>{x.no}: {t.items} item{t.items === 1 ? '' : 's'}, {fNum(t.units)} units, sent by {x.created_by_name} {ago(x.created_at)}{list.length > 1 ? ` (1 of ${list.length})` : ''}</span>
+          </span>
+        </button>
+        <button className="arrival-x" onClick={onLater} title="Later" aria-label="Hide for now"><Icon n="x" /></button>
+      </div>
+      <div className="arrival-acts">
+        <button className="btn primary sm" id="trfok" disabled={acc.busy} onClick={() => void acc.accept(x)}><Icon n="check" /> Accept</button>
+        <button className="btn sm" disabled={acc.busy} onClick={() => setReject(true)}><Icon n="x" /> Reject</button>
+        <button className="btn ghost sm" disabled={acc.busy} onClick={() => setReview(true)}><Icon n="eye" /> Review</button>
+      </div>
+    </div>
+  );
+}
+
+/** Review a transfer: what is coming, with the selling prices; accept or reject it. */
+export function TransferModal({ x, from, onClose }: { x: ShopReturn; from: string; onClose: () => void }) {
+  const products = useProducts(), settings = useSettings(), acc = useAcceptTransfer();
+  const [reject, setReject] = useState(false);
+  const byId = useMemo(() => new Map((products.data ?? []).map((p) => [p.id, p])), [products.data]);
+  const rate = settings.data?.rate ?? 0, t = arrivalTotals([{ stock_arrival_items: x.return_items }]);
+  const value = sum(x.return_items, (i) => { const p = byId.get(i.product_id); return p ? toCDF(pcValue(p), rate) * i.qty : 0; });
+  if (reject) return <RejectTransfer x={x} from={from} onClose={() => setReject(false)} onDone={onClose} />;
+  return (
+    <Modal title={`Transfer ${x.no} from ${from}`} icon="truck" xl onClose={onClose}
+      foot={<><span className="sp" style={{ color: 'var(--muted)' }}>{t.items} items, {fNum(t.units)} units, {fCDF(value)} at selling price</span>
+        <button className="btn" disabled={acc.busy} onClick={() => setReject(true)}><Icon n="x" /> Reject</button>
+        <button className="btn primary" id="trfaccept" disabled={acc.busy} onClick={() => void acc.accept(x, onClose)}><Icon n="check" /> Accept</button></>}>
+      <div className="note" style={{ marginTop: 0 }}><Icon n="doc" /><div>Sent by {x.created_by_name} on {dt(x.created_at)}. Reason: {x.reason}</div></div>
+      <ArrivalTable rows={x.return_items} byId={byId} rate={rate} head="Coming" />
+      <p style={{ marginTop: 10, color: 'var(--muted)', fontSize: 13.5 }}>Accept: the goods go into your stock. Reject: they go back to {from}.</p>
+      <div className="lerr">{acc.err}</div>
+    </Modal>
+  );
+}
+
+/** Reject a transfer: the goods go back to the shop that sent them. */
+export function RejectTransfer({ x, from, onClose, onDone }: { x: ShopReturn; from: string; onClose: () => void; onDone?: () => void }) {
+  const refresh = useRefresh(), toast = useToast(), a = useAction();
+  const [r, setR] = useState('');
+  const go = () => a.run(async () => {
+    await rpc('reject_transfer', { p_id: x.id, p_reason: r });
+    await refresh('returns', 'stock', 'audit');
+    toast(`${x.no} rejected: the goods went back to ${from}`, 'warn');
+    onClose(); onDone?.();
+  });
+  return (
+    <Modal title={`Reject transfer ${x.no}`} icon="x" onClose={onClose}
+      foot={<><button className="btn" onClick={onClose}>Back</button><button className="btn danger" id="trfrej" disabled={a.busy} onClick={() => void go()}><Icon n="x" /> Reject</button></>}>
+      <p>The goods do not come into your shop: they go back to {from}.</p>
+      <div className="field"><label htmlFor="trfwhy">Reason (optional)</label><input id="trfwhy" className="input" maxLength={120} value={r} onChange={(e) => setR(e.target.value)} placeholder="e.g. We have enough of these" autoFocus /></div>
+      <div className="lerr">{a.err}</div>
+    </Modal>
   );
 }

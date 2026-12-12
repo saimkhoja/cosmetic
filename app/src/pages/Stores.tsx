@@ -12,6 +12,7 @@ import { ctnTxt } from '../lib/units';
 import { dt, fUSD, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
+import { RejectTransfer, useAcceptTransfer } from '../components/StockArrivals';
 import { barcodesOf } from '../lib/items';
 import { anyQty, clearDraft, hasDraft, loadDraft, saveDraft } from '../lib/draft';
 import { blankLine, entryBad, entryItem, entryPcs, per, q3, StockPicker, type Line } from '../components/StockPicker';
@@ -508,6 +509,7 @@ function DeleteGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
 
 const OUTCOME: Record<string, [string, string]> = { store: ['Into the central store', 'box'], supplier: ['Back to the supplier', 'exchange'], shop: ['Moved to another shop', 'store'], writeoff: ['Thrown away', 'trash'] };
 function ReturnCard({ x, shop, toShop, noStore, rts, decide, byId, onReceive, onCancel }: { x: ShopReturn; shop: string; toShop: string; noStore: boolean; rts?: string; decide: boolean; byId: Map<string, Product>; onReceive?: () => void; onCancel?: () => void }) {
+  if (x.kind === 'transfer') return <TransferCard x={x} shop={shop} toShop={toShop} byId={byId} onCancel={onCancel} />;
   const short = x.status === 'received' && x.return_items.some((i) => (i.received_qty ?? i.qty) < i.qty);
   const decided = x.status === 'received' && !!x.outcome && x.outcome !== 'store', came = decided || noStore ? 'Came back' : 'Arrived';
   const status = x.status === 'pending' ? <span className="chip warn"><Icon n="clock" /> {decide ? 'Waiting for your decision' : noStore ? 'Waiting for the Admin' : 'Waiting for the Admin or the central store'}</span>
@@ -530,17 +532,46 @@ function ReturnCard({ x, shop, toShop, noStore, rts, decide, byId, onReceive, on
     </div>
   );
 }
+/** A transfer between shops: the sending shop and the Admin can cancel it while it waits; the shop it goes to accepts or rejects it. */
+function TransferCard({ x, shop, toShop, byId, onCancel }: { x: ShopReturn; shop: string; toShop: string; byId: Map<string, Product>; onCancel?: () => void }) {
+  const { profile } = useAuth(), acc = useAcceptTransfer(), [reject, setReject] = useState(false);
+  const mine = profile!.role === 'shopadmin' && x.to_shop_id === profile!.shop_id, pending = x.status === 'pending';
+  const status = pending ? <span className="chip warn"><Icon n="clock" /> {mine ? 'Waiting for your approval' : `Waiting for ${toShop} to accept`}</span>
+    : x.status === 'received' ? <span className="chip ok"><Icon n="check" /> Accepted by {toShop}</span>
+    : x.rejected_at ? <span className="chip bad"><Icon n="x" /> Rejected by {toShop}, back in {shop}</span>
+    : <span className="chip bad"><Icon n="x" /> Cancelled</span>;
+  const after = x.status === 'received' ? `. Accepted by ${x.received_by_name} on ${dt(x.received_at!)}`
+    : x.rejected_at ? `. Rejected by ${x.rejected_by_name} on ${dt(x.rejected_at)}${x.received_note ? `: ${x.received_note}` : ''}`
+    : x.status === 'cancelled' && x.received_note ? `. Cancelled: ${x.received_note}` : '';
+  return (
+    <div className="card p0">
+      <div style={{ padding: '14px 16px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', borderBottom: '1px solid var(--line)' }}>
+        <b style={{ fontSize: 17 }}>{x.no}</b><span className="chip"><Icon n="store" /> Transfer</span>{status}
+        <span style={{ color: 'var(--muted)' }}>{shop} → {toShop}, sent by {x.created_by_name} on {dt(x.created_at)}</span><span className="sp" />
+        {mine && pending ? <><button className="btn primary sm" disabled={acc.busy} onClick={() => void acc.accept(x)}><Icon n="check" /> Accept</button>
+          <button className="btn sm" disabled={acc.busy} onClick={() => setReject(true)}><Icon n="x" /> Reject</button></> : null}
+        {!mine && onCancel && pending ? <button className="btn sm" onClick={onCancel}><Icon n="x" /> Cancel</button> : null}
+      </div>
+      <Note i="doc" style={{ margin: '12px 16px 0' }}>Reason: {x.reason}{after}</Note>
+      <div className="tw"><table className="t"><thead><tr><th>Item</th><th className="r">{x.status === 'received' ? 'Moved' : 'Sent'}</th></tr></thead><tbody>
+        {x.return_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r"><b>{i.qty}</b> {p?.stock_unit}</td></tr>; })}
+      </tbody></table></div>
+      {reject ? <RejectTransfer x={x} from={shop} onClose={() => setReject(false)} /> : null}
+    </div>
+  );
+}
 /** Warehouse and Admin: returns coming back from the shops. Shop admin: send goods back. The Admin decides where returned
  *  goods go (with a central store, into it is one of the choices); the warehouse receives them into the store. */
 export function Returns() {
   const { profile } = useAuth(), shopSide = profile!.role === 'shopadmin', noStore = useNoStore(), decides = profile!.role === 'admin';
-  const rets = useReturns(), products = useProducts(), shops = useShops(), srs = useSupplierReturns(decides);
+  const rets = useReturns(), products = useProducts(), shops = useShops(), srs = useSupplierReturns(decides), transfers = !!useSettings().data?.features?.shop_transfers;
   const [recv, setRecv] = useState<ShopReturn | null>(null), [cancel, setCancel] = useState<ShopReturn | null>(null), [make, setMake] = useState(false);
   const byId = useMemo(() => new Map((products.data ?? []).map((p) => [p.id, p])), [products.data]);
   const shopName = (id?: string | null) => shops.data?.find((s) => s.id === id)?.name ?? '';
   const rtsOf = (id?: string | null) => { const r = id ? srs.data?.find((y) => y.id === id) : null; return r ? (r.status === 'cancelled' ? `${r.no} cancelled, goods back in the shop` : r.no) : undefined; };
   const list = [...(rets.data ?? [])].sort((x, y) => Number(y.status === 'pending') - Number(x.status === 'pending'));
-  const waiting = list.filter((x) => x.status === 'pending').length;
+  const pend = list.filter((x) => x.status === 'pending'), trf = (x: ShopReturn) => x.kind === 'transfer';
+  const waiting = pend.filter((x) => !trf(x)).length, toMe = pend.filter((x) => trf(x) && x.to_shop_id === profile!.shop_id).length, onWay = pend.filter((x) => trf(x) && x.to_shop_id !== profile!.shop_id).length;
   const head = noStore
     ? shopSide ? ['Returns', 'Send damaged, expired or unsold goods back. They leave the shop stock when you send them; the Admin then decides where they go: back to the supplier, to another shop, or thrown away.']
       : ['Returns from shops', 'Goods the shops sent back. Count what came back, then decide where it goes: back to the supplier, to another shop, or thrown away.']
@@ -549,11 +580,13 @@ export function Returns() {
       : ['Returns from shops', 'Goods the shops sent back. Count what arrived and receive it into the store.'];
   return (
     <>
-      <Head t={head[0]} s={head[1]} a={shopSide ? <button className="btn primary" onClick={() => setMake(true)}><Icon n="truck" /> New return</button> : null} />
+      <Head t={head[0]} s={head[1] + (transfers ? shopSide ? ' You can also send goods to another shop: it goes in when that shop accepts it.' : ' Transfers between shops (TRF) are accepted or rejected by the shop they go to.' : '')} a={shopSide ? <button className="btn primary" onClick={() => setMake(true)}><Icon n="truck" /> New return</button> : null} />
+      {toMe ? <Note i="store" warn>{toMe} transfer{toMe > 1 ? 's' : ''} from another shop {toMe > 1 ? 'are' : 'is'} waiting for your approval: accept to add the goods to your stock, or reject to send them back.</Note> : null}
+      {onWay ? <Note i="clock">{onWay} transfer{onWay > 1 ? 's are' : ' is'} waiting for the other shop to accept.</Note> : null}
       {waiting ? <Note i={noStore ? 'clock' : 'truck'} warn>{waiting} return{waiting > 1 ? 's are' : ' is'} {decides ? 'waiting for your decision' : !noStore && !shopSide ? 'on the way to the central store' : 'waiting for the Admin'}.</Note> : null}
       {list.length ? list.map((x) => <ReturnCard key={x.id} x={x} shop={shopName(x.shop_id)} toShop={shopName(x.to_shop_id)} noStore={noStore} byId={byId}
         rts={rtsOf(x.supplier_return_id)} decide={decides}
-        onReceive={shopSide ? undefined : () => setRecv(x)} onCancel={() => setCancel(x)} />) : <div className="card"><Empty i="truck" t={rets.isLoading ? 'Loading' : 'No returns yet'} /></div>}
+        onReceive={shopSide || trf(x) ? undefined : () => setRecv(x)} onCancel={trf(x) && profile!.role === 'whop' ? undefined : () => setCancel(x)} />) : <div className="card"><Empty i="truck" t={rets.isLoading ? 'Loading' : 'No returns yet'} /></div>}
       {make ? <NewReturn onClose={() => setMake(false)} /> : null}
       {recv ? decides ? <DecideReturn x={recv} shop={shopName(recv.shop_id)} byId={byId} store={!noStore} onClose={() => setRecv(null)} /> : <ReceiveReturn x={recv} byId={byId} onClose={() => setRecv(null)} /> : null}
       {cancel ? <CancelReturn x={cancel} onClose={() => setCancel(null)} /> : null}
@@ -561,30 +594,65 @@ export function Returns() {
   );
 }
 
+/** The Shop Admin sends goods back. With transfers between shops on, "Confirm" then asks where they go: back (the Admin
+ *  or the central store), or to another shop, which accepts or rejects them. */
 function NewReturn({ onClose }: { onClose: () => void }) {
   const { profile } = useAuth(), products = useProducts(), stock = useStock(profile!.shop_id), refresh = useRefresh(), toast = useToast(), a = useAction();
+  const settings = useSettings(), shops = useShops(), noStore = useNoStore(), transfers = !!settings.data?.features?.shop_transfers;
   const [reason, setReason] = useState(''), [q, setQ] = useState('');
+  const [step, setStep] = useState<'items' | 'where'>('items'), [dest, setDest] = useState<'back' | 'shop' | ''>(''), [to, setTo] = useState('');
   const { pcsOf, cell } = useQtyLines();
   const at = new Map((stock.data ?? []).map((r) => [r.product_id, r.qty]));
   const ql = q.trim().toLowerCase(), all = (products.data ?? []).filter((p) => p.active && (at.get(p.id) ?? 0) > 0);
   const chosen = all.filter((p) => pcsOf(p) > 0), over = chosen.filter((p) => pcsOf(p) > (at.get(p.id) ?? 0));
   const list = all.filter((p) => pcsOf(p) > 0 || !ql || (p.name + ' ' + p.sku).toLowerCase().includes(ql)).slice(0, 150);
-  const save = () => a.run(async () => {
+  const others = (shops.data ?? []).filter((s) => s.active && s.id !== profile!.shop_id), target = others.find((s) => s.id === to);
+  const units = sum(chosen, pcsOf), what = `${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units`;
+  const check = () => {
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
     if (over.length) throw new Error('The shop does not have that many: ' + over.map((p) => p.name).join(', '));
-    const r = await rpc<{ no: string }>('create_return', { p: { reason, lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })) } });
-    await refresh('returns', 'stock', 'audit'); toast(`${r.no} sent back: the Admin decides where it goes`); onClose();
+  };
+  const next = () => a.run(async () => { check(); if (reason.trim().length < 4) throw new Error('Write why the goods go'); setStep('where'); });
+  const save = () => a.run(async () => {
+    check();
+    const tr = transfers && dest === 'shop';
+    if (transfers && !dest) throw new Error('Choose where the goods go');
+    if (tr && !target) throw new Error('Choose the shop');
+    const r = await rpc<{ no: string }>('create_return', { p: { reason, to_shop_id: tr ? to : null, lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })) } });
+    await refresh('returns', 'stock', 'audit');
+    toast(tr ? `${r.no} sent to ${target!.name}: waiting for them to accept it` : `${r.no} sent back: the Admin decides where it goes`); onClose();
   });
+  const where = step === 'where';
+  const foot = where
+    ? <><button className="btn" onClick={() => { setStep('items'); a.setErr(''); }}>Back</button><button className="btn primary" id="retgo" disabled={a.busy || !dest || (dest === 'shop' && !target)} onClick={() => void save()}><Icon n="check" /> Confirm</button></>
+    : <><button className="btn" onClick={onClose}>Cancel</button>{transfers
+      ? <button className="btn primary" id="retnext" disabled={a.busy} onClick={() => void next()}><Icon n="check" /> Confirm</button>
+      : <button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Send back</button>}</>;
   return (
-    <Modal title='Send goods back' icon="truck" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Send back</button></>}>
-      <div className="field"><label>Reason</label><input id="retr" className="input" maxLength={120} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Damaged packaging, expired, not selling" autoFocus /></div>
-      <div className="search" style={{ maxWidth: 'none', marginBottom: 10 }}><Icon n="search" /><input placeholder="Find an item in the shop" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      <div className="tw" style={{ maxHeight: '44vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>
-        {list.length ? <table className="t"><thead><tr><th>Item</th><th className="r">In shop</th><th style={{ width: 200 }}>Send back</th></tr></thead><tbody>
-          {list.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku}</div></td><td className="r"><QtyCell p={p} q={at.get(p.id) ?? 0} cls={over.includes(p) ? 'bad' : ''} /></td><td>{cell(p)}</td></tr>)}
-        </tbody></table> : <Empty i="box" t="No stock in the shop to send back" />}
-      </div>
-      <Note i="truck" warn={!!over.length} style={{ marginTop: 12 }}>{chosen.length} item{chosen.length === 1 ? '' : 's'}, {sum(chosen, pcsOf)} units leave the shop stock now; the Admin decides where they go.</Note>
+    <Modal title={where ? 'Where do the goods go?' : 'Send goods back'} icon="truck" wide onClose={onClose} foot={foot}>
+      {where ? <>
+        <Note i="doc">{what}. Reason: {reason.trim()}</Note>
+        <div className="choices four" role="radiogroup" aria-label="Where the goods go">
+          <button type="button" role="radio" aria-checked={dest === 'back'} className={`choice${dest === 'back' ? ' on' : ''}`} onClick={() => setDest('back')}>
+            <Icon n={noStore ? 'exchange' : 'box'} /><b>{noStore ? 'Send back to the Admin' : 'To the central store'}</b><span>The Admin decides where they go</span></button>
+          <button type="button" role="radio" aria-checked={dest === 'shop'} className={`choice${dest === 'shop' ? ' on' : ''}`} onClick={() => setDest('shop')}>
+            <Icon n="store" /><b>To another shop</b><span>Goes into that shop's stock when it accepts</span></button>
+        </div>
+        {dest === 'shop' ? <div className="field"><label htmlFor="trfshop">Shop</label><select id="trfshop" className="input" value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose the shop</option>
+          {others.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>{others.length ? null : <span className="hint">There is no other shop.</span>}</div> : null}
+        <Note i={dest === 'shop' ? 'store' : 'truck'} warn={!dest || (dest === 'shop' && !target)}>{!dest ? 'Choose where the goods go.'
+          : dest === 'back' ? `${what} leave the shop stock now; the Admin decides where they go.`
+          : target ? `${what} leave the shop stock now and wait for ${target.name} to accept them. If ${target.name} rejects them, they come back into your stock.` : 'Choose the shop.'}</Note>
+      </> : <>
+        <div className="field"><label>Reason</label><input id="retr" className="input" maxLength={120} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Damaged packaging, expired, not selling" autoFocus /></div>
+        <div className="search" style={{ maxWidth: 'none', marginBottom: 10 }}><Icon n="search" /><input placeholder="Find an item in the shop" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="tw" style={{ maxHeight: '44vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>
+          {list.length ? <table className="t"><thead><tr><th>Item</th><th className="r">In shop</th><th style={{ width: 200 }}>Send back</th></tr></thead><tbody>
+            {list.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku}</div></td><td className="r"><QtyCell p={p} q={at.get(p.id) ?? 0} cls={over.includes(p) ? 'bad' : ''} /></td><td>{cell(p)}</td></tr>)}
+          </tbody></table> : <Empty i="box" t="No stock in the shop to send back" />}
+        </div>
+        <Note i="truck" warn={!!over.length} style={{ marginTop: 12 }}>{what} leave the shop stock now{transfers ? '. Confirm, then choose where they go: back, or to another shop.' : '; the Admin decides where they go.'}</Note>
+      </>}
       <div className="lerr">{a.err}</div>
     </Modal>
   );
@@ -685,7 +753,7 @@ function CancelReturn({ x, onClose }: { x: ShopReturn; onClose: () => void }) {
   const [r, setR] = useState('');
   const go = () => a.run(async () => { await rpc('cancel_return', { p_id: x.id, p_reason: r }); await refresh('returns', 'stock', 'audit'); toast(`${x.no} cancelled. The goods are back in the shop stock.`, 'warn'); onClose(); });
   return (
-    <Modal title={`Cancel return ${x.no}`} icon="x" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Back</button><button className="btn danger" disabled={a.busy} onClick={() => void go()}><Icon n="x" /> Cancel return</button></>}>
+    <Modal title={`Cancel ${x.kind === 'transfer' ? 'transfer' : 'return'} ${x.no}`} icon="x" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Back</button><button className="btn danger" disabled={a.busy} onClick={() => void go()}><Icon n="x" /> Cancel return</button></>}>
       <p>The goods go back into the shop's stock.</p><div className="field"><label>Reason</label><input className="input" maxLength={80} value={r} onChange={(e) => setR(e.target.value)} autoFocus /></div><div className="lerr">{a.err}</div>
     </Modal>
   );
