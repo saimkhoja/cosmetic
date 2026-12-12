@@ -571,7 +571,7 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
 -- the screen lock time: 1 hour until the Admin chooses another (or never); an app that does not send it keeps it
 select t.ok((select lock_minutes from settings) = 60, 'the screen locks after 1 hour until the Admin changes it');
 select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features, 'lock_minutes', 0) from settings));
@@ -600,11 +600,11 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings)));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false}'::jsonb,
   'saving settings without the switches leaves them as they were, so an older app cannot turn one off');
 -- sending a switch as off does turn it off
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":false,"barcode":false}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false}'::jsonb,
   'and sending it as off does turn it off');
 reset role;
 
@@ -2705,5 +2705,48 @@ select public.save_settings(jsonb_build_object('rate', (select rate from setting
 reset role;
 select t.ok((select (features->>'till_passcode')::boolean and not (features->>'till_passcode_disc')::boolean from settings),
   'turned off, discounts only goes too; turned on again the passcode is for everything');
+
+-- ---------- stock transfers between shops ----------
+create function t.qty_at(p_shop text, p_prod text) returns numeric language sql security definer as $$
+  select coalesce((select qty from public.shop_stock where shop_id = p_shop::uuid and product_id = p_prod::uuid), 0) $$;
+grant execute on function t.qty_at(text, text) to authenticated;
+select t.put('tf_g0', t.qty_at(t.get('gom'), t.get('cgel'))::text), t.put('tf_l0', t.qty_at(t.get('lim'), t.get('cgel'))::text);
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.create_return('{"reason":"Not selling here","to_shop_id":"%s","lines":[{"product_id":"%s","qty":1}]}')$$, t.get('lim'), t.get('cgel')),
+  'not turned on', 'transfers between shops need the switch in Settings');
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'features', jsonb_build_object('shop_transfers', true)));
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.create_return('{"reason":"Not selling here","to_shop_id":"%s","lines":[{"product_id":"%s","qty":1}]}')$$, t.get('gom'), t.get('cgel')),
+  'Choose another shop', 'a shop cannot transfer to itself');
+select t.put('tf1', public.create_return(jsonb_build_object('reason', 'Not selling here', 'to_shop_id', t.get('lim'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'qty', 2))))::text);
+select t.put('tf2', public.create_return(jsonb_build_object('reason', 'Limete asked for it', 'to_shop_id', t.get('lim'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'qty', 1))))::text);
+select t.put('tf3', public.create_return(jsonb_build_object('reason', 'Sent by mistake', 'to_shop_id', t.get('lim'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'qty', 1))))::text);
+select t.fails(format($$select public.accept_transfer('%s')$$, t.get('tf1')::jsonb->>'id'), 'Transfer not found', 'the sending shop cannot accept its own transfer');
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.fails(format($$select public.decide_return('{"id":"%s","outcome":"writeoff"}')$$, t.get('tf1')::jsonb->>'id'), 'is a transfer between shops', 'the Admin does not decide a transfer');
+select t.as('00000000-0000-0000-0000-00000000000b');
+select t.fails(format($$select public.receive_return('%s', '[]', '')$$, t.get('tf1')::jsonb->>'id'), 'is a transfer between shops', 'nor does the warehouse receive it');
+select t.as('00000000-0000-0000-0000-00000000000e');
+select t.put('tf_seen', (select count(*)::text from shop_returns where kind = 'transfer' and status = 'pending'));
+select public.accept_transfer((t.get('tf1')::jsonb->>'id')::uuid);
+select t.fails(format($$select public.accept_transfer('%s')$$, t.get('tf1')::jsonb->>'id'), 'already accepted', 'a transfer is accepted once');
+select public.reject_transfer((t.get('tf2')::jsonb->>'id')::uuid, 'We have enough');
+select t.as('00000000-0000-0000-0000-00000000000c');
+select public.cancel_return((t.get('tf3')::jsonb->>'id')::uuid, 'Sent by mistake');
+select t.as('00000000-0000-0000-0000-00000000000e');
+select t.fails(format($$select public.accept_transfer('%s')$$, t.get('tf3')::jsonb->>'id'), 'already cancelled', 'a cancelled transfer cannot be accepted');
+reset role;
+select t.ok(t.get('tf1')::jsonb->>'no' like 'TRF-%' and (select kind = 'transfer' and to_shop_id = t.get('lim')::uuid from shop_returns where id = (t.get('tf1')::jsonb->>'id')::uuid),
+  'a transfer has its own number, TRF-0001, and the shop it goes to');
+select t.ok(t.get('tf_seen') = '3', 'the receiving shop sees the transfers sent to it');
+select t.ok(t.qty_at(t.get('gom'), t.get('cgel')) = t.get('tf_g0')::numeric - 2 and t.qty_at(t.get('lim'), t.get('cgel')) = t.get('tf_l0')::numeric + 2,
+  'accepted: the goods moved; rejected or cancelled: they are back in the sending shop');
+select t.ok((select status = 'received' and outcome = 'shop' and received_by_name = 'Aline Mukendi' from shop_returns where id = (t.get('tf1')::jsonb->>'id')::uuid)
+  and (select status = 'cancelled' and rejected_by_name = 'Aline Mukendi' and received_note = 'We have enough' from shop_returns where id = (t.get('tf2')::jsonb->>'id')::uuid)
+  and (select status = 'cancelled' and rejected_at is null from shop_returns where id = (t.get('tf3')::jsonb->>'id')::uuid), 'accepted, rejected and cancelled are recorded');
+select t.ok(t.transit_of(array[t.get('tf1')::jsonb->>'no', t.get('tf2')::jsonb->>'no', t.get('tf3')::jsonb->>'no']) = 0, 'nothing is left in transit');
+select t.ok(t.logged('Transfer ' || (t.get('tf1')::jsonb->>'no') || ' from % accepted%') and t.logged('Transfer ' || (t.get('tf2')::jsonb->>'no') || ' from % rejected%'), 'the activity log has both');
 
 \echo ALL TESTS PASSED
