@@ -137,8 +137,13 @@ select t.put('dels', public.create_deliveries(array[t.get('gom')::uuid, t.get('l
 select t.ok((select string_agg(no || ':' || status, ',' order by no) from deliveries) = 'DEL-0001:pending,DEL-0002:pending', 'one pending delivery per outlet');
 select t.ok((select wh_qty from products where id = t.get('lotion')::uuid) = 52, 'sending does not move store stock yet');
 select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('lotion')::uuid) = 0, 'shop stock unchanged until received');
-select t.fails(format($$select public.create_deliveries(array['%s'::uuid], '[{"product_id":"%s","qty":5}]')$$, t.get('gom'), t.get('lotion')), 'not yet received', 'stock promised to waiting deliveries cannot be sent again (52 - 48 = 4 left)');
-select t.fails(format($$select public.create_deliveries(array['%s'::uuid], '[{"product_id":"%s","qty":1.5}]')$$, t.get('gom'), t.get('lotion')), 'whole numbers', 'fractional quantity refused');
+-- more than the store has (52 - 48 = 4 left) can still be sent, on order (tried, then undone with its number)
+select t.fails(format($$do $x$ begin perform public.create_deliveries(array['%s'::uuid], '[{"product_id":"%s","qty":5}]'); raise exception 'sent on order'; end $x$ $$, t.get('gom'), t.get('lotion')), 'sent on order', 'more than the store has can be sent (on order)');
+reset role;
+select setval('delivery_seq', 2);
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000b');
+select t.fails(format($$select public.create_deliveries(array['%s'::uuid], '[{"product_id":"%s","qty":1.2345}]')$$, t.get('gom'), t.get('lotion')), 'at most 3 decimals', 'more than 3 decimals refused');
 -- move DEL-0002 (Limete) to Gombe and change 24 -> 26, still waiting
 select t.fails(format($$select public.edit_delivery('%s', '%s', '[{"product_id":"%s","qty":26}]', 'x')$$, (select id from deliveries where no='DEL-0002'), t.get('gom'), t.get('lotion')), 'reason', 'edit needs a reason');
 select public.edit_delivery((select id from deliveries where no='DEL-0002'), t.get('gom')::uuid, jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 26)), 'Wrong shop at loading');
