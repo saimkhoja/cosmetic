@@ -9,10 +9,16 @@ interface Auth {
   status: Status; profile: Profile | null; offline: boolean; locked: boolean;
   signIn: (username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>; unlock: (password: string) => Promise<void>; reload: () => Promise<void>;
+  /** minutes without activity before the screen locks (Settings → Screen lock); 0 = never */
+  lockMinutes: number; setLockMinutes: (m: number) => void;
 }
 const Ctx = createContext<Auth>(null as never);
 export const useAuth = () => useContext(Ctx);
-const IDLE_MS = 60 * 60 * 1000, CACHE = 'sim.profile';
+const CACHE = 'sim.profile', LOCKMIN = 'sim.lockmin';
+/** the last screen lock time this device saw, so it applies before the settings load (and offline) */
+function savedLockMinutes() {
+  try { const n = Number(localStorage.getItem(LOCKMIN)); return localStorage.getItem(LOCKMIN) !== null && Number.isInteger(n) && n >= 0 ? n : 60; } catch { return 60; }
+}
 
 function friendly(m: string) {
   if (/invalid login credentials/i.test(m)) return 'Username or password is wrong';
@@ -28,6 +34,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [offline, setOffline] = useState(false);
   const [locked, setLocked] = useState(false);
   const last = useRef(Date.now());
+  const [lockMinutes, setLockMin] = useState(savedLockMinutes);
+  const setLockMinutes = useCallback((m: number) => {
+    if (!Number.isInteger(m) || m < 0) return;
+    setLockMin(m); try { localStorage.setItem(LOCKMIN, String(m)); } catch { /* private window: kept for this visit */ }
+  }, []);
 
   const loadProfile = useCallback(async (uid: string) => {
     const { data, error } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();
@@ -62,13 +73,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { sub.subscription.unsubscribe(); removeEventListener('online', on); removeEventListener('offline', off); };
   }, [reload]);
 
-  // 1 hour without activity locks the screen
+  // the screen locks after the time set under Settings → Screen lock without activity (1 hour unless changed); 0 = never
   useEffect(() => {
     const act = () => { last.current = Date.now(); };
     ['click', 'keydown', 'touchstart'].forEach((e) => addEventListener(e, act, { passive: true }));
-    const t = setInterval(() => { if (profile && Date.now() - last.current > IDLE_MS) setLocked(true); }, 20000);
-    return () => { clearInterval(t); ['click', 'keydown', 'touchstart'].forEach((e) => removeEventListener(e, act)); };
-  }, [profile]);
+    const t = lockMinutes > 0 ? setInterval(() => { if (profile && Date.now() - last.current > lockMinutes * 60000) setLocked(true); }, 20000) : undefined;
+    return () => { if (t) clearInterval(t); ['click', 'keydown', 'touchstart'].forEach((e) => removeEventListener(e, act)); };
+  }, [profile, lockMinutes]);
 
   const signIn = async (username: string, password: string) => {
     const { data, error } = await supabase.auth.signInWithPassword({ email: emailFor(username), password });
@@ -92,5 +103,5 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     last.current = Date.now(); setLocked(false);
   };
 
-  return <Ctx.Provider value={{ status, profile, offline, locked, signIn, signOut, unlock, reload }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ status, profile, offline, locked, signIn, signOut, unlock, reload, lockMinutes, setLockMinutes }}>{children}</Ctx.Provider>;
 }

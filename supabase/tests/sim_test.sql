@@ -567,6 +567,16 @@ set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
 select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+-- the screen lock time: 1 hour until the Admin chooses another (or never); an app that does not send it keeps it
+select t.ok((select lock_minutes from settings) = 60, 'the screen locks after 1 hour until the Admin changes it');
+select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features, 'lock_minutes', 0) from settings));
+select t.ok((select lock_minutes from settings) = 0, 'the Admin can turn the screen lock off');
+select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features) from settings));
+select t.ok((select lock_minutes from settings) = 0, 'saving from an app that does not know the setting keeps it');
+select t.fails($$select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features, 'lock_minutes', 45) from settings))$$,
+  'from the list', 'only the times in the list are taken');
+select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features, 'lock_minutes', 60) from settings));
+select t.ok((select lock_minutes from settings) = 60, 'and back to 1 hour');
 reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000d');

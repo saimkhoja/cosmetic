@@ -29,6 +29,8 @@ export interface Settings {
   fx_buy_rate?: number | null; fx_sell_rate?: number | null;
   /** sales worth more than this (USD, at the rate of the sale) are not shown to the Shop Admin; empty = no limit */
   shop_sales_limit_usd?: number | null;
+  /** minutes without activity before the screen locks; 0 = never */
+  lock_minutes?: number;
 }
 export interface Shop { id: string; code: string; name: string; address: string; active: boolean }
 export interface Product {

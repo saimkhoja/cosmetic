@@ -6,12 +6,12 @@
 --   (stock_arrival_items), the purchase history (purchases) and supplier returns (supplier_return_items) keep decimals.
 --   Shop stock (shop_stock.qty) kept them already. Every quantity already stored stays as it is.
 -- - The stock count of the central store takes decimals too. Deliveries, requests and returns stay in whole numbers.
--- Already running QuickSales? Run this file once, after 20270101000001_till_passcode_disc.sql. It changes no data.
+-- Already running QuickSales? Run this file once, after 20270102000001_screen_lock.sql. It changes no data.
 
 -- stop at once if the update before this one was not run
 do $$ begin
-  if not exists (select 1 from pg_proc where proname = 'save_settings' and pg_get_functiondef(oid) like '%till_passcode_disc%') then
-    raise exception 'Run supabase/migrations/20270101000001_till_passcode_disc.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'settings' and column_name = 'lock_minutes') then
+    raise exception 'Run supabase/migrations/20270102000001_screen_lock.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
   end if;
 end $$;
 
