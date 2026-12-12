@@ -8,7 +8,8 @@ export const up50 = (cdf: number) => Math.ceil(Math.round((Number(cdf) || 0) * 1
 export const toCDF = (usd: number, rate: number) => up50(Math.round(Math.round(Number(usd) * Number(rate) * 100) / 100 / 10) * 10);
 /** Francs the rounding added to a price (USD x rate up to the next 50), to the whole Franc: 4 275 -> 4 300 is 25. */
 export const roundedBy = (usd: number, rate: number) => Math.max(0, Math.round(toCDF(usd, rate) - Number(usd) * Number(rate)));
-export const fNum = (n: number) => Math.round(Number(n) || 0).toLocaleString('en-US').replace(/,/g, ' ');
+/** A whole number with commas between thousands (1,234,567), like the dollar amounts; CDF amounts use it. */
+export const fNum = (n: number) => Math.round(Number(n) || 0).toLocaleString('en-US');
 export const fCDF = (n: number) => fNum(n) + ' CDF';
 export const fUSD = (n: number) => (n < 0 ? '-' : '') + '$' + Math.abs(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const ld = (t: string | number | Date) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };

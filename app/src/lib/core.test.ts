@@ -21,7 +21,7 @@ describe('money', () => {
     expect([up50(4201), up50(4249), up50(4250), up50(4251), up50(4300), up50(0)]).toEqual([4250, 4250, 4250, 4300, 4300, 0]);
     expect(toCDF(16, 2850)).toBe(45600);
     expect(toCDF(30, 2850)).toBe(85500);
-    expect(fCDF(1234567)).toBe('1 234 567 CDF');
+    expect(fCDF(1234567)).toBe('1,234,567 CDF');
   });
   it('computes discount and included VAT as the server does', () => {
     const t = totals([{ price: 85500, qty: 1 }, { price: 4000, qty: 1 }], 10, 16);
