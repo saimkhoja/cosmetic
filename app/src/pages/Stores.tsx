@@ -1,6 +1,6 @@
 // Goods in from suppliers, returns from the shops to the central store, and the stock and
 // shop statements the warehouse can read.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { useCategories, useCosts, useGrns, useLedgers, useProducts, useRefresh, useReturns, useSettings, useShops, useStock, useSupplierReturns, useSupplierReturnValues, useSuppliers } from '../data/queries';
@@ -13,6 +13,7 @@ import { dt, fUSD, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
 import { barcodesOf } from '../lib/items';
+import { anyQty, clearDraft, hasDraft, loadDraft, saveDraft } from '../lib/draft';
 import { blankLine, entryBad, entryItem, entryPcs, per, q3, StockPicker, type Line } from '../components/StockPicker';
 import { QtyCell } from './Inventory';
 import { BillModal, StatementView, usePayables } from './Accounts';
@@ -49,19 +50,30 @@ export function sellRange(costPc: number) {
 /** A selling price outside the range (compared to the millionth, so the ends count: 10% of 0.17 is not cut by float noise). */
 export const sellOut = (val: number, costPc: number) => { const r = sellRange(costPc), v = Math.round(val * 1e6); return v < Math.round(r.lo * 1e6) || v > Math.round(r.hi * 1e6); };
 
+/** What is being entered in Receive goods, kept on the device until it is saved or the window is closed. */
+type GoodsDraft = { sup: string; ref: string; note: string; shop: string; lines: Record<string, Line>; promo: Record<string, Line>; price: Record<string, string>; sell: Record<string, string> };
+/** Receive goods. What is entered survives a page refresh or the screen lock: it comes back when the window opens again
+ *  (the Goods in page opens it by itself), until the goods are saved or the window is closed. */
 export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () => void }) {
+  const uid = useAuth().profile?.id, [n, setN] = useState(0), [draft] = useState(() => loadDraft<GoodsDraft>('goods-in', uid));
+  return <ReceiveGoodsForm key={n} pid={pid} uid={uid} draft={n ? null : draft} onRestart={() => { clearDraft('goods-in', uid); setN((x) => x + 1); }}
+    onClose={() => { clearDraft('goods-in', uid); onClose(); }} />;
+}
+
+function ReceiveGoodsForm({ pid, uid, draft, onRestart, onClose }: { pid?: string; uid?: string; draft: { at: number; v: GoodsDraft } | null; onRestart: () => void; onClose: () => void }) {
+  const dv = draft?.v, done = useRef(false);
   const products = useProducts(), suppliers = useSuppliers(), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction();
   // with no central store the goods go into a shop, chosen here; with one shop it is chosen already
   const noStore = useNoStore(), shops = useShops(), stock = useStock();
   const open = useMemo(() => (shops.data ?? []).filter((x) => x.active), [shops.data]);
-  const [shop, setShop] = useState('');
+  const [shop, setShop] = useState(dv?.shop ?? '');
   const sid = noStore ? (shop || (open.length === 1 ? open[0].id : '')) : '';
   const inShop = useMemo(() => new Map((stock.data ?? []).filter((r) => r.shop_id === sid).map((r) => [r.product_id, r.qty])), [stock.data, sid]);
-  const [sup, setSup] = useState(''), [ref, setRef] = useState(''), [note, setNote] = useState('');
-  const qty = useQtyLines({}, true), { pcsOf } = qty;
+  const [sup, setSup] = useState(dv?.sup ?? ''), [ref, setRef] = useState(dv?.ref ?? ''), [note, setNote] = useState(dv?.note ?? '');
+  const qty = useQtyLines(dv?.lines ?? {}, true), { pcsOf } = qty;
   // promo items: free goods from the supplier, added to the stock with the rest but not on the bill. "Add promo items"
   // switches the list to them (their own quantities); "Done" goes back to the goods on the bill.
-  const promoQty = useQtyLines({}, true), [promoMode, setPromoMode] = useState(false);
+  const promoQty = useQtyLines(dv?.promo ?? {}, true), [promoMode, setPromoMode] = useState(false);
   // the Admin, with "Enter the bill when goods are received" on: the bill window opens once the goods are in
   const { profile } = useAuth(), billNow = profile?.role === 'admin' && !!settings.data?.features?.bill_on_receive, [billFor, setBillFor] = useState<Grn | null>(null);
   const s = suppliers.data?.find((x) => x.id === sup), theirs = useMemo(() => new Set((s?.supplier_items ?? []).map((i) => i.product_id)), [s]);
@@ -75,7 +87,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   // with "Enter the bill when goods are received" on, the Admin types the supplier's unit price (USD, per carton or pc as
   // received) on each line: the amount is the price × the quantity, and the bill for the total is entered with the goods.
   // No prices typed: the bill window opens after the goods are in, as before. With the switch off: no prices here.
-  const isAdmin = billNow, costs = useCosts(isAdmin || (profile?.role === 'admin' && !!settings.data?.features?.price_on_receive)), [price, setPrice] = useState<Record<string, string>>({});
+  const isAdmin = billNow, costs = useCosts(isAdmin || (profile?.role === 'admin' && !!settings.data?.features?.price_on_receive)), [price, setPrice] = useState<Record<string, string>>(dv?.price ?? {});
   const costOf = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd) || 0])), [costs.data]);
   // how many units the unit price is for: cartons when every entry of the item is in cartons, else pcs
   const ctnLine = (p: Product) => qty.inCartons(p), nOf = (p: Product) => (ctnLine(p) ? pcsOf(p) / per(p) : pcsOf(p));
@@ -86,7 +98,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const pricedN = chosen.filter((p) => up(p) !== null).length, billTotal = Math.round(sum(chosen, (p) => amountOf(p) ?? 0) * 100) / 100;
   // with "Update selling prices when goods are received" on, the Admin may type a new selling price per pc on a line: it
   // becomes the item's price when the goods are saved (an empty box keeps the price it has)
-  const sellOn = profile?.role === 'admin' && !!settings.data?.features?.price_on_receive, [sell, setSell] = useState<Record<string, string>>({});
+  const sellOn = profile?.role === 'admin' && !!settings.data?.features?.price_on_receive, [sell, setSell] = useState<Record<string, string>>(dv?.sell ?? {});
   const newSell = (p: Product) => { const v = sell[p.id]; return v === undefined || v.trim() === '' ? null : Number(v); };
   const sellCols = sellOn ? [
     { th: 'New price per pc (USD)', td: (p: Product) => (p.is_bundle ? <span className="code">-</span> : <input id={'gsell-' + p.id} className={`input${sellBad(p) ? ' bad sellbad' : ''}`} type="number" min="0" step="0.01" inputMode="decimal" style={{ minHeight: 42, width: 110 }} value={sell[p.id] ?? ''}
@@ -123,6 +135,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     const r = await rpc<{ id: string; no: string }>('receive_goods', { p: { supplier_id: sup, ref, note, ...(noStore ? { shop_id: sid } : {}), lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p), ctn: ctnLine(p) })),
       ...(sellN ? { prices: chosen.filter((p) => !p.is_bundle && newSell(p) !== null).map((p) => ({ product_id: p.id, price: newSell(p) })) } : {}),
       ...(promoChosen.length ? { promo: promoChosen.map((p) => ({ product_id: p.id, qty: promoQty.pcsOf(p) })) } : {}) } });
+    done.current = true; clearDraft('goods-in', uid);                                    // saved: nothing to bring back
     const where = noStore ? open.find((x) => x.id === sid)?.name ?? 'the shop' : 'the store';
     // the prices typed: the supplier's bill for the total, entered now (its number: the supplier's, or the receipt's)
     if (pricedN) {
@@ -152,9 +165,17 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     addEventListener('keydown', k); return () => removeEventListener('keydown', k);
   }, [sellOn, newOpen, billFor, promoMode]);
   const added = (made: { id: string; qty: number }[]) => made.forEach((m) => qty.setLine({ id: m.id, per_carton: 1, is_bundle: false, by_weight: false } as Product, { n: String(m.qty), u: 'pcs' }));
+  // what is entered is kept on the device as it is typed (not once the goods are saved); nothing typed: nothing kept
+  useEffect(() => {
+    if (done.current) return;
+    const t = setTimeout(() => { if (done.current) return;
+      if (anyQty(qty.lines) || anyQty(promoQty.lines)) saveDraft<GoodsDraft>('goods-in', uid, { sup, ref, note, shop, lines: qty.lines, promo: promoQty.lines, price, sell }); else clearDraft('goods-in', uid); }, 300);
+    return () => clearTimeout(t);
+  }, [sup, ref, note, shop, qty.lines, promoQty.lines, price, sell, uid]);
   if (billFor) return <BillModal grn={billFor} onClose={onClose} />;
   return (<>
     <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy || sellBadN > 0 || ctnBad.length > 0} title={sellBadN ? 'A selling price in red is more than 10% above or below the cost' : ctnBad.length ? 'A carton quantity in red does not make whole pcs' : undefined} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{promoUnits ? ` + ${promoUnits} promo` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
+      {draft ? <Note i="refresh"><span id="gdraft">Brought back what was being entered at {new Date(draft.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, before the page was refreshed or the screen locked. <button className="linkbtn" onClick={onRestart}>Start again</button></span></Note> : null}
       <div className="frow"><div className="field"><label>Supplier</label><select id="gsup" className="input" value={sup} onChange={(e) => setSup(e.target.value)}><option value="">Choose the supplier</option>{(suppliers.data ?? []).filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         {suppliers.data && !suppliers.data.length ? <span className="hint">No suppliers yet. The Admin adds them under Accounts, Suppliers.</span> : null}</div>
         <div className="field"><label>Supplier's delivery note or invoice no. (optional)</label><input id="gref" className="input" maxLength={60} value={ref} onChange={(e) => setRef(e.target.value)} /></div>
@@ -351,7 +372,7 @@ export function GoodsIn() {
   const grns = useGrns(), suppliers = useSuppliers(), products = useProducts();
   const noStore = useNoStore(), shops = useShops();
   const shopName = (id?: string | null) => (id ? shops.data?.find((x) => x.id === id)?.name ?? '' : '');
-  const [recv, setRecv] = useState(false), [rts, setRts] = useState(false), [bill, setBill] = useState<Grn | null>(null), [f, setF] = useState<'all' | 'awaiting_bill'>('all');
+  const [recv, setRecv] = useState(() => hasDraft('goods-in', profile?.id)), [rts, setRts] = useState(false), [bill, setBill] = useState<Grn | null>(null), [f, setF] = useState<'all' | 'awaiting_bill'>('all');
   const [edit, setEdit] = useState<Grn | null>(null), [del, setDel] = useState<Grn | null>(null);
   // the Admin corrects or deletes any receipt; the warehouse only those still waiting for the bill
   const mayChange = (g: Grn) => g.status !== 'cancelled' && (isAdmin || g.status === 'awaiting_bill');

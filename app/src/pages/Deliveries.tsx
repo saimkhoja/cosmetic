@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { useCosts, useDeliveries, useProducts, useRanks, useRefresh, useSettings, useShops, useStock, useStockRequests } from '../data/queries';
@@ -10,6 +10,7 @@ import { downloadExcel } from '../lib/excel';
 import { deliveryNoteHTML, printHTML, stockCountHTML, stockReportHTML, stockValueHTML, type StockReportRow } from '../lib/print';
 import { Dual, Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
 import { QtyCell } from './Inventory';
+import { anyQty, clearDraft, hasDraft, loadDraft, saveDraft } from '../lib/draft';
 import { blankLine, entryBad, entryItem, entryPcs, per, q3, StockPicker, type Line } from '../components/StockPicker';
 import type { Delivery, Product, Shop } from '../lib/types';
 import { useNavigate } from 'react-router-dom';
@@ -55,8 +56,9 @@ function NoteModal({ d, shop, products, onClose }: { d: Delivery; shop: Shop; pr
 }
 
 export default function Deliveries() {
+  const uid = useAuth().profile?.id;
   const shops = useShops(), products = useProducts(), dels = useDeliveries(), settings = useSettings();
-  const [q, setQ] = useState(''), [open, setOpen] = useState<Delivery | 'new' | null>(null), [note, setNote] = useState<Delivery | null>(null), [cancel, setCancel] = useState<Delivery | null>(null);
+  const [q, setQ] = useState(''), [open, setOpen] = useState<Delivery | 'new' | null>(() => (hasDraft('delivery', uid) ? 'new' : null)), [note, setNote] = useState<Delivery | null>(null), [cancel, setCancel] = useState<Delivery | null>(null);
   const nav = useNavigate();
   const byId = useMemo(() => new Map((products.data ?? []).map((p) => [p.id, p])), [products.data]);
   const shopOf = (id: string) => shops.data?.find((s) => s.id === id);
@@ -134,15 +136,27 @@ function ReasonModal({ title, text, button, fn, id, done, onClose }: { title: st
   );
 }
 
-export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | null; pid?: string; sid?: string; onClose: () => void; onSent?: (d: Delivery) => void }) {
+/** A new delivery being entered, kept on the device until it is sent or the window is closed. */
+type DeliveryDraft = { sel: string[]; lines: Record<string, Line> };
+/** A new delivery (or a correction of one). What is entered in a new delivery survives a page refresh or the screen lock:
+ *  it comes back when the window opens again (the Deliveries page opens it by itself), until it is sent or the window is
+ *  closed. */
+export function DeliveryModal(props: { d: Delivery | null; pid?: string; sid?: string; onClose: () => void; onSent?: (d: Delivery) => void }) {
+  const uid = useAuth().profile?.id, [n, setN] = useState(0), [draft] = useState(() => (props.d ? null : loadDraft<DeliveryDraft>('delivery', uid)));
+  if (props.d) return <DeliveryForm {...props} draft={null} />;
+  return <DeliveryForm key={n} {...props} uid={uid} draft={n ? null : draft} onRestart={() => { clearDraft('delivery', uid); setN((x) => x + 1); }}
+    onClose={() => { clearDraft('delivery', uid); props.onClose(); }} />;
+}
+
+function DeliveryForm({ d, pid, sid, uid, draft, onRestart, onClose, onSent }: { d: Delivery | null; pid?: string; sid?: string; uid?: string; draft: { at: number; v: DeliveryDraft } | null; onRestart?: () => void; onClose: () => void; onSent?: (d: Delivery) => void }) {
   const shops = useShops(), products = useProducts(), stock = useStock(), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction(), dels = useDeliveries();
   const init = () => {
-    const l: Record<string, Line> = {};
+    const l: Record<string, Line> = { ...(draft?.v.lines ?? {}) };
     d?.delivery_items.forEach((it) => { const p = products.data?.find((x) => x.id === it.product_id); const k = p ? per(p) : 0; l[it.product_id] = k && it.qty % k === 0 ? { n: String(it.qty / k), u: 'ctn' } : { n: String(it.qty), u: 'pcs' }; });
     const p = pid && !l[pid] ? products.data?.find((x) => x.id === pid) : undefined; if (p) l[p.id] = blankLine(p);
     return l;
   };
-  const [sel, setSel] = useState<string[]>(d ? [d.shop_id] : sid ? [sid] : []);
+  const [sel, setSel] = useState<string[]>(d ? [d.shop_id] : draft?.v.sel.length ? draft.v.sel : sid ? [sid] : []);
   const [lines, setLines] = useState<Record<string, Line>>(init);
   const [reason, setReason] = useState('');
   // quantities with up to 3 decimals (kg, pcs by weight); cartons must make whole pcs
@@ -156,6 +170,13 @@ export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | 
   const units = q3(sum(chosen, pcsOf));
   const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
   const toggle = (s: string, on: boolean) => setSel(d ? [s] : on ? [...new Set([...sel, s])] : sel.filter((x) => x !== s));
+  // a new delivery is kept on the device as it is typed (not once sent); nothing typed: nothing kept
+  const done = useRef(false);
+  useEffect(() => {
+    if (d || done.current) return;
+    const t = setTimeout(() => { if (done.current) return; if (anyQty(lines)) saveDraft<DeliveryDraft>('delivery', uid, { sel, lines }); else clearDraft('delivery', uid); }, 300);
+    return () => clearTimeout(t);
+  }, [d, sel, lines, uid]);
   const save = () => a.run(async () => {
     if (!k) throw new Error('Pick at least one outlet');
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
@@ -169,6 +190,7 @@ export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | 
       onClose(); return;
     }
     const made = await rpc<{ id: string; no: string }[]>('create_deliveries', { p_shops: sel, p_lines: payload });
+    done.current = true; clearDraft('delivery', uid);                                   // sent: nothing to bring back
     await refresh('products', 'stock', 'deliveries', 'audit');
     toast(made.length === 1 ? `${made[0].no} sent. It is added to the shop stock when the shop admin receives it.` : `${made.length} deliveries sent: ${made.map((m) => m.no).join(', ')}. Each shop admin receives them.`);
     onClose();
@@ -176,6 +198,7 @@ export function DeliveryModal({ d, pid, sid, onClose, onSent }: { d: Delivery | 
   });
   return (
     <Modal title={d ? 'Edit delivery ' + d.no : 'New delivery to shops'} icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy || bad.length > 0} title={bad.length ? 'A carton quantity in red does not make whole pcs' : undefined} onClick={() => void save()}><Icon n="check" /> {d ? 'Save changes' : 'Send stock'}{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}` : ''}</button></>}>
+      {draft ? <Note i="refresh"><span id="ddraft">Brought back what was being entered at {new Date(draft.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, before the page was refreshed or the screen locked. <button className="linkbtn" onClick={onRestart}>Start again</button></span></Note> : null}
       <div className="field"><label>{d ? 'Deliver to (one outlet)' : 'Send to these outlets'}</label>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{(shops.data ?? []).filter((s) => s.active).map((s) => <label key={s.id} className="chip" style={{ cursor: 'pointer', padding: '8px 12px', fontSize: 14, ...(sel.includes(s.id) ? { background: 'var(--btn)', color: '#fff' } : {}) }}><input type={d ? 'radio' : 'checkbox'} name="dshop" checked={sel.includes(s.id)} onChange={(e) => toggle(s.id, e.target.checked)} /> {s.name}</label>)}</div>
         {d ? null : <span className="hint">Tick one or more outlets. Each ticked outlet gets the same quantities and its own delivery note.</span>}</div>
