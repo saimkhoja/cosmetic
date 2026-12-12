@@ -13,25 +13,28 @@ import { dt, fUSD, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
 import { barcodesOf } from '../lib/items';
-import { blankLine, entryItem, entryPcs, per, StockPicker, type Line } from '../components/StockPicker';
+import { blankLine, entryBad, entryItem, entryPcs, per, q3, StockPicker, type Line } from '../components/StockPicker';
 import { QtyCell } from './Inventory';
 import { BillModal, StatementView, usePayables } from './Accounts';
 import type { Grn, Product, ShopReturn, SupplierReturn } from '../lib/types';
 
 export { per, type Line };
-/** Quantity entry by carton or pcs, shared by goods in and returns. */
-export function useQtyLines(init: Record<string, Line> = {}) {
+/** Quantity entry by carton or pcs, shared by goods in and returns. With `dec` (goods in) a quantity can have decimals:
+ *  kg, pcs counted by weight, and cartons that make whole pcs (any other carton entry is `bad` and cannot be saved). */
+export function useQtyLines(init: Record<string, Line> = {}, dec = false) {
   const [lines, setLines] = useState<Record<string, Line>>(init);
   // an item can have more entries ("<id>" and "<id>#<n>", the picker's `repeat`): its quantity is all of them together
   const byItem = useMemo(() => { const m = new Map<string, Line[]>(); for (const [k, l] of Object.entries(lines)) { const id = entryItem(k); m.set(id, [...(m.get(id) ?? []), l]); } return m; }, [lines]);
-  const pcsOf = (p: Product) => (byItem.get(p.id) ?? []).reduce((s, l) => s + entryPcs(p, l), 0);
+  const pcsOf = (p: Product) => q3((byItem.get(p.id) ?? []).reduce((s, l) => s + entryPcs(p, l, dec), 0));
+  /** an entry of the item in cartons that is not whole pcs (goods in) */
+  const bad = (p: Product) => dec && (byItem.get(p.id) ?? []).some((l) => entryBad(p, l));
   /** every entry of the item with a quantity is in cartons (its unit price is then per carton) */
-  const inCartons = (p: Product) => { const ls = (byItem.get(p.id) ?? []).filter((l) => entryPcs(p, l) > 0); return per(p) > 1 && ls.length > 0 && ls.every((l) => l.u === 'ctn'); };
+  const inCartons = (p: Product) => { const ls = (byItem.get(p.id) ?? []).filter((l) => entryPcs(p, l, dec) > 0); return per(p) > 1 && ls.length > 0 && ls.every((l) => l.u === 'ctn'); };
   const setLine = (p: Product, patch: Partial<Line>, key = p.id) => setLines((x) => ({ ...x, [key]: { ...(x[key] ?? blankLine(p)), ...patch } }));
   const cell = (p: Product) => { const l = lines[p.id] ?? blankLine(p); return (
     <div style={{ display: 'flex', gap: 6 }}><input className="input" type="number" min="0" inputMode="numeric" placeholder="0" value={l.n} style={{ minHeight: 42, width: 84 }} onChange={(e) => setLine(p, { n: e.target.value })} aria-label={`Quantity ${p.name}`} />
       {per(p) ? <select className="input" style={{ minHeight: 42, width: 'auto', padding: '0 8px' }} value={l.u} onChange={(e) => setLine(p, { u: e.target.value as Line['u'] })}><option value="ctn">ctn</option><option value="pcs">pcs</option></select> : <span className="code" style={{ alignSelf: 'center' }}>{p.stock_unit}</span>}</div>); };
-  return { pcsOf, cell, setLine, lines, inCartons };
+  return { pcsOf, cell, setLine, lines, inCartons, bad, dec };
 }
 
 /** A new selling price per pc must be within this share of the cost per pc, above or below it (10%: a cost of $0.17
@@ -55,17 +58,19 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const sid = noStore ? (shop || (open.length === 1 ? open[0].id : '')) : '';
   const inShop = useMemo(() => new Map((stock.data ?? []).filter((r) => r.shop_id === sid).map((r) => [r.product_id, r.qty])), [stock.data, sid]);
   const [sup, setSup] = useState(''), [ref, setRef] = useState(''), [note, setNote] = useState('');
-  const qty = useQtyLines(), { pcsOf } = qty;
+  const qty = useQtyLines({}, true), { pcsOf } = qty;
   // promo items: free goods from the supplier, added to the stock with the rest but not on the bill. "Add promo items"
   // switches the list to them (their own quantities); "Done" goes back to the goods on the bill.
-  const promoQty = useQtyLines(), [promoMode, setPromoMode] = useState(false);
+  const promoQty = useQtyLines({}, true), [promoMode, setPromoMode] = useState(false);
   // the Admin, with "Enter the bill when goods are received" on: the bill window opens once the goods are in
   const { profile } = useAuth(), billNow = profile?.role === 'admin' && !!settings.data?.features?.bill_on_receive, [billFor, setBillFor] = useState<Grn | null>(null);
   const s = suppliers.data?.find((x) => x.id === sup), theirs = useMemo(() => new Set((s?.supplier_items ?? []).map((i) => i.product_id)), [s]);
   // the supplier's items first, then by name: the order stays put while quantities are typed (sorted once, not per key)
   const all = useMemo(() => (products.data ?? []).filter((p) => p.active).sort((x, y) => Number(theirs.has(y.id)) - Number(theirs.has(x.id)) || x.name.localeCompare(y.name)), [products.data, theirs]);
-  const chosen = all.filter((p) => pcsOf(p) > 0), units = sum(chosen, pcsOf);
-  const promoChosen = all.filter((p) => promoQty.pcsOf(p) > 0), promoUnits = sum(promoChosen, promoQty.pcsOf);
+  const chosen = all.filter((p) => pcsOf(p) > 0), units = q3(sum(chosen, pcsOf));
+  const promoChosen = all.filter((p) => promoQty.pcsOf(p) > 0), promoUnits = q3(sum(promoChosen, promoQty.pcsOf));
+  // cartons with decimals that are not whole pcs: in red, and the goods cannot be saved until they are
+  const ctnBad = all.filter((p) => qty.bad(p) || promoQty.bad(p));
   const promoTxt = promoUnits ? ` + ${promoUnits} promo units (not billed)` : '';
   // with "Enter the bill when goods are received" on, the Admin types the supplier's unit price (USD, per carton or pc as
   // received) on each line: the amount is the price × the quantity, and the bill for the total is entered with the goods.
@@ -111,6 +116,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
     if (pricedN && pricedN < chosen.length) throw new Error(`Enter the unit price of every item received (${chosen.length - pricedN} without a price or a cost price)`);
     if (pricedN && chosen.some((p) => (up(p) ?? 0) < 0 || isNaN(up(p) ?? 0))) throw new Error('A unit price cannot be negative');
     if (sellBadN) return;                                                                 // a red selling price: fixed first
+    if (ctnBad.length) throw new Error(`${ctnBad[0].name}: ${per(ctnBad[0])} pcs to the carton, so the cartons must make whole pcs. Enter pcs instead`);
     const bad = chosen.find((p) => !p.is_bundle && newSell(p) !== null && !((newSell(p) ?? 0) > 0));
     if (bad) throw new Error(`The new price of ${bad.name} must be a number above 0, or left empty`);
     if (pricedN && billTotal <= 0) throw new Error('The bill total is 0: enter the unit prices');
@@ -148,7 +154,7 @@ export function ReceiveGoodsModal({ pid, onClose }: { pid?: string; onClose: () 
   const added = (made: { id: string; qty: number }[]) => made.forEach((m) => qty.setLine({ id: m.id, per_carton: 1, is_bundle: false, by_weight: false } as Product, { n: String(m.qty), u: 'pcs' }));
   if (billFor) return <BillModal grn={billFor} onClose={onClose} />;
   return (<>
-    <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy || sellBadN > 0} title={sellBadN ? 'A selling price in red is more than 10% above or below the cost' : undefined} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{promoUnits ? ` + ${promoUnits} promo` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
+    <Modal title="Receive goods from a supplier" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy || sellBadN > 0 || ctnBad.length > 0} title={sellBadN ? 'A selling price in red is more than 10% above or below the cost' : ctnBad.length ? 'A carton quantity in red does not make whole pcs' : undefined} onClick={() => void save()}><Icon n="check" /> Add to {noStore ? 'shop' : 'store'} stock{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units` : ''}{promoUnits ? ` + ${promoUnits} promo` : ''}{pricedN ? ` + bill ${fUSD(billTotal)}` : ''}</button></>}>
       <div className="frow"><div className="field"><label>Supplier</label><select id="gsup" className="input" value={sup} onChange={(e) => setSup(e.target.value)}><option value="">Choose the supplier</option>{(suppliers.data ?? []).filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         {suppliers.data && !suppliers.data.length ? <span className="hint">No suppliers yet. The Admin adds them under Accounts, Suppliers.</span> : null}</div>
         <div className="field"><label>Supplier's delivery note or invoice no. (optional)</label><input id="gref" className="input" maxLength={60} value={ref} onChange={(e) => setRef(e.target.value)} /></div>
@@ -383,6 +389,9 @@ type GrnDetail = { grn: Grn; supplier: string; shop_name: string | null; items: 
   bill: { voucher: string; bill_no: string; bill_date: string; due_date: string | null; currency: 'USD' | 'FC'; rate: number; amount: number; vat: number } | null;
   locked: string | null; claims: number };
 
+/** A quantity typed on a receipt: up to 3 decimals (kg, pcs by weight), 0 when empty. */
+const decQty = (t = '') => Math.max(0, q3(parseFloat(t.replace(',', '.'))) || 0);
+
 /** Correcting a receipt: quantities (0 takes an item off), items added, reference and note; once billed, the bill too.
  *  The stock and both vouchers follow, in place. The promo items (free, not on the bill) can be added, changed or taken
  *  off too, even when the rest is locked (a paid bill): they go where the receipt's goods went, the store or its shop. */
@@ -400,7 +409,7 @@ function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
   }); }, [g.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const byId = new Map((products.data ?? []).map((p) => [p.id, p]));
   const ids = Object.keys(lines), billed = g.status === 'billed', blocked = d?.locked ?? (billed && d && d.claims > 0 ? 'The bill has a claim for goods billed but not received. Cancel the claim under Returns to supplier first.' : null);
-  const pids = Object.keys(promo), pq = (id: string) => Math.max(0, parseInt(promo[id]) || 0);
+  const pids = Object.keys(promo), pq = (id: string) => decQty(promo[id]);
   const promoChanged = !!d && (pids.some((id) => pq(id) !== (d.promo?.find((i) => i.product_id === id)?.qty ?? 0)) || (d.promo ?? []).some((i) => !(i.product_id in promo)));
   const where = d?.shop_name ? d.shop_name : 'the central store';
   const save = () => a.run(async () => {
@@ -410,7 +419,7 @@ function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
       await rpc('edit_grn_promo', { p: { id: g.id, promo: pl } });
       await refresh('grns', 'products', 'stock', 'audit'); toast(`${g.no}: promo items saved in ${where}`); onClose(); return;
     }
-    const l = ids.map((id) => ({ product_id: id, qty: Math.max(0, parseInt(lines[id]) || 0) }));
+    const l = ids.map((id) => ({ product_id: id, qty: decQty(lines[id]) }));
     if (!l.some((x) => x.qty > 0)) throw new Error('A receipt needs at least one item. To take it all back, delete it');
     await rpc('edit_grn_promo', { p: { id: g.id, ref, note, lines: l, promo: pl, ...(billed && b ? { bill: { bill_no: b.bill_no, bill_date: b.bill_date, due_date: b.due_date || null, currency: b.currency,
       rate: Number(b.rate) || null, amount: Number(b.amount), vat: Number(b.vat) || 0 } } : {}) } });
@@ -423,7 +432,7 @@ function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
         <div className="tw"><table className="t" id="grnlines"><thead><tr><th>Item</th><th className="r">Received</th><th style={{ width: 140 }}>Now</th></tr></thead><tbody>
           {ids.map((id) => { const p = byId.get(id), was = d.items.find((i) => i.product_id === id); return <tr key={id}><td><b>{p?.name ?? was?.name}</b><div className="code">{p?.stock_unit ?? was?.unit}</div></td>
             <td className="r">{was ? was.qty : <span className="chip">added</span>}</td>
-            <td><input className="input" type="number" min="0" step="1" inputMode="numeric" value={lines[id]} disabled={!!blocked} onChange={(e) => setLines({ ...lines, [id]: e.target.value })} aria-label={`Quantity of ${p?.name ?? ''}`} /></td></tr>; })}
+            <td><input className="input" type="number" min="0" step="any" inputMode="decimal" value={lines[id]} disabled={!!blocked} onChange={(e) => setLines({ ...lines, [id]: e.target.value })} aria-label={`Quantity of ${p?.name ?? ''}`} /></td></tr>; })}
         </tbody></table></div>
         <div className="frow" style={{ marginTop: 8 }}><div className="field"><label htmlFor="grnadd">Add an item</label><select id="grnadd" className="input" value={add} disabled={!!blocked} onChange={(e) => { const v = e.target.value; setAdd(''); if (v && !(v in lines)) setLines({ ...lines, [v]: '1' }); }}>
           <option value="">Choose an item</option>{(products.data ?? []).filter((p) => p.active && !(p.id in lines)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
@@ -434,7 +443,7 @@ function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
           {pids.length ? <div className="tw"><table className="t" id="grnpromolines"><thead><tr><th>Item</th><th className="r">Received</th><th style={{ width: 140 }}>Now</th></tr></thead><tbody>
             {pids.map((id) => { const p = byId.get(id), was = d.promo?.find((i) => i.product_id === id); return <tr key={id}><td><b>{p?.name ?? was?.name}</b><div className="code">{p?.stock_unit ?? was?.unit}</div></td>
               <td className="r">{was ? was.qty : <span className="chip">added</span>}</td>
-              <td><input className="input" type="number" min="0" step="1" inputMode="numeric" value={promo[id]} onChange={(e) => setPromo({ ...promo, [id]: e.target.value })} aria-label={`Promo quantity of ${p?.name ?? ''}`} /></td></tr>; })}
+              <td><input className="input" type="number" min="0" step="any" inputMode="decimal" value={promo[id]} onChange={(e) => setPromo({ ...promo, [id]: e.target.value })} aria-label={`Promo quantity of ${p?.name ?? ''}`} /></td></tr>; })}
           </tbody></table></div> : null}
           <div className="field" style={{ marginTop: 8 }}><label htmlFor="grnaddpromo">Add a promo item</label><select id="grnaddpromo" className="input" value={addPromo} onChange={(e) => { const v = e.target.value; setAddPromo(''); if (v && !(v in promo)) setPromo({ ...promo, [v]: '1' }); }}>
             <option value="">Choose an item</option>{(products.data ?? []).filter((p) => p.active && !(p.id in promo)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div></div>

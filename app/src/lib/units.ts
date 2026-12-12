@@ -41,7 +41,7 @@ export function unitNote(p: Product, u: Unit) {
 export function ctnTxt(p: Pick<Product, 'is_bundle' | 'per_carton'> & { by_weight?: boolean }, q: number) {
   const per = p.per_carton || 0, a = Math.abs(q || 0);
   if (p.is_bundle || p.by_weight || per < 2 || a < per) return '';
-  const c = Math.floor(a / per), r = a % per;
+  const c = Math.floor(a / per), r = Math.round((a % per) * 1000) / 1000;
   return `${q < 0 ? '-' : ''}${c} ctn${r ? ` + ${r} pcs` : ''}`;
 }
 
