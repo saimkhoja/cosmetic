@@ -8,6 +8,7 @@ import { useAction } from '../components/ui';
 import { QuickSalesLogo } from '../components/Brand';
 import { FEATURES } from '../components/Features';
 import { checkForUpdate } from '../lib/appupdate';
+import { lockLabel } from '../lib/format';
 
 const pwProblem = (p: string) => (p.length < 10 ? 'Password needs at least 10 characters' : !/[A-Za-z]/.test(p) || !/\d/.test(p) ? 'Password needs letters and numbers' : null);
 
@@ -125,13 +126,13 @@ export function ChangePassword() {
 }
 
 export function Lock() {
-  const { profile, unlock, signOut } = useAuth();
+  const { profile, unlock, signOut, lockMinutes } = useAuth();
   const [p, setP] = useState('');
   const a = useAction();
   return (
     <div className="lockwrap"><form className="card" onSubmit={(e) => { e.preventDefault(); void a.run(async () => { await unlock(p); setP(''); }); }}>
       <h3><Icon n="lock" /> Screen locked</h3>
-      <p>Locked after 1 hour without activity. {profile?.name}, enter your password to continue.</p>
+      <p>Locked after {lockLabel(lockMinutes)} without activity. {profile?.name}, enter your password to continue.</p>
       <div className="field"><label>Password</label><input className="input" type="password" autoComplete="current-password" value={p} onChange={(e) => setP(e.target.value)} autoFocus /></div>
       <div className="lerr">{a.err}</div>
       <button className="btn primary xl" disabled={a.busy}><Icon n="unlock" /> Unlock</button>

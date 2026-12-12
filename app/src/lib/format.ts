@@ -20,3 +20,9 @@ export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
 export const sum = <T,>(a: T[], f: (x: T) => number) => a.reduce((s, x) => s + f(x), 0);
 /** The internal rate (suppliers, expenses, vouchers); an installation without it uses the sales rate. */
 export const bookRate = (s?: { rate?: number; book_rate?: number } | null) => Number(s?.book_rate || s?.rate || 1);
+
+/** the screen lock time as words: 60 → "1 hour", 120 → "2 hours", 30 → "30 minutes", 0 → "never" */
+export function lockLabel(m: number) {
+  if (!m) return 'never';
+  return m % 60 === 0 ? (m === 60 ? '1 hour' : `${m / 60} hours`) : `${m} minutes`;
+}

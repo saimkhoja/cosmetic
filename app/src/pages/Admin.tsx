@@ -4,7 +4,7 @@ import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
 import { useAudit, useCosts, useLedgers, usePasscodes, useProducts, useRefresh, useReport, useSettings, useShops, useStock, useUpkeep, useUsers } from '../data/queries';
 import { invoke, rpc } from '../lib/supabase';
-import { bookRate, dt, fCDF, fUSD, sum, today } from '../lib/format';
+import { bookRate, dt, fCDF, fUSD, lockLabel, sum, today } from '../lib/format';
 import { UPCATS } from '../lib/items';
 import { Dual, Dual2, Empty, Head, HList, Kpi, Modal, Note, Tile, useAction, useToast } from '../components/ui';
 import { R } from '../components/Layout';
@@ -278,7 +278,10 @@ const OPTION_GROUPS: { id: string; title: string; sub: string; icon: string; key
   { id: 'printing', title: 'Printing', sub: 'Invoice copies', icon: 'printer', keys: ['one_copy'] },
   { id: 'stock', title: 'Stock', sub: 'Where goods arrive, bills', icon: 'warehouse', keys: ['no_warehouse', 'bill_on_receive', 'price_on_receive'],
     note: 'Turn this on only if the business has no central store. What is already in the store stays there; Shop stock and the stock count sheet still show it.' },
+  { id: 'security', title: 'Screen lock', sub: 'Lock the screen when nobody uses it', icon: 'lock', keys: ['lock_minutes'] },
 ];
+/** the screen lock times to choose from (minutes; 0 = never). The database accepts only these. */
+const LOCK_TIMES = [15, 30, 60, 120, 240, 0];
 
 export function SettingsPage() {
   const settings = useSettings(), shops = useShops(), refresh = useRefresh(), toast = useToast(), a = useAction(), b = useAction();
@@ -286,7 +289,7 @@ export function SettingsPage() {
   const [f, setF] = useState<Record<string, string> | null>(null);
   // which option groups are open: all closed at first, so the page is short
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const v = f ?? (s ? { rate: String(s.rate), book_rate: String(bookRate(s)), vat: String(s.vat), customer_optional: s.features?.customer_optional ? '1' : '', barcode: s.features?.barcode ? '1' : '', till_sells: s.features?.till_sells ? '1' : '', till_passcode: s.features?.till_passcode ? '1' : '', till_passcode_disc: s.features?.till_passcode_disc ? '1' : '', cash_change: s.features?.cash_change ? '1' : '', usd_pay: s.features?.usd_pay ? '1' : '', one_copy: s.features?.one_copy ? '1' : '', no_warehouse: s.features?.no_warehouse ? '1' : '', vendeurs: s.features?.vendeurs ? '1' : '', money_exchange: s.features?.money_exchange ? '1' : '', stock_only: s.features?.stock_only ? '1' : '', bill_on_receive: s.features?.bill_on_receive ? '1' : '', price_on_receive: s.features?.price_on_receive ? '1' : '', credit_edit: s.features?.credit_edit ? '1' : '', cash_promo: s.features?.cash_promo ? '1' : '', fx_buy_rate: String(s.fx_buy_rate || bookRate(s)), fx_sell_rate: String(s.fx_sell_rate || bookRate(s)), ...Object.fromEntries(['name', 'phone', 'address', 'email', 'rccm', 'idnat', 'nif', 'footer'].map((k) => [k, String((s.company as Record<string, string>)[k] ?? '')])) } : null);
+  const v = f ?? (s ? { rate: String(s.rate), book_rate: String(bookRate(s)), vat: String(s.vat), customer_optional: s.features?.customer_optional ? '1' : '', barcode: s.features?.barcode ? '1' : '', till_sells: s.features?.till_sells ? '1' : '', till_passcode: s.features?.till_passcode ? '1' : '', till_passcode_disc: s.features?.till_passcode_disc ? '1' : '', cash_change: s.features?.cash_change ? '1' : '', usd_pay: s.features?.usd_pay ? '1' : '', one_copy: s.features?.one_copy ? '1' : '', no_warehouse: s.features?.no_warehouse ? '1' : '', vendeurs: s.features?.vendeurs ? '1' : '', money_exchange: s.features?.money_exchange ? '1' : '', stock_only: s.features?.stock_only ? '1' : '', bill_on_receive: s.features?.bill_on_receive ? '1' : '', price_on_receive: s.features?.price_on_receive ? '1' : '', credit_edit: s.features?.credit_edit ? '1' : '', cash_promo: s.features?.cash_promo ? '1' : '', fx_buy_rate: String(s.fx_buy_rate || bookRate(s)), fx_sell_rate: String(s.fx_sell_rate || bookRate(s)), lock_minutes: String(s.lock_minutes ?? 60), ...Object.fromEntries(['name', 'phone', 'address', 'email', 'rccm', 'idnat', 'nif', 'footer'].map((k) => [k, String((s.company as Record<string, string>)[k] ?? '')])) } : null);
   const [shop, setShop] = useState({ name: '', code: '', address: '' });
   const [edit, setEdit] = useState<Shop | null>(null);
   if (!v) return <Empty i="refresh" t="Loading" tall />;
@@ -299,8 +302,14 @@ export function SettingsPage() {
     <div className="seg" role="radiogroup" style={{ flexWrap: 'wrap' }}>{([['off', 'Off'], ['disc', 'Discounts only'], ['all', 'Discounts and taking items off']] as const).map(([m, l]) =>
       <button key={m} type="button" role="radio" aria-checked={tmode === m} id={'s-tpass-' + m} className={tmode === m ? 'on' : ''} onClick={() => setF({ ...v, till_passcode: m === 'off' ? '' : '1', till_passcode_disc: m === 'disc' ? '1' : '' })}>{l}</button>)}</div>
     <div className="hint" style={{ marginTop: 6 }}>{tmode === 'off' ? 'Till operators give discounts and take items off freely.' : tmode === 'disc' ? 'A discount needs the Till passcode. Removing an item, lowering a quantity, clearing a sale or deleting a parked sale are free.' : 'A discount, removing an item, lowering a quantity, clearing a sale or deleting a parked sale need the Till passcode.'}</div></div>;
+  // the screen lock: after how long without activity a signed-in screen locks, or never
+  const lm = Number(v.lock_minutes);
+  const lockSel = () => <div id="s-lock" style={{ margin: '4px 0 12px' }}><div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>Lock the screen after this long without activity. Whoever was signed in unlocks it with their own password (or signs out)</div>
+    <div className="seg" role="radiogroup" style={{ flexWrap: 'wrap' }}>{LOCK_TIMES.map((m) =>
+      <button key={m} type="button" role="radio" aria-checked={lm === m} id={'s-lock-' + m} className={lm === m ? 'on' : ''} onClick={() => setF({ ...v, lock_minutes: String(m) })}>{m ? lockLabel(m) : 'Never'}</button>)}</div>
+    <div className="hint" style={{ marginTop: 6 }}>{lm ? `Every till and computer locks after ${lockLabel(lm)} without a click, key or touch.` : 'The screen never locks: anyone at an unattended till or computer can use the login that is signed in there. Sign out when leaving.'} A till or computer that is already open takes the change when the app is reloaded or opened again.</div></div>;
   const save = () => a.run(async () => {
-    await rpc('save_settings', { p: { rate: Number(v.rate), book_rate: Number(v.book_rate), vat: Number(v.vat), features: { customer_optional: !!v.customer_optional, barcode: !!v.barcode, till_sells: !!v.till_sells, till_passcode: !!v.till_passcode, till_passcode_disc: !!v.till_passcode && !!v.till_passcode_disc, cash_change: !!v.cash_change, usd_pay: !!v.usd_pay, one_copy: !!v.one_copy, no_warehouse: !!v.no_warehouse, vendeurs: !!v.vendeurs, money_exchange: !!v.money_exchange, cash_promo: !!v.cash_promo, stock_only: !!v.stock_only, bill_on_receive: !!v.bill_on_receive, price_on_receive: !!v.price_on_receive, credit_edit: !!v.credit_edit }, fx_buy_rate: Number(v.fx_buy_rate) || null, fx_sell_rate: Number(v.fx_sell_rate) || null, company: { name: v.name, phone: v.phone, address: v.address, email: v.email, rccm: v.rccm, idnat: v.idnat, nif: v.nif, footer: v.footer } } });
+    await rpc('save_settings', { p: { rate: Number(v.rate), book_rate: Number(v.book_rate), vat: Number(v.vat), features: { customer_optional: !!v.customer_optional, barcode: !!v.barcode, till_sells: !!v.till_sells, till_passcode: !!v.till_passcode, till_passcode_disc: !!v.till_passcode && !!v.till_passcode_disc, cash_change: !!v.cash_change, usd_pay: !!v.usd_pay, one_copy: !!v.one_copy, no_warehouse: !!v.no_warehouse, vendeurs: !!v.vendeurs, money_exchange: !!v.money_exchange, cash_promo: !!v.cash_promo, stock_only: !!v.stock_only, bill_on_receive: !!v.bill_on_receive, price_on_receive: !!v.price_on_receive, credit_edit: !!v.credit_edit }, fx_buy_rate: Number(v.fx_buy_rate) || null, fx_sell_rate: Number(v.fx_sell_rate) || null, lock_minutes: Number(v.lock_minutes), company: { name: v.name, phone: v.phone, address: v.address, email: v.email, rccm: v.rccm, idnat: v.idnat, nif: v.nif, footer: v.footer } } });
     await refresh('settings', 'audit'); setF(null); toast('Settings saved');
   });
   const addShop = () => b.run(async () => { await rpc('save_shop', { p: shop }); await refresh('shops', 'stock', 'audit'); setShop({ name: '', code: '', address: '' }); toast('Shop added'); });
@@ -318,10 +327,10 @@ export function SettingsPage() {
       {edit ? <ShopEdit shop={edit} onClose={() => setEdit(null)} /> : null}
       <div className="card" id="tillopts"><h3><Icon n="cart" /> Options</h3>
         {/* the switches in groups that open and close; each group shows how many of its switches are on */}
-        {OPTION_GROUPS.map((g) => { const on = g.keys.filter((k) => !!v[k]).length; return (
+        {OPTION_GROUPS.map((g) => { const on = g.keys.filter((k) => (k === 'lock_minutes' ? v[k] !== '0' : !!v[k])).length; return (
           <details key={g.id} className="optgroup" id={'og-' + g.id} open={!!openGroups[g.id]} onToggle={(e) => { const o = (e.currentTarget as HTMLDetailsElement).open; setOpenGroups((x) => ({ ...x, [g.id]: o })); }}>
-            <summary><Icon n={g.icon} /><span className="ogt">{g.title}<small>{g.sub}</small></span><span className={`chip ${on ? 'ok' : ''}`}>{on} of {g.keys.length} on</span></summary>
-            <div className="ogb">{g.keys.map((k) => <div key={k}>{k === 'till_passcode' ? tpass() : sw(k, SWITCHES[k])}{k === 'money_exchange' && v.money_exchange ? <div className="frow" id="fxrates" style={{ margin: '6px 0 4px 34px' }}>
+            <summary><Icon n={g.icon} /><span className="ogt">{g.title}<small>{g.sub}</small></span><span className={`chip ${on ? 'ok' : ''}`}>{g.id === 'security' ? (lm ? lockLabel(lm) : 'Never') : `${on} of ${g.keys.length} on`}</span></summary>
+            <div className="ogb">{g.keys.map((k) => <div key={k}>{k === 'till_passcode' ? tpass() : k === 'lock_minutes' ? lockSel() : sw(k, SWITCHES[k])}{k === 'money_exchange' && v.money_exchange ? <div className="frow" id="fxrates" style={{ margin: '6px 0 4px 34px' }}>
               <div className="field"><label htmlFor="s-fxbuy">Buying rate: the shop pays, for 1 USD</label><input id="s-fxbuy" type="number" min="1" className="input" value={v.fx_buy_rate} onChange={set('fx_buy_rate')} /><span className="hint">Customer gives dollars, gets Francs</span></div>
               <div className="field"><label htmlFor="s-fxsell">Selling rate: the shop asks, for 1 USD</label><input id="s-fxsell" type="number" min="1" className="input" value={v.fx_sell_rate} onChange={set('fx_sell_rate')} /><span className="hint">Customer gives Francs, gets dollars. Not below the buying rate</span></div></div> : null}</div>)}{g.note ? <Note>{g.note}</Note> : null}</div>
           </details>); })}
