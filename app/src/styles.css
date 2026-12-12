@@ -134,7 +134,8 @@ main.posmain{padding:14px;max-width:none}
 .choice span{font-size:12.5px;color:var(--muted)}
 .choice:hover{border-color:var(--blue)}
 .choice.on{border-color:var(--blue);background:var(--blue-l);box-shadow:0 0 0 1.5px var(--blue)}
-@media(max-width:560px){.choices{grid-template-columns:1fr}.choice{min-height:0}}
+.choices.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:560px){.choices,.choices.four{grid-template-columns:1fr}.choice{min-height:0}}
 .frow.three{grid-template-columns:1fr 1fr 1fr}
 @media(max-width:560px){.frow,.frow.three{grid-template-columns:1fr}}
 .search{display:flex;align-items:center;gap:8px;background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:0 13px;min-height:48px;flex:1;max-width:440px;color:var(--muted)}
