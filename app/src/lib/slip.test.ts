@@ -41,10 +41,10 @@ describe('sales report of a period', () => {
   const c = { name: 'Co', address: '', rccm: '', idnat: '', nif: '' } as Company;
   it('lists cash and credit sales together, with the totals at the end', () => {
     const t = text(reportHTML(r, c, 'Gombe', 'admin', () => '', false, 16));
-    expect(t).toMatch(/C1 .* ESTHER Ann Credit 28 000 CDF \$10\.00/);
+    expect(t).toMatch(/C1 .* ESTHER Ann Credit 28,000 CDF \$10\.00/);
     expect(t).toContain('Cash');
-    expect(t).toContain('TOTAL 85 000 CDF $30.00');
+    expect(t).toContain('TOTAL 85,000 CDF $30.00');
     expect(t.indexOf('Totals')).toBeGreaterThan(t.indexOf('Invoices'));
-    expect(t).toMatch(/Cash sales 2 57 000 CDF \$20\.00 Credit sales to vendeurs 1 28 000 CDF \$10\.00 TOTAL SALES \(cash and credit\) 3 85 000 CDF \$30\.00/);
+    expect(t).toMatch(/Cash sales 2 57,000 CDF \$20\.00 Credit sales to vendeurs 1 28,000 CDF \$10\.00 TOTAL SALES \(cash and credit\) 3 85,000 CDF \$30\.00/);
   });
 });

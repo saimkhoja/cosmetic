@@ -855,7 +855,7 @@ select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and p
 select public.reject_order(t.get('ord7')::uuid, 'Customer left');
 select t.ok(not exists (select 1 from invoices where no = t.get('tno3')), 'a rejected order makes no invoice');
 reset role;
-select t.ok(exists (select 1 from audit_log where action like 'Invoice ' || t.get('tno2') || '%changed from 9 200 CDF%'), 'the activity log shows the change at approval');
+select t.ok(exists (select 1 from audit_log where action like 'Invoice ' || t.get('tno2') || '%changed from 9,200 CDF%'), 'the activity log shows the change at approval');
 select t.ok(exists (select 1 from audit_log where action like '%invoice ' || t.get('tno3') || ' printed at the till voided%'), 'rejecting voids the invoice printed at the till');
 
 -- ===== a discount as an amount (its percentage follows from the total) or as a percentage with decimals =====
@@ -1634,7 +1634,7 @@ select public.save_vendeur(jsonb_build_object('id', t.get('vob'), 'name', 'Old d
 select t.put('vobst', public.vendeur_statement(t.get('vob')::uuid, current_date - 1, current_date)::text);
 reset role;
 select t.ok((select opening_value_usd = 120 and opening_rate = 2700 from vendeurs where id = t.get('vob')::uuid)
-  and exists (select 1 from jsonb_array_elements(t.get('vobst')::jsonb->'lines') l where l->>'what' = 'Opening balance, $100.00 + 54 000 CDF at 2700' and (l->>'dr')::numeric = 120),
+  and exists (select 1 from jsonb_array_elements(t.get('vobst')::jsonb->'lines') l where l->>'what' = 'Opening balance, $100.00 + 54,000 CDF at 2700' and (l->>'dr')::numeric = 120),
   'or at a taux typed; the statement shows how the opening was made up');
 select t.ok((select abs(app.opening_base(a) - 120) < 0.005 from accounts a join vendeurs v on v.account_id = a.id where v.id = t.get('vob')::uuid),
   'in the books the opening is worth the same dollars');
@@ -1771,8 +1771,8 @@ select t.put('vu2', public.vendeur_pay(jsonb_build_object('vendeur_id', t.get('v
 select t.ok((t.get('vu2')::jsonb->>'amount')::numeric = 4.65 and (t.get('vu2')::jsonb->>'change_cdf')::bigint = 43700
   and (t.get('vu2')::jsonb->>'usd_rate')::numeric = 2850 and (t.vstate('Dollar payer')->>'balance')::numeric = 0,
   'dollars worth more than is owed get the rest back in Francs at the internal rate, rounded down to 50 FC ($15.35 at 2 850); a taux typed is not used');
-select t.ok(t.logged('Payment ' || (t.get('vu2')::jsonb->>'no') || ' from vendeur Dollar payer: $4.65 ($20.00, 43 700 CDF given back)%'), 'the log says what was paid and given back');
-select t.ok(exists (select 1 from jsonb_array_elements(public.vendeur_statement(t.get('v_usd')::uuid, current_date, current_date)->'lines') l where l->>'what' = 'Payment, $20.00, 43 700 CDF given back, agreed taux'),
+select t.ok(t.logged('Payment ' || (t.get('vu2')::jsonb->>'no') || ' from vendeur Dollar payer: $4.65 ($20.00, 43,700 CDF given back)%'), 'the log says what was paid and given back');
+select t.ok(exists (select 1 from jsonb_array_elements(public.vendeur_statement(t.get('v_usd')::uuid, current_date, current_date)->'lines') l where l->>'what' = 'Payment, $20.00, 43,700 CDF given back, agreed taux'),
   'the statement says how the payment was made');
 reset role;
 select t.ok((select sum(l.amount) from voucher_lines l join vouchers v on v.id = l.voucher_id join accounts a on a.id = l.account_id

@@ -27,7 +27,7 @@ describe('vendeur payments off a USD debt', () => {
   });
   it('Francs only: up to 49 FC over is the rounding to 50, more is too much', () => {
     expect(vendeurPayment(4.65, '', 13300, 2850, 2850)).toMatchObject({ amount: 4.65, after: 0, err: '' }); // 4.65 x 2 850 = 13 252.5
-    expect(vendeurPayment(4.65, '', 13350, 2850, 2850).err).toBe('Owes only $4.65 (13 300 CDF at 2850)');
+    expect(vendeurPayment(4.65, '', 13350, 2850, 2850).err).toBe('Owes only $4.65 (13,300 CDF at 2850)');
   });
   it('catches a taux typed wrong and dollars that are not needed', () => {
     expect(vendeurPayment(10, '', 5000, 280, 2850).err).toMatch(/Check the exchange rate/);
