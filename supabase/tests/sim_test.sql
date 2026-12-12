@@ -2080,7 +2080,8 @@ reset role;
 select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('cgel')::uuid) = t.get('dr_g0')::int - 10, 'returned goods leave the shop at once, waiting for the Admin');
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
-select t.fails(format($$select public.decide_return('{"id":"%s","outcome":"store"}')$$, t.get('dr_s')), 'Choose where the goods go', 'the Admin must choose where the goods go');
+select t.fails(format($$select public.decide_return('{"id":"%s","outcome":"elsewhere"}')$$, t.get('dr_s')), 'Choose where the goods go', 'the Admin must choose where the goods go');
+select t.fails(format($$select public.decide_return('{"id":"%s","outcome":"store"}')$$, t.get('dr_s')), 'There is no central store', 'no central store: the goods cannot go into one');
 select t.fails(format($$select public.decide_return('{"id":"%s","outcome":"supplier"}')$$, t.get('dr_s')), 'Choose the supplier', 'back to the supplier needs the supplier');
 select t.fails(format($$select public.decide_return('{"id":"%s","outcome":"shop","shop_id":"%s"}')$$, t.get('dr_t'), t.get('gom')), 'choose another shop', 'goods cannot go back to the shop they came from this way');
 select t.fails(format($$select public.decide_return('{"id":"%s","outcome":"supplier","supplier_id":"%s","lines":[{"product_id":"%s","qty":5}]}')$$, t.get('dr_s'), t.get('sup'), t.get('cgel')),
@@ -2131,6 +2132,25 @@ select t.ok((select l.amount from voucher_lines l join vouchers v on v.id = l.vo
 select t.ok(t.transit_of(string_to_array(t.get('dr_refs'), ',')) = 0, 'and nothing stays in transit');
 select t.ok(t.unbalanced() = 0, 'cancelling keeps the books balanced');
 update settings set features = features - 'no_warehouse' where id = 1;
+
+-- ===== with a central store: the Admin decides too, into the store being one of the choices =====
+select t.put('ds_wh0', (select wh_qty::text from products where id = t.get('cgel')::uuid));
+select t.put('ds_l0', (select qty::text from shop_stock where shop_id = t.get('lim')::uuid and product_id = t.get('cgel')::uuid));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('ds_a', public.create_return(jsonb_build_object('reason', 'Not selling here', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'qty', 2))))->>'id');
+select t.put('ds_b', public.create_return(jsonb_build_object('reason', 'Better in Limete', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'qty', 1))))->>'id');
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('ds_r', public.decide_return(jsonb_build_object('id', t.get('ds_a'), 'outcome', 'store'))::text);
+select public.decide_return(jsonb_build_object('id', t.get('ds_b'), 'outcome', 'shop', 'shop_id', t.get('lim')));
+reset role;
+select t.ok((t.get('ds_r')::jsonb->>'received')::int = 2 and (select outcome from shop_returns where id = t.get('ds_a')::uuid) = 'store', 'the Admin sends a return into the central store');
+select t.ok((select wh_qty from products where id = t.get('cgel')::uuid) = t.get('ds_wh0')::numeric + 2, 'the central store stock goes up');
+select t.ok((select l.amount from voucher_lines l join vouchers v on v.id = l.voucher_id where v.source_type = 'return_in' and v.source_id = t.get('ds_a')::uuid
+  and l.account_id = t.acc('INV_STORE') and l.side = 'Dr') = round(2 * t.get('dr_cost')::numeric, 2), 'booked into the store stock at cost');
+select t.ok((select qty from shop_stock where shop_id = t.get('lim')::uuid and product_id = t.get('cgel')::uuid) = t.get('ds_l0')::numeric + 1, 'with a central store a return can also go to another shop');
+select t.ok(t.transit_of(array[(select no from shop_returns where id = t.get('ds_a')::uuid), (select no from shop_returns where id = t.get('ds_b')::uuid)]) = 0, 'nothing stays in transit');
+select t.ok(t.unbalanced() = 0, 'the books stay balanced');
 
 -- ===== no central store: the Shop Admin is told what stock came into the shop =====
 select t.put('arr0', (select count(*)::text from stock_arrivals));

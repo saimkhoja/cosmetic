@@ -1,4 +1,4 @@
--- QuickSales: which database updates (migrations 10 to 82) this installation has.
+-- QuickSales: which database updates (migrations 10 to 83) this installation has.
 -- Paste it into the Supabase SQL Editor and click Run. It only reads; it changes nothing.
 -- Each "MISSING" file must be run, in order. A migration re-creates functions from the newest version it knows, so
 -- after running a missing older file, run every later file again too (they are safe to run twice). For example,
@@ -76,5 +76,6 @@ select step, case when ok then 'done' else 'MISSING: run this file' end as statu
   (79, '20270101000001_till_passcode_disc.sql',  exists (select 1 from pg_proc where proname = 'save_settings' and pg_get_functiondef(oid) like '%till_passcode_disc%')),
   (80, '20270102000001_screen_lock.sql',        exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'settings' and column_name = 'lock_minutes')),
   (81, '20270103000001_decimal_goods_in.sql',    exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'qlines')),
-  (82, '20270104000001_decimal_deliveries.sql',  exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'delivery_items' and column_name = 'received_qty' and data_type = 'numeric'))
+  (82, '20270104000001_decimal_deliveries.sql',  exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'delivery_items' and column_name = 'received_qty' and data_type = 'numeric')),
+  (83, '20270105000001_return_to_store.sql',     exists (select 1 from pg_proc where proname = 'decide_return' and pg_get_functiondef(oid) like '%There is no central store%'))
 ) as m(n, step, ok) order by n;
