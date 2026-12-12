@@ -126,7 +126,7 @@ export function BillModal({ grn, onClose }: { grn?: Grn; onClose: () => void }) 
   const uname = (i: GI, n: number) => (fac(i) > 1 ? `${n} ctn` : `${n} ${byId.get(i.product_id)?.stock_unit ?? 'pcs'}`);
   const [billed, setBilled] = useState<Record<string, string>>({});
   // billed, in pcs: the units typed times the pcs in each
-  const bq = (i: GI) => { const v = billed[i.product_id]; return v === undefined || v === '' ? i.qty : Math.max(0, parseInt(v) || 0) * fac(i); };
+  const bq = (i: GI) => { const v = billed[i.product_id]; return v === undefined || v === '' ? i.qty : Math.round(Math.max(0, parseFloat(v) || 0) * fac(i) * 1000) / 1000; };
   const missing = (grn?.grn_items ?? []).filter((i) => bq(i) > i.qty), claim = sum(missing, (i) => (bq(i) - i.qty) * Number(i.std_cost_usd ?? 0));
   // optional: the supplier's price of one unit (a carton or a pc, as received), in the bill's currency, only to work out the
   // bill amount; the item cost is not changed (a bill above or below item cost goes to Purchase price difference, as before).
@@ -151,7 +151,7 @@ export function BillModal({ grn, onClose }: { grn?: Grn; onClose: () => void }) 
       {grn ? <><Note i="truck">{sup0?.name}: at item cost the goods received are <b>{fUSD(std)}</b>; a different bill amount goes to Purchase price difference. If the bill charges for more than arrived, enter the billed quantity. If the supplier's price differs, you can type their unit price (per carton or per pc, as received): it only makes the bill amount, the item cost stays.</Note>
         <div className="tw" style={{ marginBottom: 12 }}><table className="t" id="billedtbl"><thead><tr><th>Item</th><th className="r">Received</th><th style={{ width: 120 }}>Billed qty</th><th style={{ width: 140 }}>Unit price ({fc ? 'CDF' : 'USD'}), optional</th><th className="r">Line total</th></tr></thead><tbody>
           {grn.grn_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r nw">{uname(i, i.qty / fac(i))}</td>
-            <td><input className="input" type="number" min="0" inputMode="numeric" style={{ minHeight: 38 }} value={billed[i.product_id] ?? ''} placeholder={String(i.qty / fac(i))} onChange={(e) => setBilled({ ...billed, [i.product_id]: e.target.value })} aria-label={`Billed ${p?.name}`} /></td>
+            <td><input className="input" type="number" min="0" step="any" inputMode="decimal" style={{ minHeight: 38 }} value={billed[i.product_id] ?? ''} placeholder={String(i.qty / fac(i))} onChange={(e) => setBilled({ ...billed, [i.product_id]: e.target.value })} aria-label={`Billed ${p?.name}`} /></td>
             <td><input className="input" type="number" min="0" step="any" style={{ minHeight: 38 }} value={cost[i.product_id] ?? ''} placeholder={String(fc ? Math.round(icost(i)) : Math.round(icost(i) * 10000) / 10000)} onChange={(e) => setCost({ ...cost, [i.product_id]: e.target.value })} aria-label={`Unit price ${p?.name}`} />
               <div className="code">per {fac(i) > 1 ? `carton of ${fac(i)}` : p?.stock_unit === 'pcs' || !p ? 'pc' : p.stock_unit}</div></td>
             <td className="r nw">{money(lineTotal(i))}</td></tr>; })}

@@ -1356,7 +1356,7 @@ select t.ok(jsonb_array_length(public.grn_detail(t.get('grnp')::uuid)->'promo') 
 -- promo items changed after the bill is entered: into (or out of) the receipt's shop, the bill untouched
 select t.put('pbamt', (select sum(amount)::text from voucher_lines where voucher_id = t.get('pbill')::uuid));
 select t.fails(format($$select public.edit_grn_promo('{"id":"%s","promo":[{"product_id":"%s","qty":-1}]}')$$, t.get('grnp'), t.get('pins')),
-  'whole numbers of 0 or more', 'a negative promo quantity is refused');
+  'numbers of 0 or more', 'a negative promo quantity is refused');
 select t.fails(format($$select public.edit_grn_promo('{"id":"%s","promo":[{"product_id":"00000000-0000-0000-0000-0000000000ff","qty":1}]}')$$, t.get('grnp')),
   'promo items was not found', 'an unknown promo item is refused when correcting');
 select t.ok((public.edit_grn_promo(jsonb_build_object('id', t.get('grnp'), 'promo', jsonb_build_array(
