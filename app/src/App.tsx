@@ -19,8 +19,11 @@ import { startSync } from './offline/sync';
 import { useSettings } from './data/queries';
 
 export default function App() {
-  const { status, profile, locked } = useAuth();
+  const { status, profile, locked, setLockMinutes } = useAuth();
   const settings = useSettings(status === 'ready' && !!profile);
+  // the screen lock time is a setting of the business; each device remembers the last one it saw
+  const lockMin = settings.data?.lock_minutes;
+  useEffect(() => { if (typeof lockMin === 'number') setLockMinutes(lockMin); }, [lockMin, setLockMinutes]);
   useEffect(() => { if (profile && (profile.role === 'till' || profile.role === 'shopadmin')) startSync(); }, [profile]);
   if (status === 'loading') return <Empty i="refresh" t="Starting QuickSales" tall />;
   if (status === 'unconfigured') return <Unconfigured />;
