@@ -311,6 +311,10 @@ No data is touched; items, stock, invoices, logins and Settings all stay in the 
    at `https://new-address/till`.
 4. **Only when every till has moved**: leave only the new address in `SIM_ALLOWED_ORIGIN`. A client that had its own Vercel
    project: set its old `….vercel.app` domain to **Redirect to** the new address (308) instead of deleting that project.
+   Vercel only redirects to a domain of the same project, so when the new address is on the shared site the redirect is
+   in `app/vercel.json` instead (`redirects`, matched on the old host; client 1: `cosmetic-live-app.vercel.app` →
+   `karishma.getquicksales.com`). It leaves the app's own files (`/assets/`, `sw.js`, `workbox-…`) unredirected, so a device
+   that still has the old address saved keeps updating instead of getting stuck.
 
 ### Updating every client
 
