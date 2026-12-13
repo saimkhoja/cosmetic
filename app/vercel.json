@@ -5,6 +5,10 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "redirects": [
+    { "source": "/", "has": [{ "type": "host", "value": "cosmetic-live-app.vercel.app" }], "destination": "https://karishma.getquicksales.com/", "permanent": true },
+    { "source": "/:path((?!assets/|sw\\.js|workbox-|registerSW\\.js|manifest\\.webmanifest|icon\\.svg).*)", "has": [{ "type": "host", "value": "cosmetic-live-app.vercel.app" }], "destination": "https://karishma.getquicksales.com/:path", "permanent": true }
+  ],
   "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],
   "headers": [
     {
