@@ -1,13 +1,35 @@
 import { createClient } from '@supabase/supabase-js';
 import { connection } from './tenant';
+import { TOKEN_REFUSED } from './clock';
 
 // main.tsx has already decided which client's database this is (the build's own project, or the one
 // the control project gave for this address) before this file is loaded.
 const conn = connection();
 const url = conn?.url, key = conn?.key;
 export const configured = !!(url && key);
+// A request the server refuses because the login token expired ("JWT expired": the token was not renewed in time,
+// for example after the computer slept, or the device clock is wrong) gets a fresh token and is sent once more, so
+// the person sees the result instead of the error. One renewal serves every request refused at the same moment.
+let renewing: Promise<string | null> | null = null;
+const freshToken = () => (renewing ??= supabase.auth.refreshSession()
+  .then(({ data }) => data.session?.access_token ?? null, () => null)
+  .finally(() => { setTimeout(() => { renewing = null; }, 2000); }));
+async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const res = await fetch(input, init);
+  const where = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  if (res.status !== 401 || !/\/(rest|functions)\/v1\//.test(where)) return res;
+  let body = '';
+  try { body = await res.clone().text(); } catch { return res; }
+  if (!TOKEN_REFUSED.test(body)) return res;
+  const token = await freshToken();
+  if (!token) return res;
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  headers.set('Authorization', `Bearer ${token}`);
+  return fetch(input, { ...init, headers });
+}
 export const supabase = createClient(url || 'http://localhost:54321', key || 'missing-anon-key', {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'sim-auth' },
+  global: { fetch: apiFetch },
 });
 export const LOGIN_DOMAIN = 'users.sim.local';
 export const emailFor = (username: string) => `${username.trim().toLowerCase()}@${LOGIN_DOMAIN}`;

@@ -3,6 +3,7 @@ import { configured, emailFor, rpc, supabase } from '../lib/supabase';
 import type { Profile } from '../lib/types';
 import { checkPasswordOffline, rememberPassword } from '../offline/pwcache';
 import { isNetworkError } from '../offline/sync';
+import { clockSkew, tokenIat } from '../lib/clock';
 
 type Status = 'loading' | 'unconfigured' | 'setup' | 'signedout' | 'ready';
 interface Auth {
@@ -11,6 +12,8 @@ interface Auth {
   signOut: () => Promise<void>; unlock: (password: string) => Promise<void>; reload: () => Promise<void>;
   /** minutes without activity before the screen locks (Settings → Screen lock); 0 = never */
   lockMinutes: number; setLockMinutes: (m: number) => void;
+  /** seconds this device's clock is ahead (+) or behind (-) the server's, seen when a login token arrives; 0 until then */
+  clockSkew: number;
 }
 const Ctx = createContext<Auth>(null as never);
 export const useAuth = () => useContext(Ctx);
@@ -33,6 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [offline, setOffline] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [skew, setSkew] = useState(0);
   const last = useRef(Date.now());
   const [lockMinutes, setLockMin] = useState(savedLockMinutes);
   const setLockMinutes = useCallback((m: number) => {
@@ -67,7 +71,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void reload();
-    const { data: sub } = supabase.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { setProfile(null); setStatus((s) => (s === 'setup' ? s : 'signedout')); } });
+    const { data: sub } = supabase.auth.onAuthStateChange((ev, session) => {
+      if (ev === 'SIGNED_OUT') { setProfile(null); setStatus((s) => (s === 'setup' ? s : 'signedout')); }
+      // a token the server has just signed tells how wrong this device's clock is
+      if (ev === 'SIGNED_IN' || ev === 'TOKEN_REFRESHED') { const iat = tokenIat(session?.access_token); if (iat) setSkew(clockSkew(iat, Date.now())); }
+    });
     const on = () => { setOffline(false); void reload(); }, off = () => setOffline(true);
     addEventListener('online', on); addEventListener('offline', off);
     return () => { sub.subscription.unsubscribe(); removeEventListener('online', on); removeEventListener('offline', off); };
@@ -103,5 +111,5 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     last.current = Date.now(); setLocked(false);
   };
 
-  return <Ctx.Provider value={{ status, profile, offline, locked, signIn, signOut, unlock, reload, lockMinutes, setLockMinutes }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ status, profile, offline, locked, signIn, signOut, unlock, reload, lockMinutes, setLockMinutes, clockSkew: skew }}>{children}</Ctx.Provider>;
 }

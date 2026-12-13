@@ -10,6 +10,7 @@ import { getTheme, nextTheme, setTheme, THEME_ICON, THEME_LABEL, type ThemePref 
 import { CartMark } from './Brand';
 import { canSearch, GlobalSearch } from './GlobalSearch';
 import { ShopNotices } from './StockArrivals';
+import { skewText } from '../lib/clock';
 import { clearFind, showFind } from '../lib/search';
 
 export const R: Record<Role, string> = { admin: 'Admin', whop: 'Warehouse Operator', shopadmin: 'Shop Admin', till: 'Till Operator' };
@@ -55,7 +56,7 @@ function useFind(main: React.RefObject<HTMLElement>) {
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
-  const { profile, offline, signOut } = useAuth();
+  const { profile, offline, signOut, clockSkew } = useAuth();
   const shops = useShops(), settings = useSettings();
   const loc = useLocation();
   const waiting = useWaiting();
@@ -86,6 +87,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <button className="iconbtn" onClick={doSignOut} title="Sign out" aria-label="Sign out"><Icon n="logout" /></button>
       </header>
       {offline || !navigator.onLine ? <div className="offline-bar">No internet. {profile.role === 'till' || profile.role === 'shopadmin' ? 'The till keeps working; sales and orders are sent when the connection returns.' : 'Changes need the connection.'}</div> : null}
+      {skewText(clockSkew) ? <div className="offline-bar clock-bar" role="alert"><b>This device's clock is wrong ({skewText(clockSkew)}).</b> Set the correct date, time and time zone on this {/Android|iPhone|iPad/i.test(navigator.userAgent) ? 'phone' : 'computer'} (turn on "Set time automatically"), then sign in again. Until then the app is slow and can show "JWT expired" errors.</div> : null}
       <div className="layout">
         <nav className="nav">{navFor(profile.role, settings.data?.features).map(([to, l, i]) => <NavLink key={to} to={to} end className={({ isActive }) => (isActive ? 'on' : '')}><Icon n={i} /><span>{l}</span></NavLink>)}</nav>
         {/* a new search result opens the tab afresh, so it reads the record's filters from the link */}
