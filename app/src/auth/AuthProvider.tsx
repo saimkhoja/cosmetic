@@ -37,6 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [offline, setOffline] = useState(false);
   const [locked, setLocked] = useState(false);
   const [skew, setSkew] = useState(0);
+  const measure = (jwt?: string) => { const iat = tokenIat(jwt); if (iat) setSkew(clockSkew(iat, Date.now())); };
   const last = useRef(Date.now());
   const [lockMinutes, setLockMin] = useState(savedLockMinutes);
   const setLockMinutes = useCallback((m: number) => {
@@ -73,8 +74,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void reload();
     const { data: sub } = supabase.auth.onAuthStateChange((ev, session) => {
       if (ev === 'SIGNED_OUT') { setProfile(null); setStatus((s) => (s === 'setup' ? s : 'signedout')); }
-      // a token the server has just signed tells how wrong this device's clock is
-      if (ev === 'SIGNED_IN' || ev === 'TOKEN_REFRESHED') { const iat = tokenIat(session?.access_token); if (iat) setSkew(clockSkew(iat, Date.now())); }
+      // a token the server has just signed tells how wrong this device's clock is. Only a refresh brings a new one:
+      // SIGNED_IN also fires each time the window comes back into view, with the token saved earlier (signed maybe
+      // 30 minutes ago), which made a right clock look that much ahead. A sign-in with the password is measured below.
+      if (ev === 'TOKEN_REFRESHED') measure(session?.access_token);
     });
     const on = () => { setOffline(false); void reload(); }, off = () => setOffline(true);
     addEventListener('online', on); addEventListener('offline', off);
@@ -92,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = async (username: string, password: string) => {
     const { data, error } = await supabase.auth.signInWithPassword({ email: emailFor(username), password });
     if (error || !data.user) throw new Error(friendly(error?.message ?? 'Sign-in failed'));
+    measure(data.session?.access_token);
     const p = await loadProfile(data.user.id);
     if (!p) throw new Error('This login has no SIM account or is disabled. Contact the Admin.');
     await rememberPassword(p.id, password);
