@@ -1,4 +1,4 @@
--- QuickSales: which database updates (migrations 10 to 87) this installation has.
+-- QuickSales: which database updates (migrations 10 to 88) this installation has.
 -- Paste it into the Supabase SQL Editor and click Run. It only reads; it changes nothing.
 -- Each "MISSING" file must be run, in order. A migration re-creates functions from the newest version it knows, so
 -- after running a missing older file, run every later file again too (they are safe to run twice). For example,
@@ -81,5 +81,6 @@ select step, case when ok then 'done' else 'MISSING: run this file' end as statu
   (84, '20270106000001_cdf_commas.sql',          exists (select 1 from pg_proc where proname = 'fc' and pg_get_functiondef(oid) not like '%replace(%')),
   (85, '20270107000001_shop_transfers.sql',      exists (select 1 from pg_proc where proname = 'accept_transfer')),
   (86, '20270108000001_operator_shifts.sql',     exists (select 1 from pg_proc where proname = 'shop_operators')),
-  (87, '20270109000001_bill_date_moves_receipt.sql', exists (select 1 from pg_proc where proname = 'edit_grn' and pg_get_functiondef(oid) like '%goods received on%'))
+  (87, '20270109000001_bill_date_moves_receipt.sql', exists (select 1 from pg_proc where proname = 'edit_grn' and pg_get_functiondef(oid) like '%goods received on%')),
+  (88, '20270110000001_grn_change_supplier.sql',  exists (select 1 from pg_proc where proname = 'edit_grn' and pg_get_functiondef(oid) like '%nsup%'))
 ) as m(n, step, ok) order by n;

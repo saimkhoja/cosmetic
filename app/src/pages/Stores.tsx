@@ -418,7 +418,8 @@ const decQty = (t = '') => Math.max(0, q3(parseFloat(t.replace(',', '.'))) || 0)
  *  The stock and both vouchers follow, in place. The promo items (free, not on the bill) can be added, changed or taken
  *  off too, even when the rest is locked (a paid bill): they go where the receipt's goods went, the store or its shop. */
 function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
-  const refresh = useRefresh(), toast = useToast(), a = useAction(), products = useProducts();
+  const refresh = useRefresh(), toast = useToast(), a = useAction(), products = useProducts(), suppliers = useSuppliers();
+  const [sid, setSid] = useState(g.supplier_id), supName = (id: string) => suppliers.data?.find((x) => x.id === id)?.name ?? '';
   const [d, setD] = useState<GrnDetail | null>(null), [lines, setLines] = useState<Record<string, string>>({}), [add, setAdd] = useState(''), [ref, setRef] = useState(g.ref), [note, setNote] = useState(g.note);
   const [promo, setPromo] = useState<Record<string, string>>({}), [addPromo, setAddPromo] = useState('');
   const [b, setB] = useState<{ bill_no: string; bill_date: string; due_date: string; currency: 'USD' | 'FC'; rate: string; amount: string; vat: string } | null>(null);
@@ -443,14 +444,18 @@ function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
     }
     const l = ids.map((id) => ({ product_id: id, qty: decQty(lines[id]) }));
     if (!l.some((x) => x.qty > 0)) throw new Error('A receipt needs at least one item. To take it all back, delete it');
-    await rpc('edit_grn_promo', { p: { id: g.id, ref, note, lines: l, promo: pl, ...(billed && b ? { bill: { bill_no: b.bill_no, bill_date: b.bill_date, due_date: b.due_date || null, currency: b.currency,
+    await rpc('edit_grn_promo', { p: { id: g.id, ref, note, lines: l, promo: pl, ...(sid !== g.supplier_id ? { supplier_id: sid } : {}), ...(billed && b ? { bill: { bill_no: b.bill_no, bill_date: b.bill_date, due_date: b.due_date || null, currency: b.currency,
       rate: Number(b.rate) || null, amount: Number(b.amount), vat: Number(b.vat) || 0 } } : {}) } });
-    await refresh('grns', 'products', 'stock', 'audit', 'arrivals'); toast(`${g.no} corrected${billed ? ' with its bill' : ''}${promoChanged ? `; promo items saved in ${where}` : ''}`); onClose();
+    await refresh('grns', 'products', 'stock', 'audit', 'arrivals'); toast(`${g.no} corrected${sid !== g.supplier_id ? `, now from ${supName(sid)}` : ''}${billed ? ' with its bill' : ''}${promoChanged ? `; promo items saved in ${where}` : ''}`); onClose();
   });
   return (
     <Modal title={`Correct ${g.no}`} icon="edit" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="grnsave" disabled={a.busy || !d || (!!blocked && !promoChanged)} onClick={() => void save()}><Icon n="check" /> {blocked ? 'Save promo items' : 'Save changes'}</button></>}>
       {!d ? <Empty i={load.err ? 'alert' : 'refresh'} t={load.err || 'Loading'} /> : <>
         {blocked ? <Note warn i="lock">{blocked} The promo items below can still be added or changed.</Note> : <Note i="truck">{d.supplier}{d.shop_name ? `, into ${d.shop_name}` : ''}. The stock and the goods-in voucher follow the new quantities{billed ? '; the bill is corrected in place, with the same voucher number' : ''}. A quantity of 0 takes the item off the receipt.</Note>}
+        <div className="field"><label htmlFor="grnsup">Supplier</label><select id="grnsup" className="input" value={sid} disabled={!!blocked} onChange={(e) => setSid(e.target.value)}>
+          {(suppliers.data ?? []).filter((x) => x.active || x.id === g.supplier_id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          <span className="hint">If the wrong supplier was chosen when the goods were received, choose the right one.</span></div>
+        {sid !== g.supplier_id ? <Note i="truck" warn>The receipt moves from <b>{d.supplier}</b> to <b>{supName(sid)}</b>: its goods-in entry{billed ? `, its bill (${d.bill?.voucher ?? 'same number'}), now owed to ${supName(sid)} and no longer to ${d.supplier},` : ''} and the items' purchase history. Their statements follow.</Note> : null}
         <div className="tw"><table className="t" id="grnlines"><thead><tr><th>Item</th><th className="r">Received</th><th style={{ width: 140 }}>Now</th></tr></thead><tbody>
           {ids.map((id) => { const p = byId.get(id), was = d.items.find((i) => i.product_id === id); return <tr key={id}><td><b>{p?.name ?? was?.name}</b><div className="code">{p?.stock_unit ?? was?.unit}</div></td>
             <td className="r">{was ? was.qty : <span className="chip">added</span>}</td>
