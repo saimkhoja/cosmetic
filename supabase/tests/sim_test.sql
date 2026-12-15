@@ -2386,6 +2386,33 @@ select t.ok((select bill_voucher_id::text from grns where id = t.get('ge')::uuid
   and (select l.amount from voucher_lines l join accounts a on a.id = l.account_id where l.voucher_id = t.get('gebill')::uuid and a.supplier_id = t.get('sup')::uuid) = 25
   and (select wh_qty from products where id = t.get('lotion')::uuid) = t.get('gw0')::int + 7 and t.unbalanced() = 0,
   'a billed receipt is corrected with its bill (same voucher), and again for the goods only; the books balance');
+-- a new bill date moves the receipt to that day: as if the goods were received then
+select t.put('gd5', ((now() at time zone (select tz from settings where id = 1))::date - 5)::text);
+select t.put('gerecv', (select received_at::text from grns where id = t.get('ge')::uuid));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.fails(format($$select public.edit_grn('{"id":"%s","lines":[{"product_id":"%s","qty":7},{"product_id":"%s","qty":2}],"bill":{"bill_no":"E-1b","bill_date":"%s","amount":25,"currency":"USD"}}')$$,
+  t.get('ge'), t.get('lotion'), t.get('argan'), (now() at time zone (select tz from settings where id = 1))::date + 1), 'cannot be after today', 'a bill date after today is refused');
+select t.put('gemv', public.edit_grn(jsonb_build_object('id', t.get('ge'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 7), jsonb_build_object('product_id', t.get('argan'), 'qty', 2)),
+  'bill', jsonb_build_object('bill_no', 'E-1b', 'bill_date', t.get('gd5'), 'amount', 25, 'vat', 0, 'currency', 'USD')))::text);
+reset role;
+select t.ok((t.get('gemv')::jsonb->>'moved')::boolean and (select (received_at at time zone (select tz from settings where id = 1))::date::text from grns where id = t.get('ge')::uuid) = t.get('gd5')
+  and (select (received_at at time zone (select tz from settings where id = 1))::time from grns where id = t.get('ge')::uuid)
+    = (t.get('gerecv')::timestamptz at time zone (select tz from settings where id = 1))::time,
+  'the receipt moves to the bill date, at the same time of day');
+select t.ok((select date::text from vouchers where source_type = 'grn' and source_id = t.get('ge')::uuid and status = 'posted') = t.get('gd5')
+  and (select date::text from vouchers where id = t.get('gebill')::uuid) = t.get('gd5'), 'its goods-in voucher and its bill are on that day');
+select t.ok(exists (select 1 from purchases where supplier like '% ' || (select no from grns where id = t.get('ge')::uuid))
+  and not exists (select 1 from purchases where supplier like '% ' || (select no from grns where id = t.get('ge')::uuid) and (at at time zone (select tz from settings where id = 1))::date::text <> t.get('gd5')),
+  'the items'' purchase history says they came in that day');
+select t.ok(exists (select 1 from audit_log where action like 'Corrected % bill date % goods received on % instead of %'), 'the activity log says the receipt moved');
+select t.ok(t.unbalanced() = 0, 'the books still balance');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('gemv2', public.edit_grn(jsonb_build_object('id', t.get('ge'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 7), jsonb_build_object('product_id', t.get('argan'), 'qty', 2)),
+  'bill', jsonb_build_object('bill_no', 'E-1b', 'bill_date', t.get('gd5'), 'amount', 25, 'vat', 0, 'currency', 'USD')))::text);
+reset role;
+select t.ok(not (t.get('gemv2')::jsonb->>'moved')::boolean, 'the same bill date moves nothing');
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000b');
 select t.fails(format($$select public.delete_grn('%s', 'not mine')$$, t.get('ge')), 'Only the Admin', 'the warehouse does not delete a billed receipt');
