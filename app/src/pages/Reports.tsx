@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
-import { tillLabel, useCategories, useRefresh, useReport, useSettings, useShifts, useShops, useTills } from '../data/queries';
+import { operatorLabel, tillLabel, useCategories, useOperators, useRefresh, useReport, useSettings, useShifts, useShops, useTills } from '../data/queries';
 import { bookRate, dt, fCDF, fUSD, ld, tm, today } from '../lib/format';
 import { cashBookHTML, invUsd, printHTML, receiptHTML, reportHTML, shiftSlipHTML, type CashBook, type CategorySales, type Report, type Slip } from '../lib/print';
 import { Bars, Dual2, Empty, Head, HList, Kpi, Modal, Note, useAction } from '../components/ui';
@@ -35,15 +35,18 @@ export default function Reports() {
   const setRange = (k: string) => { const n = Date.now(), D = 864e5; setTo(today()); setFrom(k === 'today' ? today() : k === '7' ? ld(n - 6 * D) : k === '30' ? ld(n - 29 * D) : today().slice(0, 8) + '01');
     // whole months before this one: last month, the last 3 months
     if (k === 'last' || k === '3m') { setFrom(monthsBack(today(), k === 'last' ? 1 : 3)); setTo(monthEnd(monthsBack(today(), 1))); } };
-  // the Shop Admin prints the shift end report with the passcode the Admin gave, for every till (combined) or one till.
+  // the Shop Admin prints the shift end report with the passcode the Admin gave, for every till (combined) or one till
+  // operator (by the name the Admin gave them): the sales that person made, on any till.
   // Today: the shift since the last one printed for that choice, then a new shift starts. A past day: the whole day.
   // A shift already printed can be printed again as it was.
-  const [ask, setAsk] = useState(false), [code, setCode] = useState(''), [till, setTill] = useState(''), [again, setAgain] = useState(''), pa = useAction(), refresh = useRefresh();
-  const tills = useTills(isAdmin ? null : profile!.shop_id, ask), shifts = useShifts(ask && !isAdmin);
-  const isToday = from === today(), tillName = (id: string | null) => tillLabel(tills.data?.find((t) => t.id === id));
-  const done = (shifts.data ?? []).filter((x) => (x.device_id ?? '') === till && x.day === from);
-  const last = (shifts.data ?? []).find((x) => (x.device_id ?? '') === till);
-  // the period the report covers: since the last report of this till (or the start of the day) until now, or the whole
+  const [ask, setAsk] = useState(false), [code, setCode] = useState(''), [op, setOp] = useState(''), [again, setAgain] = useState(''), pa = useAction(), refresh = useRefresh();
+  const tills = useTills(isAdmin ? null : profile!.shop_id, ask), ops = useOperators(isAdmin ? null : profile!.shop_id, ask), shifts = useShifts(ask && !isAdmin);
+  const isToday = from === today(), opName = (id: string) => ops.data?.find((o) => o.id === id)?.name ?? 'This till operator';
+  // each choice has its own shifts: all tills (no till, no person) or one person
+  const mine = (x: { device_id: string | null; cashier_id: string | null }) => !x.device_id && (x.cashier_id ?? '') === op;
+  const done = (shifts.data ?? []).filter((x) => mine(x) && x.day === from);
+  const last = (shifts.data ?? []).find(mine);
+  // the period the report covers: since the last report of this choice (or the start of the day) until now, or the whole
   // past day. Change time picks another start and end (the shop's clock): that only prints, the shift is not closed.
   const [period, setPeriod] = useState<{ from: string; to: string } | null>(null);
   const loc = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
@@ -54,15 +57,15 @@ export default function Reports() {
     if (period && (!period.from || !period.to)) throw new Error('Choose the start and the end');
     if (period && period.from >= period.to) throw new Error('The start must be before the end');
     const action = again ? 'reprint' : period ? 'period' : isToday ? 'close' : 'day';
-    const res = await rpc<{ ok: boolean; error?: string; slip?: Slip; shift_no?: number; from?: string; to?: string; till?: string | null }>('shift_end_report',
-      { p_code: code, p_action: action, p_device: till || null, p_day: action === 'day' ? from : null, p_shift: again || null,
+    const res = await rpc<{ ok: boolean; error?: string; slip?: Slip; shift_no?: number; from?: string; to?: string; till?: string | null; operator?: string | null }>('shift_end_report',
+      { p_code: code, p_action: action, p_device: null, p_user: op || null, p_day: action === 'day' ? from : null, p_shift: again || null,
         p_from: action === 'period' ? period!.from : null, p_to: action === 'period' ? period!.to : null });
     setCode('');
     if (!res.ok || !res.slip) throw new Error(res.error ?? 'Wrong passcode');
     const span = (a: string, b: string) => `${dt(a).split(',')[0] === dt(b).split(',')[0] ? tm(a) : dt(a)} to ${dt(a).split(',')[0] === dt(b).split(',')[0] ? tm(b) : dt(b)}`;
     const shift = action === 'period' ? `${dt(res.from!)} to ${dt(res.to!)}` : res.shift_no ? `${res.shift_no}, ${span(res.from!, res.to!)}${again ? ' (copy)' : ''}` : 'Whole day';
     const html = shiftSlipHTML(res.slip, profile!.username, action === 'period' || again ? ld(res.to!) : from, settings.data?.rate ?? 0,
-      { till: res.till ? tillLabel(tills.data?.find((t) => t.code === res.till) ?? { code: res.till }) : null, shift, period: action === 'period' });
+      { till: res.till ? tillLabel(tills.data?.find((t) => t.code === res.till) ?? { code: res.till }) : null, operator: res.operator ?? null, shift, period: action === 'period' });
     setAsk(false); setAgain(''); setPeriod(null); if (action === 'close') void refresh('shifts');
     setDoc({ title: action === 'period' ? 'Sales report for a period' : res.shift_no ? `Shift end report, shift ${res.shift_no}` : 'Day end report', html, slip: true }); setTimeout(() => printHTML(html), 400);
   });
@@ -138,9 +141,9 @@ export default function Reports() {
         </tbody></table></div>
       </Modal> : null}
       {ask ? <Modal title={isToday ? 'Shift end report' : 'Day end report'} icon="lock" onClose={() => { setAsk(false); setPeriod(null); }} foot={<><button className="btn" onClick={() => { setAsk(false); setPeriod(null); }}>Cancel</button><button className="btn primary" id="slipbtn" disabled={pa.busy} onClick={() => void printSlip()}><Icon n="printer" /> {again ? 'Print again' : period ? 'Print for this period' : isToday ? 'Print and start a new shift' : 'Print day end report'}</button></>}>
-        <div className="field"><label htmlFor="sliptill">Till</label><select id="sliptill" className="input" value={till} onChange={(e) => { setTill(e.target.value); setAgain(''); }}>
-          <option value="">All tills (combined)</option>{(tills.data ?? []).map((t) => <option key={t.id} value={t.id}>{tillLabel(t)}</option>)}</select>
-          <span className="hint">Each till shows the username of the till operator who sold on it last.</span></div>
+        <div className="field"><label htmlFor="sliptill">Till operator</label><select id="sliptill" className="input" value={op} onChange={(e) => { setOp(e.target.value); setAgain(''); }}>
+          <option value="">All tills (combined)</option>{(ops.data ?? []).map((o) => <option key={o.id} value={o.id}>{operatorLabel(o)}</option>)}</select>
+          <span className="hint">The names the Admin gave under Users. One person's report has the sales they made, on any till.</span></div>
         {isToday ? <>
           <div className="field"><label htmlFor="slipshift">Report</label><select id="slipshift" className="input" value={again} onChange={(e) => { setAgain(e.target.value); setPeriod(null); }}>
             <option value="">New: shift {done.length + 1}, sales since {last ? (last.day === from ? tm(last.to_at) : dt(last.to_at)) : 'the start of the day'}</option>
@@ -152,9 +155,9 @@ export default function Reports() {
               <div className="field"><label htmlFor="perto">To</label><input id="perto" className="input" type="datetime-local" value={period.to} max={loc(new Date())} onChange={(e) => setPeriod({ ...period, to: e.target.value })} /></div></div>
             <span className="hint"><button type="button" className="linkbtn" id="perback" onClick={() => setPeriod(null)}>{isToday ? 'Back to the shift' : 'Back to the whole day'}</button></span>
           </> : <div id="perdefault"><b>{shown(startAt)}</b> to <b>{isToday ? 'now' : shown(endAt)}</b>{isToday && !last ? ' (the start of the day)' : ''} <button type="button" className="linkbtn" id="perchange" onClick={() => setPeriod({ from: startAt, to: endAt })}><Icon n="clock" /> Change time</button></div>}</div> : null}
-        {again ? null : period ? <Note i="clock">The sales made in this period, {till ? `${tillName(till)} only` : 'every till together'}, by the time they were made. It only prints: no shift is closed{isToday ? ', the shift goes on' : ''}.</Note>
-          : isToday ? <Note i="clock">{till ? `${tillName(till)} only. ` : 'Every till together. '}After printing, a new shift starts for {till ? 'this till' : 'all tills combined'}: the next report has only the sales made after it. Sales today and the sales report keep the whole day.</Note>
-          : <Note i="clock">The whole day, {till ? `${tillName(till)} only` : 'every till together'}. No shift is closed.</Note>}
+        {again ? null : period ? <Note i="clock">The sales made in this period, {op ? `${opName(op)} only` : 'every till together'}, by the time they were made. It only prints: no shift is closed{isToday ? ', the shift goes on' : ''}.</Note>
+          : isToday ? <Note i="clock">{op ? `${opName(op)} only, on any till. ` : 'Every till together. '}After printing, a new shift starts for {op ? opName(op) : 'all tills combined'}: the next report has only the sales made after it. Sales today and the sales report keep the whole day.</Note>
+          : <Note i="clock">The whole day, {op ? `${opName(op)} only` : 'every till together'}. No shift is closed.</Note>}
         <div className="field"><label htmlFor="slipcode">Passcode</label><input id="slipcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') void printSlip(); }} autoFocus /></div>
         <div className="lerr">{pa.err}</div>
         <Note i="shield">It needs the connection.</Note>

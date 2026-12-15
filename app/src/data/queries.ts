@@ -59,8 +59,12 @@ export const usePasscodes = (enabled: boolean) => useQuery({ queryKey: ['passcod
 /** A shop's tills (devices), with the name the Admin or Shop Admin gave each (else shown as Till T1). */
 /** The shop's tills, each with the username (Users tab) of its till operator: the till user who sold on it last. */
 export const useTills = (shopId: string | null | undefined, enabled = true) => useQuery({ queryKey: ['tills', shopId ?? ''], enabled: enabled && !!shopId, queryFn: () => rpc<{ id: string; code: string; user: string | null }[]>('shop_tills', { p_shop: shopId }) });
+/** The people who sell in a shop, by the name the Admin gave them: its till operators, then its Shop Admins. */
+export interface Operator { id: string; name: string; username: string; role: 'till' | 'shopadmin'; active: boolean }
+export const useOperators = (shopId: string | null | undefined, enabled = true) => useQuery({ queryKey: ['operators', shopId ?? ''], enabled: enabled && !!shopId, queryFn: () => rpc<Operator[]>('shop_operators', { p_shop: shopId }) });
+export const operatorLabel = (o?: Operator | null) => (o ? `${o.name}${o.role === 'shopadmin' ? ' (Shop Admin)' : ''}${o.active ? '' : ' (inactive)'}` : '');
 /** Shift end reports already printed (the shop's, newest first), without their amounts. */
-export const useShifts = (enabled = true) => useQuery({ queryKey: ['shifts'], enabled, queryFn: async () => rows<{ id: string; device_id: string | null; day: string; shift_no: number; from_at: string; to_at: string; closed_by_name: string }>(await supabase.from('shift_closes').select('id,device_id,day,shift_no,from_at,to_at,closed_by_name').order('to_at', { ascending: false }).limit(60)) });
+export const useShifts = (enabled = true) => useQuery({ queryKey: ['shifts'], enabled, queryFn: async () => rows<{ id: string; device_id: string | null; cashier_id: string | null; day: string; shift_no: number; from_at: string; to_at: string; closed_by_name: string }>(await supabase.from('shift_closes').select('id,device_id,cashier_id,day,shift_no,from_at,to_at,closed_by_name').order('to_at', { ascending: false }).limit(60)) });
 export const useAudit = (enabled = true) => useQuery({ queryKey: ['audit'], enabled, queryFn: async () => rows<{ id: number; at: string; username: string; action: string }>(await supabase.from('audit_log').select('*').order('id', { ascending: false }).limit(300)) });
 /** An expense. amount, currency, rate, from_id and voucher_id are kept from the update that made expenses correctable;
  *  an older expense whose voucher was not found has them empty and cannot be corrected. */
