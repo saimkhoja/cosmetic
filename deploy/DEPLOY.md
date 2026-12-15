@@ -341,6 +341,13 @@ Rules for migration files, which the workflow enforces:
 To see what a run would do without changing anything: **Run workflow** with mode **plan**. The first time each existing
 client is seen, it is checked with `supabase/scripts/check_migrations.sql` and recorded as complete (it was set up by hand).
 
+**Looking into a client's figures.** **Actions → Read-only client query → Run workflow**: the client's subdomain, a query
+(the files in `supabase/scripts/queries`) and, if it takes one, a parameter. The result is in the run's summary. The query
+runs in a read-only transaction that is rolled back, so it never changes anything, and only the queries in that folder
+can run. `supplier_balance` breaks down what the Suppliers tab shows as *We owe* (opening balance, bills, payments,
+returns, VAT) next to the goods received at item cost in the central store and each shop; its parameter is the start of
+the supplier name.
+
 ### 6d. Signups on getquicksales.com (setting up once)
 
 `getquicksales.com` shows the landing page (French and English) with a signup form. Each signup emails you a link;
