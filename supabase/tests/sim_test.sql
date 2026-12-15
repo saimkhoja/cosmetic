@@ -1259,6 +1259,40 @@ select t.ok((select count(*) from shift_closes) = 5, 'the Shop Admin sees the li
 select t.fails($$select slip from public.shift_closes$$, 'permission denied', 'but not their amounts without the passcode');
 select t.as('00000000-0000-0000-0000-00000000000e');
 select t.ok((select count(*) from shift_closes) = 0, 'another shop''s shifts are not shown');
+-- ===== shift end report by till operator: the sales one person made, on any till; their own shifts =====
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.ok((public.shop_operators()->0->>'name') = 'Grace Mbuyi' and (public.shop_operators()->0->>'role') = 'till'
+  and exists (select 1 from jsonb_array_elements(public.shop_operators()) x where x->>'name' = 'Patrick Kabongo' and x->>'role' = 'shopadmin'),
+  'the people who sell in the shop are listed by the name the Admin gave: till operators first, then Shop Admins');
+select t.ok(not exists (select 1 from jsonb_array_elements(public.shop_operators()) x where x->>'id' = '00000000-0000-0000-0000-00000000000e'), 'not another shop''s');
+reset role;
+select t.put('opn', (select count(*) from invoices i where i.shop_id = t.get('gom')::uuid and (i.t at time zone (select tz from settings where id = 1))::date = current_date
+  and coalesce((select o.created_by from sale_orders o where o.id = i.order_id), i.cashier_id) = '00000000-0000-0000-0000-00000000000d')::text);
+select t.put('opa', (select count(*) from invoices i join sale_orders o on o.id = i.order_id where i.shop_id = t.get('gom')::uuid
+  and (i.t at time zone (select tz from settings where id = 1))::date = current_date and o.created_by = '00000000-0000-0000-0000-00000000000d' and i.cashier_id <> '00000000-0000-0000-0000-00000000000d')::text);
+select t.put('nall', (select count(*) from shift_closes where cashier_id is null)::text);
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('od', public.shift_end_report('2468', 'day', null, current_date, null, null, null, '00000000-0000-0000-0000-00000000000d')::text);
+select t.ok((t.get('od')::jsonb->'slip'->>'n')::int = t.get('opn')::int and t.get('opn')::int > 0 and (t.get('od')::jsonb->>'operator') = 'Grace Mbuyi',
+  'one till operator''s day has the sales they made, on any till');
+select t.ok(t.get('opa')::int > 0, 'including the orders they made that the Shop Admin approved');
+select t.ok((t.get('od')::jsonb->'slip'->>'n')::int < (public.shift_end_report('2468', 'day', null, current_date)->'slip'->>'n')::int, 'but not the others''');
+select t.put('o1', public.shift_end_report('2468', 'close', null, null, null, null, null, '00000000-0000-0000-0000-00000000000d')::text);
+select t.ok((t.get('o1')::jsonb->>'shift_no')::int = 1 and (t.get('o1')::jsonb->'slip'->>'n') = (t.get('od')::jsonb->'slip'->>'n')
+  and (t.get('o1')::jsonb->'slip'->>'value_fc') = (t.get('od')::jsonb->'slip'->>'value_fc') and (t.get('o1')::jsonb->>'operator') = 'Grace Mbuyi',
+  'their first shift has their sales of the day');
+select t.ok((select cashier_id = '00000000-0000-0000-0000-00000000000d' and device_id is null from shift_closes where id = (t.get('o1')::jsonb->>'id')::uuid), 'the shift is kept as theirs, and the Shop Admin sees whose it is');
+select t.put('o2', public.shift_end_report('2468', 'close', null, null, null, null, null, '00000000-0000-0000-0000-00000000000d')::text);
+select t.ok((t.get('o2')::jsonb->>'shift_no')::int = 2 and (t.get('o2')::jsonb->'slip'->>'n')::int = 0, 'their next shift starts fresh');
+select t.ok((select count(*) from shift_closes where cashier_id is null)::text = t.get('nall'), 'printing one person''s shift closes nobody else''s');
+select t.ok((public.shift_end_report('2468', 'reprint', null, null, (t.get('o1')::jsonb->>'id')::uuid)->>'operator') = 'Grace Mbuyi'
+  and (public.shift_end_report('2468', 'reprint', null, null, (t.get('o1')::jsonb->>'id')::uuid)->'slip') = (t.get('o1')::jsonb->'slip'), 'printed again, it is the same and names them');
+select t.ok((public.shift_end_report('2468', 'period', null, null, null, (now() at time zone (select tz from settings where id = 1))::date::timestamp,
+  (now() at time zone (select tz from settings where id = 1)), '00000000-0000-0000-0000-00000000000d')->'slip'->>'n') = (t.get('od')::jsonb->'slip'->>'n'), 'a chosen period for one person has their sales');
+select t.fails(format($$select public.shift_end_report('2468', 'close', '%s', null, null, null, null, '00000000-0000-0000-0000-00000000000d')$$, t.get('dev1')), 'not both', 'a till or a person, not both');
+select t.fails($$select public.shift_end_report('2468', 'close', null, null, null, null, null, '00000000-0000-0000-0000-00000000000e')$$, 'not in your shop', 'only the people of the shop');
+select t.as('00000000-0000-0000-0000-00000000000e');
 select t.as('00000000-0000-0000-0000-00000000000a');
 select t.ok(exists (select 1 from audit_log where action like 'Shift end report 3 of % (all tills) printed, 2 invoices%'), 'each shift printed is in the activity log');
 select t.ok(exists (select 1 from audit_log where action like 'Sales report from % to % (all tills) printed with the passcode'), 'a chosen period printed is in the activity log');
@@ -2748,5 +2782,11 @@ select t.ok((select status = 'received' and outcome = 'shop' and received_by_nam
   and (select status = 'cancelled' and rejected_at is null from shop_returns where id = (t.get('tf3')::jsonb->>'id')::uuid), 'accepted, rejected and cancelled are recorded');
 select t.ok(t.transit_of(array[t.get('tf1')::jsonb->>'no', t.get('tf2')::jsonb->>'no', t.get('tf3')::jsonb->>'no']) = 0, 'nothing is left in transit');
 select t.ok(t.logged('Transfer ' || (t.get('tf1')::jsonb->>'no') || ' from % accepted%') and t.logged('Transfer ' || (t.get('tf2')::jsonb->>'no') || ' from % rejected%'), 'the activity log has both');
+
+-- vendeur payments and money exchanges record who took them
+reset role;
+select t.ok(exists (select 1 from vendeur_payments) and exists (select 1 from money_exchanges)
+  and not exists (select 1 from vendeur_payments where by_id is null) and not exists (select 1 from money_exchanges where by_id is null),
+  'each vendeur payment and money exchange records who took it');
 
 \echo ALL TESTS PASSED
