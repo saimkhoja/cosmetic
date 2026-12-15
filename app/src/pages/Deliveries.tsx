@@ -279,7 +279,7 @@ function CountSheet({ first, values, onClose, print }: { first: string; values: 
   const name = w === 'store' ? 'Central store' : shops.data?.find((s) => s.id === w)?.name ?? '';
   return (
     <Modal title="Print stock count sheet" icon="printer" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn" id="cntexcel" onClick={() => print(name, w === 'store' ? null : w, zero, val, true)}><Icon n="download" /> Excel</button><button className="btn primary" id="cntprint" onClick={() => print(name, w === 'store' ? null : w, zero, val)}><Icon n="printer" /> Print</button></>}>
-      <p>A sheet with every item and the stock SIM shows, and empty columns to write what you count, to check the system against the shelves.</p>
+      <p>A sheet with every item and the stock QS shows, and empty columns to write what you count, to check the system against the shelves.</p>
       <div className="field"><label>Where</label><select id="cntwhere" className="input" value={w} onChange={(e) => setW(e.target.value)}><option value="store">Central store</option>{(shops.data ?? []).filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
       <label className="switch"><input type="checkbox" checked={zero} onChange={(e) => setZero(e.target.checked)} /><span>Include items with no stock in the system</span></label>
       {values ? <label className="switch"><input id="cntvalue" type="checkbox" checked={val} onChange={(e) => setVal(e.target.checked)} /><span>Print the stock valuation instead: price per pc, value of each item, totals at selling price and at cost</span></label> : null}

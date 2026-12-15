@@ -97,7 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error || !data.user) throw new Error(friendly(error?.message ?? 'Sign-in failed'));
     measure(data.session?.access_token);
     const p = await loadProfile(data.user.id);
-    if (!p) throw new Error('This login has no SIM account or is disabled. Contact the Admin.');
+    if (!p) throw new Error('This login has no QS account or is disabled. Contact the Admin.');
     await rememberPassword(p.id, password);
     last.current = Date.now(); setLocked(false); setOffline(false); setProfile(p); setStatus('ready');
   };

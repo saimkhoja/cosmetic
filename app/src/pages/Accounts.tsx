@@ -37,7 +37,7 @@ export default function Accounts() {
   const ledgers = useLedgers();
   return (
     <>
-      <Head t="Accounts" s="Suppliers, bills, payments and the books. Sales, deliveries, goods in, returns and stock counts are booked by SIM on their own; enter the rest as vouchers. Each entry is in USD or Francs; reports are in USD." />
+      <Head t="Accounts" s="Suppliers, bills, payments and the books. Sales, deliveries, goods in, returns and stock counts are booked by QS on their own; enter the rest as vouchers. Each entry is in USD or Francs; reports are in USD." />
       <div className="tabs">{tabs.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
       {tab === 'suppliers' ? <Suppliers /> : tab === 'bills' ? <Bills /> : tab === 'vouchers' ? <Vouchers /> : tab === 'statement' ? <StatementView ledgers={ledgers.data ?? []} loading={ledgers.isLoading} />
         : tab === 'ledgers' ? <Ledgers ledgers={ledgers.data ?? []} /> : tab === 'tb' ? <TrialBalance /> : tab === 'pl' ? <ProfitLoss /> : <BalanceSheet />}
@@ -335,10 +335,10 @@ function Ledgers({ ledgers }: { ledgers: Ledger[] }) {
   return (
     <>
       <div className="toolbar"><div className="search"><Icon n="search" /><input placeholder="Ledger or group" value={q} onChange={(e) => setQ(e.target.value)} /></div><span className="sp" /><button className="btn primary" onClick={() => setOpen('new')}><Icon n="plus" /> New ledger</button></div>
-      <Note i="lock">Ledgers marked SIM are used by the automatic entries and cannot be deleted. Each supplier's ledger is made with the supplier. A shop gets its cash, sales and stock ledgers when it is added.</Note>
+      <Note i="lock">Ledgers marked QS are used by the automatic entries and cannot be deleted. Each supplier's ledger is made with the supplier. A shop gets its cash, sales and stock ledgers when it is added.</Note>
       <div className="card p0"><div className="tw"><table className="t"><thead><tr><th>Ledger</th><th>Currency</th><th className="r">Opening</th><th className="r">Balance now</th><th /></tr></thead><tbody>
         {[...by.entries()].map(([g, ls]) => [<tr key={g} style={{ background: 'var(--bg)' }}><td colSpan={5}><b>{g}</b></td></tr>,
-          ...ls.map((l) => <tr key={l.id}><td>&nbsp;&nbsp;{l.name}{l.system ? <> <span className="chip">SIM</span></> : null}{l.active ? null : <> <span className="chip bad">Inactive</span></>}</td><td>{l.currency}</td>
+          ...ls.map((l) => <tr key={l.id}><td>&nbsp;&nbsp;{l.name}{l.system ? <> <span className="chip">QS</span></> : null}{l.active ? null : <> <span className="chip bad">Inactive</span></>}</td><td>{l.currency}</td>
             <td className="r">{l.opening_amount ? `${l.opening_currency === 'FC' ? fCDF(l.opening_amount) : fUSD(l.opening_amount)} ${l.opening_side}` : '-'}</td><td className="r"><b>{balTxt(l.balance)}</b></td>
             <td><div className="act">{l.supplier_id ? null : <button title="Edit ledger" onClick={() => setOpen(l)}><Icon n="edit" /></button>}</div></td></tr>)])}
       </tbody></table></div></div>
