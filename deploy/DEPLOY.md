@@ -107,7 +107,7 @@ Use an **empty** project (no tables of your own yet). There are two ways; pick o
    85. `supabase/migrations/20270107000001_shop_transfers.sql` (stock transfers between shops: a Shop Admin sends goods to another shop as TRF-0001, and that shop's Shop Admin accepts or rejects them; a switch in Settings)
    86. `supabase/migrations/20270108000001_operator_shifts.sql` (the shift end report by till operator: the Shop Admin picks a person by name instead of a till, and each person has their own shifts)
    87. `supabase/migrations/20270109000001_bill_date_moves_receipt.sql` (changing the bill date of a goods receipt moves the receipt to that day: goods-in voucher, purchase history and the stock report follow)
-   88. `supabase/migrations/20270110000001_grn_change_supplier.sql` (a goods receipt can be moved to another supplier when the wrong one was chosen: its goods-in voucher, bill and purchase history follow)
+   88. `supabase/migrations/20270110000001_grn_change_supplier.sql` (a goods receipt can be moved to another supplier when the wrong one was chosen, also with a paid bill: its goods-in voucher, bill, the payments on that bill and purchase history follow)
 
    **Already running QuickSales?** Run only the files you have not run yet, in order (for example only 18 to 88). Run it **before** the new app goes live. They keep your data:
    - the categories your items already use are kept, so nothing breaks; edit or add more under **Inventory → Categories**;

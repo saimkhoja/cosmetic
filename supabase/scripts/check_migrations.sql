@@ -82,5 +82,5 @@ select step, case when ok then 'done' else 'MISSING: run this file' end as statu
   (85, '20270107000001_shop_transfers.sql',      exists (select 1 from pg_proc where proname = 'accept_transfer')),
   (86, '20270108000001_operator_shifts.sql',     exists (select 1 from pg_proc where proname = 'shop_operators')),
   (87, '20270109000001_bill_date_moves_receipt.sql', exists (select 1 from pg_proc where proname = 'edit_grn' and pg_get_functiondef(oid) like '%goods received on%')),
-  (88, '20270110000001_grn_change_supplier.sql',  exists (select 1 from pg_proc where proname = 'edit_grn' and pg_get_functiondef(oid) like '%nsup%'))
+  (88, '20270110000001_grn_change_supplier.sql',  exists (select 1 from pg_proc where proname = 'change_grn_supplier'))
 ) as m(n, step, ok) order by n;
