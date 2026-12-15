@@ -2816,4 +2816,11 @@ select t.ok(exists (select 1 from vendeur_payments) and exists (select 1 from mo
   and not exists (select 1 from vendeur_payments where by_id is null) and not exists (select 1 from money_exchanges where by_id is null),
   'each vendeur payment and money exchange records who took it');
 
+-- ---------- the app is called QS: the database says so ----------
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.fails(format($$select public.delete_account('%s')$$, t.acc('TRANSIT')), 'used by QS', 'a ledger the app uses says QS, not SIM');
+reset role;
+select t.ok(exists (select 1 from audit_log where action = 'QS set up, Admin account created') and not exists (select 1 from audit_log where action like 'SIM set up%'), 'the activity log says QS was set up');
+
 \echo ALL TESTS PASSED

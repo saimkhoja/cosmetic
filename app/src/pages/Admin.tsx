@@ -141,7 +141,7 @@ function UpkeepEditModal({ u, payFrom, rate, onClose }: { u: Upkeep; payFrom: Le
   );
 }
 
-const genPw = () => { const a = 'abcdefghjkmnpqrstuvwxyz', d = '23456789', r = (s: string) => s[crypto.getRandomValues(new Uint8Array(1))[0] % s.length]; let s = 'Sim'; for (let i = 0; i < 4; i++) s += r(a); for (let i = 0; i < 4; i++) s += r(d); return s + '!'; };
+const genPw = () => { const a = 'abcdefghjkmnpqrstuvwxyz', d = '23456789', r = (s: string) => s[crypto.getRandomValues(new Uint8Array(1))[0] % s.length]; let s = 'Qs'; for (let i = 0; i < 4; i++) s += r(a); for (let i = 0; i < 4; i++) s += r(d); return s + '!'; };
 export function Users() {
   const { profile } = useAuth();
   const users = useUsers(true), shops = useShops(), refresh = useRefresh(), toast = useToast();

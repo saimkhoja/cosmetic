@@ -1,5 +1,5 @@
 // First-run setup: creates the Admin login and saves company details, rate, VAT and shops.
-// Works only while SIM has no users at all; after that it always refuses.
+// Works only while QS has no users at all; after that it always refuses.
 // Single file so it can be pasted into the Supabase dashboard editor as is.
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
@@ -57,7 +57,7 @@ serveWithCors(async (req) => {
   const db = adminClient();
   const { data: needed, error: e0 } = await db.rpc('setup_needed');
   if (e0) return fail('Could not reach the database', 500);
-  if (!needed) return fail('SIM is already set up. Sign in instead.', 409);
+  if (!needed) return fail('QS is already set up. Sign in instead.', 409);
 
   let b: Record<string, any>;
   try { b = await req.json(); } catch { return fail('Bad request'); }

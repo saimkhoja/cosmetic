@@ -63,7 +63,7 @@ export const MAX_BARCODES = 60;
 export const barcodesOf = (p: { barcode?: string | null; barcodes?: string[] | null }) => (p.barcodes?.length ? p.barcodes : p.barcode ? [p.barcode] : []);
 /** Barcodes as typed or imported: separated by , ; or | (or new lines), spaces removed, repeats dropped. */
 export const splitBarcodes = (v: string) => [...new Set(v.split(/[,;|\n\r]+/).map((x) => x.replace(/\s+/g, '')).filter(Boolean))];
-/** A scanned or typed code: the item with that barcode (any of its barcodes), else the item with that SIM code. */
+/** A scanned or typed code: the item with that barcode (any of its barcodes), else the item with that QS code. */
 export const findByCode = <T extends { sku: string; barcode?: string | null; barcodes?: string[] | null }>(products: T[], code: string): T | undefined => {
   const c = code.replace(/\s+/g, ''); if (!c) return undefined;
   const x = codeIndex(products);
