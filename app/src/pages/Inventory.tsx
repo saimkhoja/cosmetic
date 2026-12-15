@@ -128,7 +128,9 @@ function ItemModal({ p, cost, rate, barcodes, onClose, onCats }: { p: Product | 
       set_cost: o.set_cost, set_price: o.set_price, pcs: o.pcs, piece: o.piece, net_cost: hasNet(o.net_cost) ? o.net_cost : null, qty_cartons: f.is_bundle ? 0 : Number(f.qc) || 0, qty_loose: Number(f.ql) || 0, reorder: Number(f.reorder) || 0, barcode: codes.map((x) => x.replace(/\s+/g, '')).filter(Boolean).join(';') } });
     // sold by weight (not a set): the pc price is the price of 1 kg
     if ((f.by_weight && !f.is_bundle) !== !!p?.by_weight) await rpc('set_by_weight', { p_id: id ?? p?.id, p_on: f.by_weight && !f.is_bundle });
-    await refresh('products', 'costs', 'stock', 'audit'); toast(p ? 'Item saved' : 'Item added'); onClose();
+    // the item is saved: close now and reload the lists in the background. Waiting for them (every item, cost and
+    // shop's stock, thousands of rows in a large shop) kept the form open for many seconds on a slow connection.
+    void refresh('products', 'costs', 'stock', 'audit'); toast(p ? 'Item saved' : 'Item added'); onClose();
   });
   const netHint = <span className="hint" style={{ display: 'block', margin: '-6px 0 12px' }}>{hasNet(o.net_cost)
     ? <>The net cost, {fUSD(o.net_cost)} per {o.is_bundle ? 'set' : 'carton'}, is this item's cost: sales, deliveries, stock value and margins use it, not the gross cost.</>
