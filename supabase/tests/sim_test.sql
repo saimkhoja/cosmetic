@@ -2413,6 +2413,24 @@ select t.put('gemv2', public.edit_grn(jsonb_build_object('id', t.get('ge'), 'lin
   'bill', jsonb_build_object('bill_no', 'E-1b', 'bill_date', t.get('gd5'), 'amount', 25, 'vat', 0, 'currency', 'USD')))::text);
 reset role;
 select t.ok(not (t.get('gemv2')::jsonb->>'moved')::boolean, 'the same bill date moves nothing');
+-- the wrong supplier chosen at the receipt: moved to the right one, with its bill
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('rsup', public.save_supplier('{"name":"Right Supplier","credit_days":15}')::text);
+select t.fails(format($$select public.edit_grn('{"id":"%s","supplier_id":"%s","lines":[{"product_id":"%s","qty":7},{"product_id":"%s","qty":2}]}')$$,
+  t.get('ge'), t.get('sup3'), t.get('lotion'), t.get('argan')), 'inactive', 'not to an inactive supplier');
+select public.edit_grn(jsonb_build_object('id', t.get('ge'), 'supplier_id', t.get('rsup'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'qty', 7), jsonb_build_object('product_id', t.get('argan'), 'qty', 2))));
+reset role;
+select t.ok((select supplier_id::text from grns where id = t.get('ge')::uuid) = t.get('rsup'), 'the receipt is now the right supplier''s');
+select t.ok((select l.amount from voucher_lines l join suppliers s on s.account_id = l.account_id where l.voucher_id = t.get('gebill')::uuid and s.id = t.get('rsup')::uuid) = 25
+  and not exists (select 1 from voucher_lines l join suppliers s on s.account_id = l.account_id where l.voucher_id = t.get('gebill')::uuid and s.id = t.get('sup')::uuid)
+  and (select bill_voucher_id::text from grns where id = t.get('ge')::uuid) = t.get('gebill'),
+  'its bill, same voucher, is owed to the right supplier and no longer to the wrong one');
+select t.ok((select narration from vouchers where source_type = 'grn' and source_id = t.get('ge')::uuid and status = 'posted') like '%from Right Supplier%'
+  and not exists (select 1 from purchases where supplier like 'Beauty Import SARL ' || (select no from grns where id = t.get('ge')::uuid))
+  and exists (select 1 from purchases where supplier = 'Right Supplier ' || (select no from grns where id = t.get('ge')::uuid)),
+  'its goods-in voucher and the purchase history name the right supplier');
+select t.ok(exists (select 1 from audit_log where action like 'Corrected % supplier Beauty Import SARL to Right Supplier%') and t.unbalanced() = 0, 'the activity log says so; the books balance');
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000b');
 select t.fails(format($$select public.delete_grn('%s', 'not mine')$$, t.get('ge')), 'Only the Admin', 'the warehouse does not delete a billed receipt');
@@ -2436,6 +2454,31 @@ select public.post_voucher(jsonb_build_object('type', 'payment', 'narration', 'E
 select t.fails(format($$select public.delete_grn('%s', 'paid already')$$, t.get('gp')), 'already (partly) paid', 'a receipt whose bill is (partly) paid is not deleted');
 select t.fails(format($$select public.edit_grn('{"id":"%s","lines":[{"product_id":"%s","qty":2}]}')$$, t.get('gp'), t.get('lotion')), 'already (partly) paid', 'nor corrected');
 reset role;
+-- but its supplier can still change: the bill and what was paid on it go to the new supplier
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('gpay2', public.post_voucher(jsonb_build_object('type', 'payment', 'narration', 'E-2 and on account', 'lines', jsonb_build_array(
+  jsonb_build_object('account', (select account_id from suppliers where id = t.get('sup')::uuid), 'side', 'Dr', 'amount', 1.5, 'currency', 'USD'),
+  jsonb_build_object('account', t.acc('CASH_HO'), 'side', 'Cr', 'amount', 1.5, 'currency', 'USD')),
+  'allocations', jsonb_build_array(jsonb_build_object('bill_id', t.get('gpbill'), 'amount', 0.5))))->>'id');
+select t.put('gpay1', (select voucher_id::text from bill_allocations where bill_id = t.get('gpbill')::uuid and voucher_id::text <> t.get('gpay2')));
+select t.as('00000000-0000-0000-0000-00000000000b');
+select t.fails(format($$select public.change_grn_supplier('%s', '%s')$$, t.get('gp'), t.get('rsup')), 'Only the Admin', 'the warehouse does not move a billed receipt');
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.change_grn_supplier(t.get('gp')::uuid, t.get('rsup')::uuid);
+reset role;
+select t.ok((select supplier_id::text from grns where id = t.get('gp')::uuid) = t.get('rsup')
+  and exists (select 1 from voucher_lines l join suppliers s on s.account_id = l.account_id where l.voucher_id = t.get('gpbill')::uuid and s.id = t.get('rsup')::uuid and l.side = 'Cr' and l.amount = 2),
+  'a receipt with a paid bill moves to the right supplier, its bill with it');
+select t.ok((select string_agg(s.name, ',') from voucher_lines l join suppliers s on s.account_id = l.account_id where l.voucher_id = t.get('gpay1')::uuid) = 'Right Supplier',
+  'a payment made for that bill alone moves whole');
+select t.ok((select l.amount from voucher_lines l join suppliers s on s.account_id = l.account_id where l.voucher_id = t.get('gpay2')::uuid and s.id = t.get('rsup')::uuid) = 0.5
+  and (select l.amount from voucher_lines l join suppliers s on s.account_id = l.account_id where l.voucher_id = t.get('gpay2')::uuid and s.id = t.get('sup')::uuid) = 1
+  and (select count(*) from vouchers where id = t.get('gpay2')::uuid and status = 'posted') = 1,
+  'a payment that also paid something else is split in the same voucher: only this bill''s part moves');
+select t.ok(round(t.outstanding(t.get('gpbill')::uuid), 2) = 0.5 and t.unbalanced() = 0, 'the bill still has 0.5 to pay; the books balance');
+select t.ok(exists (select 1 from audit_log where action like 'Corrected % from Beauty Import SARL: supplier Beauty Import SARL to Right Supplier, with the payments %'),
+  'the activity log names the payments that moved');
 
 -- ===== promo items on cash sales, and the monthly report: cash and credit =====
 set role authenticated;

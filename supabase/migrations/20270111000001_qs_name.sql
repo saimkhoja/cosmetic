@@ -1,12 +1,12 @@
 -- QuickSales: the app is called QS (QuickSales), no longer SIM. The messages the database gives say QS:
 -- - "QS is already set up", "This voucher was made by QS from ...", "This ledger is used by QS and cannot be deleted".
 -- - The activity log entry made when an installation was set up now reads "QS set up, Admin account created".
--- Already running QuickSales? Run this file once, after 20270109000001_bill_date_moves_receipt.sql. It changes only that log line.
+-- Already running QuickSales? Run this file once, after 20270110000001_grn_change_supplier.sql. It changes only that log line.
 
 -- stop at once if the update before this one was not run
 do $$ begin
-  if not exists (select 1 from pg_proc where proname = 'edit_grn' and pg_get_functiondef(oid) like '%goods received on%') then
-    raise exception 'Run supabase/migrations/20270109000001_bill_date_moves_receipt.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
+  if not exists (select 1 from pg_proc where proname = 'change_grn_supplier') then
+    raise exception 'Run supabase/migrations/20270110000001_grn_change_supplier.sql (and every earlier file) first, then this file. supabase/scripts/check_migrations.sql shows what is missing';
   end if;
 end $$;
 
