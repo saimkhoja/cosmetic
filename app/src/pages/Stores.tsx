@@ -9,7 +9,7 @@ import { useCategories, useCosts, useGrns, useLedgers, useProducts, useRefresh, 
 export const useNoStore = () => !!useSettings().data?.features?.no_warehouse;
 import { rpc, supabase } from '../lib/supabase';
 import { ctnTxt } from '../lib/units';
-import { dt, fUSD, sum, today } from '../lib/format';
+import { dt, fUSD, ld, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
 import { RejectTransfer, useAcceptTransfer } from '../components/StockArrivals';
@@ -445,7 +445,7 @@ function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
     if (!l.some((x) => x.qty > 0)) throw new Error('A receipt needs at least one item. To take it all back, delete it');
     await rpc('edit_grn_promo', { p: { id: g.id, ref, note, lines: l, promo: pl, ...(billed && b ? { bill: { bill_no: b.bill_no, bill_date: b.bill_date, due_date: b.due_date || null, currency: b.currency,
       rate: Number(b.rate) || null, amount: Number(b.amount), vat: Number(b.vat) || 0 } } : {}) } });
-    await refresh('grns', 'products', 'stock', 'audit'); toast(`${g.no} corrected${billed ? ' with its bill' : ''}${promoChanged ? `; promo items saved in ${where}` : ''}`); onClose();
+    await refresh('grns', 'products', 'stock', 'audit', 'arrivals'); toast(`${g.no} corrected${billed ? ' with its bill' : ''}${promoChanged ? `; promo items saved in ${where}` : ''}`); onClose();
   });
   return (
     <Modal title={`Correct ${g.no}`} icon="edit" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="grnsave" disabled={a.busy || !d || (!!blocked && !promoChanged)} onClick={() => void save()}><Icon n="check" /> {blocked ? 'Save promo items' : 'Save changes'}</button></>}>
@@ -472,8 +472,12 @@ function EditGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
         {billed && b ? <fieldset disabled={!!blocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><div className="card" style={{ background: 'var(--bg)', padding: 12 }} id="grnbill"><b>Bill {d.bill?.voucher}</b>
           <div className="frow three" style={{ marginTop: 8 }}>
             <div className="field"><label htmlFor="gbno">Supplier's bill number</label><input id="gbno" className="input" maxLength={60} value={b.bill_no} onChange={(e) => setB({ ...b, bill_no: e.target.value })} /></div>
-            <div className="field"><label htmlFor="gbdate">Bill date</label><input id="gbdate" className="input" type="date" value={b.bill_date} onChange={(e) => setB({ ...b, bill_date: e.target.value })} /></div>
+            <div className="field"><label htmlFor="gbdate">Bill date</label><input id="gbdate" className="input" type="date" max={today()} value={b.bill_date} onChange={(e) => {
+              // the due date keeps the same number of days after the bill date
+              const nd = e.target.value, days = (x: string) => new Date(x + 'T12:00:00').getTime();
+              setB({ ...b, bill_date: nd, due_date: nd && b.bill_date && b.due_date ? ld(days(nd) + days(b.due_date) - days(b.bill_date)) : b.due_date }); }} /></div>
             <div className="field"><label htmlFor="gbdue">Due date</label><input id="gbdue" className="input" type="date" value={b.due_date} onChange={(e) => setB({ ...b, due_date: e.target.value })} /></div></div>
+          {d.bill && b.bill_date && b.bill_date !== d.bill.bill_date ? <Note i="truck" warn>The goods will count as received on <b>{dt(b.bill_date + 'T12:00:00').split(',')[0]}</b>, not on {dt(g.received_at).split(',')[0]}: the receipt, its goods-in entry, the items' purchase history and the stock report move to that day with the bill. The supplier's statement and the books follow.</Note> : null}
           <div className="frow">
             <div className="field"><label htmlFor="gbamt">Amount (before VAT)</label><input id="gbamt" className="input" type="number" min="0" step="0.01" value={b.amount} onChange={(e) => setB({ ...b, amount: e.target.value })} /></div>
             <div className="field"><label htmlFor="gbvat">VAT</label><input id="gbvat" className="input" type="number" min="0" step="0.01" value={b.vat} placeholder="0" onChange={(e) => setB({ ...b, vat: e.target.value })} /></div>
