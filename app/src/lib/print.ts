@@ -8,10 +8,44 @@ import { barcodesOf } from './items';
 import { dt, esc, fCDF, fNum, fUSD, sum, toCDF, today } from './format';
 
 export function printHTML(html: string) {
+  prepare(html);
+  try { window.print(); } catch { /* printing unavailable */ }
+}
+function prepare(html: string) {
   const el = document.getElementById('print-area')!;
   el.innerHTML = html;
   pageStyle().textContent = /class="(receipt|ticket roll)/.test(html) ? rollPages(el, html) : '';
-  try { window.print(); } catch { /* printing unavailable */ }
+  return el;
+}
+
+/** Prints each document as a print job of its own, one after the other, for a printer that cuts only at the end of a
+ *  job (its driver ignores "cut each page"). Each goes through a fresh frame: Chrome holds back a page that calls
+ *  print() again and again, but not a new frame. With kiosk printing they print at once; otherwise the print window
+ *  comes up for each. `go` is asked before each one; it stops the rest by returning false. Returns how many printed. */
+export async function printEach(docs: string[], go: (i: number) => boolean = () => true) {
+  for (let i = 0; i < docs.length; i++) {
+    if (!go(i)) return i;
+    await printJob(docs[i]);
+  }
+  return docs.length;
+}
+async function printJob(html: string) {
+  const el = prepare(html);
+  const head = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'), (s) => s.outerHTML).join('');
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;left:-10000px;top:0;width:302px;height:10px;border:0';
+  f.srcdoc = `<!doctype html><html><head><meta charset="utf-8">${head}</head><body>${el.outerHTML}</body></html>`;
+  try {
+    await new Promise<void>((ok) => { f.onload = () => ok(); document.body.appendChild(f); });
+    const w = f.contentWindow!;
+    try { await w.document.fonts?.ready; } catch { /* print with what is loaded */ }
+    // Chrome waits in print() until the print window is closed; afterprint covers a browser that does not
+    await new Promise<void>((ok) => {
+      const t = setTimeout(ok, 120000);
+      w.addEventListener('afterprint', () => { clearTimeout(t); ok(); }, { once: true });
+      try { w.print(); } catch { clearTimeout(t); ok(); }
+    });
+  } finally { f.remove(); }
 }
 
 // Receipts, slips and roll tickets go on the 80 mm roll: no margins, and each one (a copy, a ticket) on a
@@ -236,7 +270,8 @@ export type TicketLayout = 'shelf' | 'label' | 'roll' | 'rollsm';
  *  and bold, the barcode number under it and a line to cut along), or a big bold ticket lying sideways (every price large, all at
  *  one size, in black boxes), or a small boxed one.
  *  Only the chosen units are printed (pcs also covers a set and its piece). Items with none of them are left out. */
-export function ticketsHTML(items: { p: Product; copies: number }[], rate: number, layout: TicketLayout, shopName = '', units: TicketUnit[] = ['pcs', 'half dzn', 'dzn', 'carton']) {
+/** Each ticket's html, one per copy; ticketsHTML puts them on pages of one print job. */
+export function ticketList(items: { p: Product; copies: number }[], rate: number, layout: TicketLayout, shopName = '', units: TicketUnit[] = ['pcs', 'half dzn', 'dzn', 'carton']) {
   const want = (u: { u: string; piece?: boolean }) => units.includes((u.u === 'set' || u.piece ? 'pcs' : u.u) as TicketUnit);
   const label = (u: { u: string; mult: number; piece?: boolean }) => (u.piece ? '1 piece' : u.u === 'pcs' ? 'pc' : u.u === 'half dzn' ? 'half dozen (6)' : u.u === 'dzn' ? 'dozen (12)' : u.u === 'carton' ? `carton (${u.mult})` : u.u);
   const one = (p: Product) => {
@@ -254,8 +289,10 @@ export function ticketsHTML(items: { p: Product; copies: number }[], rate: numbe
     if (layout === 'roll' || layout === 'rollsm') return `<div class="ticket roll${layout === 'rollsm' ? ' sm' : ''}"><div class="tk"><div class="tn"><div>${up(p.name).split(' ').map((w) => `<span>${w}</span>`).join(' ')}</div></div><div class="tps n${us.length}">${us.map((u) => `<div class="tp"><span>${up(label(u))}</span><b>${price(u)}</b></div>`).join('')}</div><div class="tf"><span>${up(p.sku)}</span><span>${up(shopName)}</span></div></div></div>`;
     return `<div class="ticket ${layout}"><div class="tn">${up(p.name)}</div><div class="tl">${us.map((u) => `<div class="tu"><span>${up(label(u))}</span><b>${fCDF(toCDF(u.usd, rate))}</b></div>`).join('')}</div><div class="tf"><span>${up(p.sku)}</span><span>${up(shopName)}</span></div></div>`;
   };
-  const all = items.flatMap((x) => { const t = one(x.p); return t ? Array.from({ length: Math.max(0, Math.min(200, x.copies)) }, () => t) : []; });
-  return all.join('<div class="pagebreak"></div>');
+  return items.flatMap((x) => { const t = one(x.p); return t ? Array.from({ length: Math.max(0, Math.min(200, x.copies)) }, () => t) : []; });
+}
+export function ticketsHTML(...a: Parameters<typeof ticketList>) {
+  return ticketList(...a).join('<div class="pagebreak"></div>');
 }
 
 /** Short reference of an order sent by a till with the old app, which printed no invoice for it. */

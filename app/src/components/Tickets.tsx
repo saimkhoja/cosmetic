@@ -2,7 +2,7 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { fCDF, toCDF } from '../lib/format';
-import { fitTickets, ticketsHTML, printHTML, type TicketLayout, type TicketUnit } from '../lib/print';
+import { fitTickets, ticketList, printEach, printHTML, type TicketLayout, type TicketUnit } from '../lib/print';
 import { unitLabel, unitsOf } from '../lib/units';
 import { findByCode, searchTexts } from '../lib/items';
 import { Empty, Modal, Note } from './ui';
@@ -38,12 +38,22 @@ export function TicketsModal({ products, rate, shopName, onClose }: { products: 
     setScanned({ ok: true, t: `${p.name}: ${Math.min(200, copies(p.id) + 1)} ticket${copies(p.id) + 1 === 1 ? '' : 's'}` });
   };
   const total = chosen.reduce((s, p) => s + copies(p.id), 0);
-  const html = useMemo(() => (chosen.length ? ticketsHTML(chosen.map((p) => ({ p, copies: copies(p.id) })), rate, layout, shopName, units) : ''), [n, products, rate, layout, shopName, units]); // eslint-disable-line react-hooks/exhaustive-deps
+  const docs = useMemo(() => (chosen.length ? ticketList(chosen.map((p) => ({ p, copies: copies(p.id) })), rate, layout, shopName, units) : []), [n, products, rate, layout, shopName, units]); // eslint-disable-line react-hooks/exhaustive-deps
+  const html = docs.join('<div class="pagebreak"></div>');
+  // on the receipt printer each ticket is a print job of its own, so a printer that cuts at the end of a job cuts
+  // under every ticket; label printers take them all in one job, a label per page
+  const [job, setJob] = useState<{ i: number; n: number } | null>(null), stop = useRef(false);
+  const print = async () => {
+    if (layout === 'label' || docs.length < 2) { printHTML(html); return; }
+    stop.current = false; setJob({ i: 1, n: docs.length });
+    try { await printEach(docs, (i) => { if (stop.current) return false; setJob({ i: i + 1, n: docs.length }); return true; }); } finally { setJob(null); }
+  };
   const prev = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (prev.current) fitTickets(prev.current); }, [html]);
   const pick = (l: TicketLayout) => { setLayout(l); try { localStorage.setItem('sim.tickets', l); } catch { /* not saved */ } };
   return (
-    <Modal title="Print price tickets" icon="tag" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Close</button><button className="btn primary" id="tprint" disabled={!total} onClick={() => printHTML(html)}><Icon n="printer" /> Print {total} ticket{total === 1 ? '' : 's'}</button></>}>
+    <Modal title="Print price tickets" icon="tag" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Close</button>{job ? <button className="btn" id="tstop" onClick={() => { stop.current = true; }}>Stop printing (ticket {job.i} of {job.n})</button>
+        : <button className="btn primary" id="tprint" disabled={!total} onClick={() => void print()}><Icon n="printer" /> Print {total} ticket{total === 1 ? '' : 's'}</button>}</>}>
       <div className="toolbar"><div className="seg"><button className={layout === 'shelf' ? 'on' : ''} onClick={() => pick('shelf')}>Shelf ticket, receipt printer 72 mm</button><button className={layout === 'label' ? 'on' : ''} onClick={() => pick('label')}>Label printer, 50 x 30 mm</button><button className={layout === 'roll' ? 'on' : ''} onClick={() => pick('roll')}>Receipt printer, big 100 x 70 mm</button><button className={layout === 'rollsm' ? 'on' : ''} onClick={() => pick('rollsm')}>Receipt printer, small 70 x 35 mm</button></div>
         <button className="btn sm" onClick={() => setN(Object.fromEntries(list.map((p) => [p.id, '1'])))}>1 of each shown</button>{chosen.length ? <button className="btn sm" onClick={() => setN({})}>Clear</button> : null}</div>
       <div className="field"><label>Prices on the ticket</label><div className="mchips" id="tunits">{([['pcs', 'Pcs'], ['half dzn', 'Half dozen'], ['dzn', 'Dozen'], ['carton', 'Carton']] as [TicketUnit, string][]).map(([u, l]) => <label key={u} className="chip" style={{ padding: '8px 12px', fontSize: 14, ...(units.includes(u) ? { background: 'var(--btn)', color: '#fff' } : {}) }}><input type="checkbox" checked={units.includes(u)} onChange={() => toggle(u)} /> {l}</label>)}</div>

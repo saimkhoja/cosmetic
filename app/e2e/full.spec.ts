@@ -12,7 +12,8 @@ const firstPw: Record<string, string> = {};
 
 async function open(browser: Browser) {
   const ctx = await browser.newContext({ acceptDownloads: true });
-  await ctx.addInitScript(() => { (window as unknown as { __prints: string[] }).__prints = []; window.print = () => { (window as unknown as { __prints: string[] }).__prints.push(document.getElementById('print-area')!.innerText); }; });
+  // also in the frame each price ticket prints from (a print job each): those are kept on the page
+  await ctx.addInitScript(() => { const top = window.top as unknown as { __prints: string[] }; if (window === window.top) top.__prints = []; window.print = () => { top.__prints.push(document.getElementById('print-area')!.innerText); window.dispatchEvent(new Event('afterprint')); }; });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => { throw e; });
   return { ctx, page };
@@ -291,7 +292,9 @@ test('a full day in SIM', async ({ browser }) => {
   await till.locator('#tunits label', { hasText: 'Half dozen' }).click();
   await till.locator('#tunits label', { hasText: 'Carton' }).click();
   await till.getByLabel('Tickets for Shea body lotion 400 ml').fill('3');
+  const before = (await prints(till)).length;
   await till.click('#tprint');
+  await expect.poll(async () => (await prints(till)).length).toBe(before + 3);   // 3 tickets, a print job each
   const tk = (await prints(till)).at(-1)!;
   expect(tk).toContain('SHEA BODY LOTION 400 ML'); expect(tk).toContain('14 250 CDF'); expect(tk).toContain('HALF DOZEN (6)'); expect(tk).not.toContain('CARTON');
   await till.locator('.modal footer').getByRole('button', { name: 'Close' }).click();
