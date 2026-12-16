@@ -31,7 +31,7 @@ const Tile = memo(function Tile({ p, rate, hot, left: lf, onAdd, only = false, h
     <button className="ptile" onClick={() => onAdd(p.id)}><span className="ptop"><span className="ico"><Icon n={p.is_bundle ? 'gift' : catIcon(p.category)} /></span>
       <span className="tchips">{hot ? <span className="chip hot">Hot</span> : null}{p.is_bundle ? <span className="chip">set + piece</span> : us.length > 1 ? <span className="chip">{us.map((x) => SHORT[x.u] ?? x.u).join(' · ')}</span> : null}</span></span>
       <span className="nm">{p.name}</span><span className="pr">{us.length ? <>{fCDF(toCDF(us[0].usd, rate))}<small> / {us[0].u === 'pcs' ? p.stock_unit : unitLabel(us[0])}</small></> : <small>no price</small>}</span>
-      {hide && lf > 0 ? null : <span className={`st ${lf <= 0 ? 'neg' : ''}`}>{lf > 0 ? lf + ' in shop' : lf === 0 || hide ? (only ? 'None left' : 'None left, sells on order') : Math.abs(lf) + ' on order'}</span>}</button>
+      {hide ? null : <span className={`st ${lf <= 0 ? 'neg' : ''}`}>{lf > 0 ? lf + ' in shop' : lf === 0 ? (only ? 'None left' : 'None left, sells on order') : Math.abs(lf) + ' on order'}</span>}</button>
   );
 });
 const SHORT: Record<string, string> = { 'half dzn': '½ dz', dzn: 'dz', carton: 'ctn', 'half ctn': '½ ctn', 'quarter ctn': '¼ ctn' };
@@ -300,7 +300,7 @@ export default function Till() {
     setCart((c) => { const l = c.find((x) => x.pid === pid && x.ui === i); return l ? (p.by_weight ? c : c.map((x) => (x === l ? { ...x, qty: x.qty + 1 } : x))) : [...c, { pid, ui: i, qty: 1 }]; });
     hi(keyOf({ pid, ui: i }));
     if (p.by_weight) setTimeout(() => { const el = document.getElementById('q-' + keyOf({ pid, ui: i })) as HTMLInputElement | null; el?.focus(); el?.select(); }, 60);
-    if (!us[i].piece && left(p) - us[i].mult < 0) toast(seeStock ? `${p.name}: selling on order, the shop is ${Math.abs(left(p) - us[i].mult)} short` : `${p.name}: selling on order, not enough in the shop`, 'warn');
+    if (seeStock && !us[i].piece && left(p) - us[i].mult < 0) toast(`${p.name}: selling on order, the shop is ${Math.abs(left(p) - us[i].mult)} short`, 'warn');
   };
   const addRef = useRef(add); addRef.current = add;
   const tap = useCallback((pid: string) => addRef.current(pid), []);
@@ -511,7 +511,7 @@ export default function Till() {
         {sells && last ? <button className="btn sm" onClick={() => setView(last)} title={`Last sale ${last.no}, ${fCDF(last.total)}`} aria-label="Last sale"><Icon n="receipt" /><span className="lbl">Last sale</span></button> : null}
         {cart.length || customer ? <button className="iconbtn dark" onClick={() => (cart.length ? guarded(`cleared the sale for ${custName(customer)}: ${T.count} ${T.count === 1 ? 'item' : 'items'}, ${fCDF(T.total)}`, () => resetSale('cleared')) : resetSale())} title="Clear" aria-label="Clear sale"><Icon n="trash" /></button> : null}</div>
       {priced.length ? <div className="lhead" aria-hidden="true"><span>#</span><span>Item</span><span className="c">Qty</span><span className="r">Price</span><span className="r">Amount</span><span /></div> : null}
-      <div className="lines">{priced.length ? priced.map((l, i) => { const k = keyOf(l), on = sel?.k === k, short = !l.u.piece && st(l.p).qty - (inCart.get(l.pid) ?? 0) < 0, many = unitsOf(l.p).length > 1; return (
+      <div className="lines">{priced.length ? priced.map((l, i) => { const k = keyOf(l), on = sel?.k === k, short = seeStock && !l.u.piece && st(l.p).qty - (inCart.get(l.pid) ?? 0) < 0, many = unitsOf(l.p).length > 1; return (
         <div key={k} id={'ln-' + k} className={`line ${on ? 'on' : ''} ${on && flash ? 'flash' : ''}`} onClick={() => { if (!on) setSel({ k, n: (sel?.n ?? 0) + 1 }); }}>
           <span className="no">{i + 1}</span>
           <div className="li"><div className="ln">{l.p.name}</div>{many || short || l.u.u !== 'pcs' ? <div className="lp">{many ? <button className="uchip" onClick={() => setPick({ pid: l.pid, k })} title="Change unit">{unitLabel(l.u)} <Icon n="edit" /></button> : l.u.u !== 'pcs' ? <span className="uchip">{unitLabel(l.u)}</span> : null}{short ? <span className="chip warn">on order</span> : null}</div> : null}</div>

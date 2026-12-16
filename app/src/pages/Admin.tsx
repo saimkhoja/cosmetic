@@ -259,7 +259,7 @@ const SWITCHES: Record<string, string> = {
   cash_change: 'Enter the cash received: the till shows the change to give and prints the cash received and the change on the receipt',
   usd_pay: 'Accept payment in USD (and CDF): the cashier enters the dollars and Francs received, the dollars counted at the internal rate; change is in CDF, or whole dollars plus CDF',
   till_passcode: 'Till passcode for till operators, the one you give each of them under Users (the shield on their row). They can type it or scan it from a barcode; each use is in the activity log',
-  till_stock: 'Till operators see the stock: how many of each item the shop has, on the items at the till and in Price check. Off: they see the prices only, and "None left" when nothing is left. Shop Admins always see it',
+  till_stock: 'Till operators see the stock: how many of each item the shop has, on the items at the till and in Price check. Off: they see only the item names and prices, nothing about stock. Shop Admins always see it',
   till_tickets: 'Till operators print price tickets for the shelves, with the Tickets button at the till. Off: only Shop Admins print them',
   one_copy: 'Print one copy of each invoice: the customer copy only, at every till. Off: two copies, one for the customer and one for the shop',
   vendeurs: 'Vendeurs (goods on credit): the shop admin keeps vendeurs with a credit period and a credit limit, gives them goods on credit at the till, takes their payments, gives promo items from the stock (not invoiced) and keeps or settles the monthly promo report',

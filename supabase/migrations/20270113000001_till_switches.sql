@@ -1,6 +1,6 @@
 -- QuickSales: two new switches in Settings, for the till operators (both off unless the Admin turns them on):
 -- - till_stock: till operators see how much of each item the shop has (on the item tiles, in Price check and in the
---   messages at the till). Off, they see only the prices; "None left" still shows when nothing is left.
+--   messages at the till). Off, they see only the item names and prices, nothing about stock.
 -- - till_tickets: till operators can print price tickets for the shelves from the till. Off, the Tickets button is
 --   not there for them. Shop Admins always see the stock and can print tickets.
 -- Already running QuickSales? Run this file once, after 20270112000001_decimal_sales.sql. It changes no data.
