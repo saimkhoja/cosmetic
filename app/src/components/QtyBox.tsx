@@ -5,8 +5,9 @@ import { kgOf } from '../lib/units';
 
 /** What is typed counts when Enter is pressed or the box is left; Escape puts the quantity back. An empty box or 0
  *  keeps the quantity (✕ removes the line), and a barcode scanned into the box by mistake is not taken as one. */
-/** `kg`: an item sold by weight, its quantity in kg with up to 3 decimals (a comma works as the point). */
-export function QtyBox({ qty, label, onSet, onDone, kg = false, id }: { qty: number; label: string; onSet: (n: number) => void; onDone?: () => void; kg?: boolean; id?: string }) {
+/** `kg`: an item sold by weight, its quantity in kg with up to 3 decimals (a comma works as the point). Any other item
+ *  takes whole numbers: a weight typed for it (0.3) is refused with a word on how to sell it by the kg, never read as 3. */
+export function QtyBox({ qty, label, onSet, onDone, kg = false, id, name }: { qty: number; label: string; onSet: (n: number) => void; onDone?: () => void; kg?: boolean; id?: string; name?: string }) {
   const [v, setV] = useState<string | null>(null), toast = useToast();
   const typed = useRef<string | null>(null);   // what is typed, read when the box is left (state is a render late)
   const edit = (x: string | null) => { typed.current = x; setV(x); };
@@ -20,12 +21,16 @@ export function QtyBox({ qty, label, onSet, onDone, kg = false, id }: { qty: num
       else if (w !== qty) onSet(w);
       return;
     }
+    if (/[.,]/.test(t)) {
+      toast(`${name ?? 'This item'} is sold in whole pcs, so ${t.trim()} cannot be sold. To sell part of a kg, the Admin ticks "Sold by weight" on the item in Inventory.`, 'warn');
+      return;
+    }
     const n = parseInt(t, 10);
     if (t.length > 5) toast('That looks like a barcode, not a quantity. Scan in the search box.', 'warn');
     else if (n > 0 && n !== qty) onSet(n);
   };
-  return <input id={id} className={`qin ${kg ? 'kg' : ''}`} inputMode={kg ? 'decimal' : 'numeric'} pattern={kg ? undefined : '[0-9]*'} autoComplete="off" aria-label={label} value={v ?? String(qty)}
-    onFocus={(e) => e.target.select()} onChange={(e) => edit(kg ? e.target.value.replace(/[^\d.,]/g, '') : e.target.value.replace(/\D/g, ''))} onBlur={done}
+  return <input id={id} className={`qin ${kg ? 'kg' : ''}`} inputMode={kg ? 'decimal' : 'numeric'} pattern={kg ? undefined : '[0-9.,]*'} autoComplete="off" aria-label={label} value={v ?? String(qty)}
+    onFocus={(e) => e.target.select()} onChange={(e) => edit(e.target.value.replace(/[^\d.,]/g, ''))} onBlur={done}
     onKeyDown={(e) => {
       if (e.key !== 'Enter' && e.key !== 'Escape') return;
       e.preventDefault();
