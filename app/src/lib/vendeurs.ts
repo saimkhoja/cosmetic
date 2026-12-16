@@ -45,8 +45,8 @@ export function vendeurPayment(balance: number, usd: number | string, cdf: numbe
 /** A line of a sale to a vendeur: the item's selling price in USD for the unit (set by the Admin) × the quantity, in
  *  cents; the same in Francs at the internal rate `ir`, a whole number of FC a unit. Mirrors vendeur_sale on the server. */
 export function saleLine(p: Pick<Product, 'id'>, u: Unit, qty: number, ir: number) {
-  const q = Math.max(0, Math.floor(Number(qty) || 0)), price = Math.round(u.usd * ir);
-  return { pid: p.id, unit: u, qty: q, usd: c2(u.usd * q), priceCdf: price, cdf: price * q };
+  const q = Math.round(Math.max(0, Number(qty) || 0) * 1000) / 1000, price = Math.round(u.usd * ir);   // up to 3 decimals (0.3 kg)
+  return { pid: p.id, unit: u, qty: q, usd: c2(u.usd * q), priceCdf: price, cdf: Math.round(price * q) };
 }
 /** What a vendeur owes for the sale: the lines' USD added up (each already in cents), and the Francs of the sale. */
 export function saleTotals(lines: { usd: number; cdf: number; qty: number }[]) {

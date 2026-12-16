@@ -11,7 +11,7 @@ import { rows, rpc, supabase } from '../lib/supabase';
 import { DeleteInvoice } from './Shop';
 import { getDevice, peekInvoiceNo, takeInvoiceNo } from '../offline/store';
 import { deviceFor } from '../offline/device';
-import { unitLabel, unitsOf, type Unit } from '../lib/units';
+import { qtyOf, unitLabel, unitsOf, type Unit } from '../lib/units';
 import { bookRate, dt, fCDF, fUSD, ld, sum, today } from '../lib/format';
 import { printHTML, promoReportHTML, receiptHTML, saleCopies, vendeurPaymentHTML, vendeurStatementHTML } from '../lib/print';
 import { Dual2, Empty, Head, Kpi, Modal, Note, num, useAction, useToast } from '../components/ui';
@@ -396,18 +396,18 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
   const ql = q.trim().toLowerCase();
   const found = ql ? sellable.filter((p) => (p.name + ' ' + p.sku + ' ' + p.category + ' ' + (p.barcodes ?? []).join(' ')).toLowerCase().includes(ql))
     .sort((x, y) => Number(stockOf(y.id) > 0) - Number(stockOf(x.id) > 0) || x.name.localeCompare(y.name)).slice(0, 30) : [];
-  const lines = rows.map((r) => { const p = byId.get(r.pid), u = p ? sellUnits(p)[r.ui] : undefined; return p && u ? { r, p, u, ...saleLine(p, u, parseInt(r.qty) || 0, ir) } : null; })
+  const lines = rows.map((r) => { const p = byId.get(r.pid), u = p ? sellUnits(p)[r.ui] : undefined; return p && u ? { r, p, u, ...saleLine(p, u, qtyOf(r.qty), ir) } : null; })
     .filter((x): x is NonNullable<typeof x> => !!x);
   const T = saleTotals(lines.filter((l) => l.qty > 0));
   const warns = v ? creditWarnings(v, T.usd) : [];
   const due = v ? ld(new Date(day + 'T12:00:00').getTime() + v.credit_days * 864e5) : '';
   // "Sell only what is in stock" (Settings): a credit sale stops at what the shop (or the central store) holds
   const stockOnly = !!settings.data?.features?.stock_only;
-  const baseOf = (pid: string, rs = rows) => sum(rs.filter((r) => r.pid === pid), (r) => { const p = byId.get(r.pid), u = p ? sellUnits(p)[r.ui] : undefined; return u && !u.piece ? u.mult * (parseInt(r.qty) || 0) : 0; });
+  const baseOf = (pid: string, rs = rows) => sum(rs.filter((r) => r.pid === pid), (r) => { const p = byId.get(r.pid), u = p ? sellUnits(p)[r.ui] : undefined; return u && !u.piece ? u.mult * qtyOf(r.qty) : 0; });
   const add = (p: Product, ui: number) => {
     const u = sellUnits(p)[ui];
     if (stockOnly && u && !u.piece && baseOf(p.id) + u.mult > stockOf(p.id)) { toast(stockOf(p.id) > 0 ? `${p.name}: only ${stockOf(p.id)} ${p.stock_unit} left in the ${where}` : `${p.name}: none left in the ${where}`, 'bad'); return; }
-    setRows((rs) => { const i = rs.findIndex((r) => r.pid === p.id && r.ui === ui); return i >= 0 ? rs.map((r, k) => (k === i ? { ...r, qty: String((parseInt(r.qty) || 0) + 1) } : r)) : [...rs, { pid: p.id, ui, qty: '1' }]; });
+    setRows((rs) => { const i = rs.findIndex((r) => r.pid === p.id && r.ui === ui); return i >= 0 ? rs.map((r, k) => (k === i ? { ...r, qty: String(Math.round((qtyOf(r.qty) + 1) * 1000) / 1000) } : r)) : [...rs, { pid: p.id, ui, qty: '1' }]; });
   };
   const setQty = (k: number, qty: string) => setRows((rs) => rs.map((r, i) => (i === k ? { ...r, qty } : r)));
   const drop = (k: number) => setRows((rs) => rs.filter((_, i) => i !== k));
@@ -484,7 +484,7 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
           {!lines.length ? <Empty i="cart" t="Add items from the left" /> : <div className="tw"><table className="t" id="saletable" style={{ fontSize: 13.5 }}><thead><tr><th>Item</th><th style={{ width: 86 }}>Qty</th><th className="r">Price</th><th className="r">Amount</th><th /></tr></thead><tbody>
             {lines.map((l, k) => <tr key={l.r.pid + l.r.ui}>
               <td><b>{l.p.name}</b><div className="code">{unitLabel(l.u)}{stockOf(l.p.id) < l.qty * (l.u.piece ? 0 : l.u.mult) ? <span className="bad"> · {stockOf(l.p.id)} in {where}</span> : null}</div></td>
-              <td><input className="input" type="number" min="1" inputMode="numeric" value={l.r.qty} style={{ minHeight: 38, padding: '0 8px' }} onChange={(e) => setQty(k, e.target.value)} aria-label={`Quantity of ${l.p.name}`} /></td>
+              <td><input className="input" type="number" min="0" step="any" inputMode={l.u.piece ? 'numeric' : 'decimal'} value={l.r.qty} style={{ minHeight: 38, padding: '0 8px' }} onChange={(e) => setQty(k, e.target.value)} aria-label={`Quantity of ${l.p.name}`} /></td>
               <td className="r nw">{fUSD(l.u.usd)}<div className="code">{fCDF(l.priceCdf)}</div></td>
               <td className="r nw"><b>{fUSD(l.usd)}</b></td>
               <td><button type="button" className="btn sm" onClick={() => drop(k)} title="Remove" aria-label={`Remove ${l.p.name}`}><Icon n="x" /></button></td></tr>)}
@@ -559,7 +559,7 @@ function CreditInvoices({ vendeurs, shop: pick, onClose }: { vendeurs: Vendeur[]
 function EditCreditSale({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
   const refresh = useRefresh(), toast = useToast(), a = useAction();
   const [qty, setQty] = useState(inv.items.map((i) => String(i.qty))), [reason, setReason] = useState('');
-  const q = (k: number) => Math.max(0, parseInt(qty[k]) || 0), lineUsd = (k: number) => Math.round(Number(inv.items[k].price_usd ?? 0) * q(k) * 100) / 100;
+  const q = (k: number) => qtyOf(qty[k]), lineUsd = (k: number) => Math.round(Number(inv.items[k].price_usd ?? 0) * q(k) * 100) / 100;
   const total = Math.round(sum(inv.items.map((_, k) => k), lineUsd) * 100) / 100, was = Number(inv.credit_usd ?? 0);
   const save = () => a.run(async () => {
     if (!inv.items.some((_, k) => q(k) > 0)) throw new Error('Keep at least one line. To take it all back, delete the invoice');
@@ -572,7 +572,7 @@ function EditCreditSale({ inv, onClose }: { inv: Invoice; onClose: () => void })
       <Note i="shield">{inv.customer}: change quantities or set a line to 0 to remove it. Each line keeps its price in USD. The stock and what the vendeur owes are corrected, and the change is kept on the invoice.</Note>
       <div className="tw"><table className="t"><thead><tr><th>Item</th><th>Unit</th><th className="r">Price</th><th style={{ width: 110 }}>Qty</th><th className="r">Line</th></tr></thead><tbody>
         {inv.items.map((it, k) => <tr key={k}><td><b>{it.name}</b></td><td><span className="uchip">{it.piece ? '1 piece' : it.unit}</span></td><td className="r">{fUSD(Number(it.price_usd ?? 0))}</td>
-          <td><input className="input" data-cq={k} type="number" min="0" step="1" inputMode="numeric" value={qty[k]} style={{ minHeight: 42 }} onChange={(e) => setQty(qty.map((x, j) => (j === k ? e.target.value : x)))} aria-label={`Quantity of ${it.name}`} /></td>
+          <td><input className="input" data-cq={k} type="number" min="0" step="any" inputMode={inv.items[k].piece ? 'numeric' : 'decimal'} value={qty[k]} style={{ minHeight: 42 }} onChange={(e) => setQty(qty.map((x, j) => (j === k ? e.target.value : x)))} aria-label={`Quantity of ${it.name}`} /></td>
           <td className="r"><b>{fUSD(lineUsd(k))}</b></td></tr>)}
       </tbody></table></div>
       <div className="field"><label>Reason for the change</label><input id="cereason" className="input" maxLength={80} placeholder="e.g. Vendeur returned 2 cartons" value={reason} onChange={(e) => setReason(e.target.value)} /></div>

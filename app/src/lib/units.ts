@@ -50,6 +50,8 @@ export interface CartLine { pid: string; ui: number; qty: number }
 export const lineAmount = (price: number, qty: number) => Math.round(price * qty);
 /** A weight as typed: kg above 0 with at most 3 decimals, else null. */
 export const kgOf = (t: string) => { const s = t.trim().replace(',', '.'); if (!/^\d{1,7}(\.\d{1,3})?$/.test(s)) return null; const n = Number(s); return n > 0 ? Math.round(n * 1000) / 1000 : null; };
+/** A quantity as typed, for any item: 0 or more with at most 3 decimals (0.3, 1,5), else 0. */
+export const qtyOf = (t: string) => kgOf(t) ?? 0;
 /** A discount on an invoice: a percentage, or an amount in CDF whose percentage follows from the total. */
 export type Disc = number | { amount: number };
 export const MAX_DISC = 30;
