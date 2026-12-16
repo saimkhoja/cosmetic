@@ -2297,8 +2297,6 @@ select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","devi
   gen_random_uuid(), t.get('kgno'), t.get('dev2'), t.get('kgr'), t.get('apple'), t.get('kgp')), 'at most 3 decimals', 'a weight has at most 3 decimals');
 select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","items":[{"product_id":"%s","unit":"kg","mult":1,"qty":0,"price":%s}]}')$$,
   gen_random_uuid(), t.get('kgno'), t.get('dev2'), t.get('kgr'), t.get('apple'), t.get('kgp')), 'above 0', 'a weight is above 0');
-select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","items":[{"product_id":"%s","mult":1,"qty":1.5,"price":%s}]}')$$,
-  gen_random_uuid(), t.get('kgno'), t.get('dev2'), t.get('kgr'), t.get('lotion'), t.get('lot_price')), 'whole number', 'an item not sold by weight stays whole');
 select t.put('kgres', public.submit_invoice(jsonb_build_object('id', t.get('kgi'), 'no', t.get('kgno'), 'device_id', t.get('dev2'), 'rate', t.get('kgr')::numeric, 'vat_rate', 16, 'customer', 'A',
   'items', jsonb_build_array(jsonb_build_object('product_id', t.get('apple'), 'unit', 'kg', 'mult', 1, 'qty', 0.555, 'price', t.get('kgp')::bigint))))::text);
 reset role;
@@ -2316,7 +2314,7 @@ select t.ok((select qty = 1.25 and line = round(t.get('kgp')::bigint * 1.25) fro
   and (select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('apple')::uuid) = 8.75, 'editing the weight changes the line and the stock');
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
-select t.fails(format($$select public.edit_invoice('%s', '[{"line_no":1,"qty":"1.2345"}]', 0, 'weighed again')$$, t.get('kgi')), 'whole numbers', 'an edited weight has at most 3 decimals too');
+select t.fails(format($$select public.edit_invoice('%s', '[{"line_no":1,"qty":"1.2345"}]', 0, 'weighed again')$$, t.get('kgi')), 'at most 3 decimals', 'an edited weight has at most 3 decimals too');
 select public.delete_invoice(t.get('kgi')::uuid, 'test sale by weight');
 reset role;
 select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('apple')::uuid) = 10, 'deleting it puts the 1.25 kg back');
@@ -2865,5 +2863,49 @@ select t.as('00000000-0000-0000-0000-00000000000a');
 select t.fails(format($$select public.delete_account('%s')$$, t.acc('TRANSIT')), 'used by QS', 'a ledger the app uses says QS, not SIM');
 reset role;
 select t.ok(exists (select 1 from audit_log where action = 'QS set up, Admin account created') and not exists (select 1 from audit_log where action like 'SIM set up%'), 'the activity log says QS was set up');
+
+-- ---------- every item can be sold in decimals, not only those sold by weight ----------
+reset role;
+insert into shop_stock (shop_id, product_id, qty) values (t.get('gom')::uuid, t.get('lotion')::uuid, 50) on conflict (shop_id, product_id) do update set qty = shop_stock.qty + 50;
+select t.put('dq0', t.qty_at(t.get('gom'), t.get('lotion'))::text);
+select t.put('dqp', (select app.to_cdf(price_usd, rate)::text from products, settings where products.id = t.get('lotion')::uuid and settings.id = 1)),
+  t.put('dqr', (select rate::text from settings where id = 1));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('dqi', gen_random_uuid()::text), t.put('dqno', t.nextno(t.get('dev2')));
+select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":"0.3333","price":%s}]}')$$,
+  gen_random_uuid(), t.get('dqno'), t.get('dev2'), t.get('dqr'), t.get('lotion'), t.get('dqp')), 'at most 3 decimals', 'a quantity has at most 3 decimals');
+select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","items":[{"product_id":"%s","piece":true,"qty":"1.5","price":100}]}')$$,
+  gen_random_uuid(), t.get('dqno'), t.get('dev2'), t.get('dqr'), t.get('brush')), 'sold whole', 'a piece of a set is still sold whole');
+select t.put('dqres', public.submit_invoice(jsonb_build_object('id', t.get('dqi'), 'no', t.get('dqno'), 'device_id', t.get('dev2'), 'rate', t.get('dqr')::numeric, 'vat_rate', 16, 'customer', 'A',
+  'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', '0.3', 'price', t.get('dqp')::bigint))))::text);
+reset role;
+select t.ok((select qty = 0.3 and unit = 'pcs' and line = round(t.get('dqp')::bigint * 0.3) from invoice_items where invoice_id = t.get('dqi')::uuid)
+  and (t.get('dqres')::jsonb->>'total')::bigint = round(t.get('dqp')::bigint * 0.3), '0.3 of an item not sold by weight is sold as 0.3, not 3');
+select t.ok(t.qty_at(t.get('gom'), t.get('lotion')) = t.get('dq0')::numeric - 0.3, 'the stock goes down by 0.3');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select public.edit_invoice(t.get('dqi')::uuid, jsonb_build_array(jsonb_build_object('line_no', 1, 'qty', '1.5')), 0, 'one and a half');
+reset role;
+select t.ok((select qty = 1.5 from invoice_items where invoice_id = t.get('dqi')::uuid) and t.qty_at(t.get('gom'), t.get('lotion')) = t.get('dq0')::numeric - 1.5,
+  'an invoice is edited to 1.5 and the stock follows');
+select t.ok(t.unbalanced() = 0, 'a sale in decimals keeps the books balanced');
+-- a credit sale to a vendeur in decimals, then edited
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('dvi', gen_random_uuid()::text);
+select t.put('dvs', public.vendeur_sale(jsonb_build_object('id', t.get('dvi'), 'no', t.nextno(t.get('dev2')), 'device_id', t.get('dev2'), 'vendeur_id', t.get('v_sale'),
+  'items', jsonb_build_array(jsonb_build_object('product_id', t.get('tomate'), 'unit', 'pcs', 'mult', 1, 'qty', '0.5'))))::text);
+select t.ok((select qty = 0.5 and line_usd = 7.76 from invoice_items where invoice_id = t.get('dvi')::uuid) and (t.get('dvs')::jsonb->>'credit_usd')::numeric = 7.76,
+  'a vendeur takes 0.5 pc at $15.52: owes $7.76');
+reset role;
+update settings set features = coalesce(features, '{}') || '{"credit_edit":true}' where id = 1;
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select public.edit_vendeur_sale(t.get('dvi')::uuid, jsonb_build_array(jsonb_build_object('line_no', 1, 'qty', '0.25')), 'quarter only');
+reset role;
+select t.ok((select qty = 0.25 and line_usd = 3.88 from invoice_items where invoice_id = t.get('dvi')::uuid) and (select credit_usd = 3.88 from invoices where id = t.get('dvi')::uuid),
+  'a credit sale is edited to 0.25');
+select t.ok(t.unbalanced() = 0, 'a credit sale in decimals keeps the books balanced');
 
 \echo ALL TESTS PASSED

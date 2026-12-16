@@ -37,6 +37,7 @@ const Tile = memo(function Tile({ p, rate, hot, left: lf, onAdd, only = false }:
 const SHORT: Record<string, string> = { 'half dzn': '½ dz', dzn: 'dz', carton: 'ctn', 'half ctn': '½ ctn', 'quarter ctn': '¼ ctn' };
 /** A line of the sale: one item in one unit. */
 const keyOf = (l: { pid: string; ui: number }) => l.pid + ':' + l.ui;
+const r3q = (x: number) => Math.round(x * 1000) / 1000;
 type Priced = ReturnType<typeof cartPriced>[number];
 // a unit by its name: a half carton can be as many pcs as a dozen (lines saved without a name fall back to their pcs)
 const unitKey = (x: { product_id: string; mult: number; piece: boolean; unit?: string }) => `${x.product_id}:${x.piece ? 'piece' : x.unit ?? 'x' + x.mult}`;
@@ -317,9 +318,9 @@ export default function Till() {
   const step = (k: string, d: number) => {
     const l = cart.find((x) => keyOf(x) === k); if (!l) return;
     if (l.qty + d <= 0) { guarded(`removed ${lineText(k)} from the sale`, () => remove(k)); return; }
-    const go = () => { setCart((c) => c.map((x) => (keyOf(x) === k ? { ...x, qty: x.qty + d } : x))); hi(k); };
+    const go = () => { setCart((c) => c.map((x) => (keyOf(x) === k ? { ...x, qty: r3q(x.qty + d) } : x))); hi(k); };
     const u = lineU(k); if (d > 0 && u && !u.piece && noRoom(l.pid, u.mult * d)) return;
-    if (d < 0) guarded(`lowered ${lineText(k)} to ${l.qty + d}`, go); else go();
+    if (d < 0) guarded(`lowered ${lineText(k)} to ${r3q(l.qty + d)}`, go); else go();
   };
   // a quantity typed in the line's box, for an item bought many at a time
   const setQty = (k: string, n: number) => {
@@ -512,7 +513,7 @@ export default function Till() {
         <div key={k} id={'ln-' + k} className={`line ${on ? 'on' : ''} ${on && flash ? 'flash' : ''}`} onClick={() => { if (!on) setSel({ k, n: (sel?.n ?? 0) + 1 }); }}>
           <span className="no">{i + 1}</span>
           <div className="li"><div className="ln">{l.p.name}</div>{many || short || l.u.u !== 'pcs' ? <div className="lp">{many ? <button className="uchip" onClick={() => setPick({ pid: l.pid, k })} title="Change unit">{unitLabel(l.u)} <Icon n="edit" /></button> : l.u.u !== 'pcs' ? <span className="uchip">{unitLabel(l.u)}</span> : null}{short ? <span className="chip warn">on order</span> : null}</div> : null}</div>
-          <div className="qty"><button onClick={() => step(k, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox id={'q-' + k} kg={!!l.p.by_weight} qty={l.qty} label={l.p.by_weight ? `Weight in kg of ${l.p.name}` : `Quantity of ${l.p.name}`} onSet={(n) => setQty(k, n)} onDone={() => scan.current?.focus()} /><button onClick={() => step(k, 1)} aria-label="One more"><Icon n="plus" /></button></div>
+          <div className="qty"><button onClick={() => step(k, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox id={'q-' + k} name={l.p.name} kg={!!l.p.by_weight} whole={!!l.u.piece} qty={l.qty} label={l.p.by_weight ? `Weight in kg of ${l.p.name}` : `Quantity of ${l.p.name}`} onSet={(n) => setQty(k, n)} onDone={() => scan.current?.focus()} /><button onClick={() => step(k, 1)} aria-label="One more"><Icon n="plus" /></button></div>
           <span className="lpr"><small>× </small>{fNum(l.price)}</span>
           <b className="lt">{fNum(lineAmount(l.price, l.qty))}</b>
           <button className="rm" onClick={(e) => { e.stopPropagation(); guarded(`removed ${lineText(k)} from the sale`, () => remove(k)); }} title="Remove from the sale" aria-label="Remove item"><Icon n="x" /></button></div>); })
@@ -732,7 +733,7 @@ function OrderEditor({ o, init, byId, snap, onClose, onReject, onApprove }: { o:
   const rate = snap.settings.rate, priced = quotedPrices(cartPriced(lines.filter((l) => byId.has(l.pid)), byId, rate), o), T = totals(priced, dp, snap.settings.vat);
   const ref = o.invoice_no ? 'Invoice ' + o.invoice_no : 'Order ' + orderRef(o.id), prints = !o.invoice_no || changedFrom(o, priced, T.disc), problem = discProblem(dp, T.gross);
   const ql = q.trim().toLowerCase(), found = ql ? snap.products.filter((p) => p.name.toLowerCase().includes(ql)).slice(0, 8) : [];
-  const chg = (i: number, d: number) => setLines((c) => c.flatMap((l, k) => (k !== i ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: l.qty + d }])));
+  const chg = (i: number, d: number) => setLines((c) => c.flatMap((l, k) => (k !== i ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: r3q(l.qty + d) }])));
   const unit = (i: number, ui: number) => setLines((c) => c.map((l, k) => (k === i ? { ...l, ui } : l)));
   const add = (p: Product) => { setLines((c) => { const l = c.find((x) => x.pid === p.id && x.ui === 0); return l ? c.map((x) => (x === l ? { ...x, qty: x.qty + 1 } : x)) : [...c, { pid: p.id, ui: 0, qty: 1 }]; }); setQ(''); };
   return (
@@ -745,7 +746,7 @@ function OrderEditor({ o, init, byId, snap, onClose, onReject, onApprove }: { o:
       <div className="tw"><table className="t"><thead><tr><th>Item</th><th>Unit</th><th className="r">Price</th><th style={{ width: 150 }}>Qty</th><th className="r">Line</th></tr></thead><tbody>
         {priced.map((l, i) => <tr key={l.pid + ':' + l.ui}><td><b>{l.p.name}</b><div className="code">{snap.stock[l.pid]?.qty ?? 0} in shop</div></td>
           <td><select className="input" style={{ minHeight: 40 }} value={l.ui} onChange={(e) => unit(i, Number(e.target.value))} aria-label="Unit">{unitsOf(l.p).map((u, k) => <option key={k} value={k}>{unitLabel(u)}</option>)}</select></td>
-          <td className="r">{fCDF(l.price)}</td><td><div className="qty"><button onClick={() => chg(i, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox kg={!!l.p.by_weight} qty={l.qty} label={l.p.by_weight ? `Weight in kg of ${l.p.name}` : `Quantity of ${l.p.name}`} onSet={(n) => setLines((c) => c.map((x, j) => (j === i ? { ...x, qty: n } : x)))} /><button onClick={() => chg(i, 1)} aria-label="One more"><Icon n="plus" /></button></div></td><td className="r"><b>{fCDF(lineAmount(l.price, l.qty))}</b></td></tr>)}
+          <td className="r">{fCDF(l.price)}</td><td><div className="qty"><button onClick={() => chg(i, -1)} aria-label="One less"><Icon n="minus" /></button><QtyBox name={l.p.name} kg={!!l.p.by_weight} whole={!!l.u.piece} qty={l.qty} label={l.p.by_weight ? `Weight in kg of ${l.p.name}` : `Quantity of ${l.p.name}`} onSet={(n) => setLines((c) => c.map((x, j) => (j === i ? { ...x, qty: n } : x)))} /><button onClick={() => chg(i, 1)} aria-label="One more"><Icon n="plus" /></button></div></td><td className="r"><b>{fCDF(lineAmount(l.price, l.qty))}</b></td></tr>)}
       </tbody></table></div>
       <div className="search" style={{ maxWidth: 'none', margin: '12px 0 6px' }}><Icon n="search" /><input placeholder="Add an item" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       {found.length ? <div className="mchips">{found.map((p) => <button key={p.id} className="chip" onClick={() => add(p)}>+ {p.name}</button>)}</div> : null}

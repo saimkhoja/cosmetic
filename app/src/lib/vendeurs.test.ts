@@ -46,6 +46,12 @@ describe('a sale to a vendeur', () => {
     expect(l.priceCdf).toBe(36162);
     expect(l.cdf).toBe(108486);
   });
+  it('takes decimal quantities, e.g. 0.3 kg of tomatoes', () => {
+    const l = saleLine({ id: 'tomate' }, pcs, '0.3' as unknown as number, 2330);
+    expect(l.qty).toBe(0.3);
+    expect(l.usd).toBe(4.66);
+    expect(l.cdf).toBe(Math.round(36162 * 0.3));
+  });
   it('adds the lines in cents', () => {
     const t = saleTotals([saleLine({ id: 'a' }, pcs, 3, 2330), saleLine({ id: 'b' }, dzn, 2, 2330), saleLine({ id: 'c' }, { u: 'pcs', mult: 1, usd: 0.1 }, 3, 2330)]);
     expect(t.usd).toBe(78.86);

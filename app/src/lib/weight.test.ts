@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asSold, ctnTxt, kgOf, lineAmount, totals, unitsOf } from './units';
+import { asSold, ctnTxt, kgOf, lineAmount, qtyOf, totals, unitsOf } from './units';
 import type { Product } from './types';
 
 const apple = { id: 'a', sku: 'A', name: 'Apple', category: 'Fruit', stock_unit: 'pcs', is_bundle: false, per_carton: 10, pieces_per_set: 0, price_usd: 3, half_dozen_usd: 0,
@@ -23,5 +23,16 @@ describe('items sold by weight', () => {
     const t = totals([{ price: 8550, qty: 0.555 }, { price: 1000, qty: 2 }], 0, 16);
     expect(t.gross).toBe(4745 + 2000);
     expect(t.count).toBe(3);
+  });
+});
+
+describe('any item sold in decimals', () => {
+  it('reads 0.3 and 1,5 as typed, never as 3 or 15', () => {
+    expect(qtyOf('0.3')).toBe(0.3);
+    expect(qtyOf('1,5')).toBe(1.5);
+    expect(qtyOf('2')).toBe(2);
+    expect(qtyOf('0.1234')).toBe(0);
+    expect(qtyOf('')).toBe(0);
+    expect(lineAmount(5000, qtyOf('0.3'))).toBe(1500);
   });
 });
