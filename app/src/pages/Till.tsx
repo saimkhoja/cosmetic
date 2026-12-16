@@ -25,13 +25,13 @@ import { all } from '../data/queries';
 /** Tiles drawn at first on the till; more on "Show more". */
 const TILES = 60;
 /** One item's tile on the till; drawn again only when its stock left, price or Hot mark changes. */
-const Tile = memo(function Tile({ p, rate, hot, left: lf, onAdd, only = false }: { p: Product; rate: number; hot: boolean; left: number; onAdd: (pid: string) => void; only?: boolean }) {
+const Tile = memo(function Tile({ p, rate, hot, left: lf, onAdd, only = false, hide = false }: { p: Product; rate: number; hot: boolean; left: number; onAdd: (pid: string) => void; only?: boolean; hide?: boolean }) {
   const us = unitsOf(p);
   return (
     <button className="ptile" onClick={() => onAdd(p.id)}><span className="ptop"><span className="ico"><Icon n={p.is_bundle ? 'gift' : catIcon(p.category)} /></span>
       <span className="tchips">{hot ? <span className="chip hot">Hot</span> : null}{p.is_bundle ? <span className="chip">set + piece</span> : us.length > 1 ? <span className="chip">{us.map((x) => SHORT[x.u] ?? x.u).join(' · ')}</span> : null}</span></span>
       <span className="nm">{p.name}</span><span className="pr">{us.length ? <>{fCDF(toCDF(us[0].usd, rate))}<small> / {us[0].u === 'pcs' ? p.stock_unit : unitLabel(us[0])}</small></> : <small>no price</small>}</span>
-      <span className={`st ${lf <= 0 ? 'neg' : ''}`}>{lf > 0 ? lf + ' in shop' : lf === 0 ? (only ? 'None left' : 'None left, sells on order') : Math.abs(lf) + ' on order'}</span></button>
+      {hide ? null : <span className={`st ${lf <= 0 ? 'neg' : ''}`}>{lf > 0 ? lf + ' in shop' : lf === 0 ? (only ? 'None left' : 'None left, sells on order') : Math.abs(lf) + ' on order'}</span>}</button>
   );
 });
 const SHORT: Record<string, string> = { 'half dzn': '½ dz', dzn: 'dz', carton: 'ctn', 'half ctn': '½ ctn', 'quarter ctn': '¼ ctn' };
@@ -276,12 +276,14 @@ export default function Till() {
   const hi = (k: string) => { setSel((s) => ({ k, n: (s?.n ?? 0) + 1 })); setFlash(true); setTimeout(() => setFlash(false), 600); };
   // "Sell only what is in stock" (Settings): nothing beyond what the shop holds goes into the sale
   const stockOnly = !!snap?.settings.features?.stock_only;
+  // till operators see the shop's stock and print price tickets only when the Admin allows it in Settings
+  const seeStock = isAdmin || !!snap?.settings.features?.till_stock, tickets0 = isAdmin || !!snap?.settings.features?.till_tickets;
   const noRoom = (pid: string, more: number) => {
     if (!stockOnly || more <= 0) return false;
     const p = byId.get(pid); if (!p) return false;
     const lf = left(p); if (more <= lf + 1e-9) return false;
     const u = p.by_weight ? 'kg' : p.stock_unit, inSale = inCart.get(pid) ?? 0, r3 = (x: number) => Math.round(x * 1000) / 1000;
-    toast(lf > 0 ? `${p.name}: only ${r3(lf)} more ${u} in the shop` : inSale > 0 ? `${p.name}: the shop has ${r3(inSale)} ${u}, all already in this sale` : `${p.name}: none left in the shop. It cannot be sold until stock comes in`, 'bad');
+    toast(!seeStock ? `${p.name}: not enough in the shop` : lf > 0 ? `${p.name}: only ${r3(lf)} more ${u} in the shop` : inSale > 0 ? `${p.name}: the shop has ${r3(inSale)} ${u}, all already in this sale` : `${p.name}: none left in the shop. It cannot be sold until stock comes in`, 'bad');
     return true;
   };
   const lineU = (k: string) => priced.find((x) => keyOf(x) === k)?.u;
@@ -298,7 +300,7 @@ export default function Till() {
     setCart((c) => { const l = c.find((x) => x.pid === pid && x.ui === i); return l ? (p.by_weight ? c : c.map((x) => (x === l ? { ...x, qty: x.qty + 1 } : x))) : [...c, { pid, ui: i, qty: 1 }]; });
     hi(keyOf({ pid, ui: i }));
     if (p.by_weight) setTimeout(() => { const el = document.getElementById('q-' + keyOf({ pid, ui: i })) as HTMLInputElement | null; el?.focus(); el?.select(); }, 60);
-    if (!us[i].piece && left(p) - us[i].mult < 0) toast(`${p.name}: selling on order, the shop is ${Math.abs(left(p) - us[i].mult)} short`, 'warn');
+    if (seeStock && !us[i].piece && left(p) - us[i].mult < 0) toast(`${p.name}: selling on order, the shop is ${Math.abs(left(p) - us[i].mult)} short`, 'warn');
   };
   const addRef = useRef(add); addRef.current = add;
   const tap = useCallback((pid: string) => addRef.current(pid), []);
@@ -485,7 +487,7 @@ export default function Till() {
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scanned(); } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); } }} />
       {q ? <button className="hclear" onClick={() => { setQ(''); scan.current?.focus(); }} aria-label="Clear the search"><Icon n="x" /></button> : null}</div>
     <button className="hbtn" onClick={() => setCheck(true)} title="Check a price, including the piece price of a set" aria-label="Price check"><Icon n="tag" /><span>Price check</span></button>
-    <button className="hbtn" onClick={() => setTickets(true)} title="Print price tickets for the shelves" aria-label="Tickets"><Icon n="printer" /><span>Tickets</span></button>
+    {tickets0 ? <button className="hbtn" onClick={() => setTickets(true)} title="Print price tickets for the shelves" aria-label="Tickets"><Icon n="printer" /><span>Tickets</span></button> : null}
   </>, slot) : null;
 
   const pos = (
@@ -499,7 +501,7 @@ export default function Till() {
           <button className="btn primary sm"><Icon n="check" /> Start</button></form>
       )}
       <div className="cats">{cats.map((c) => <button key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}><Icon n={c === 'All' ? 'grid' : catIcon(c)} /><span>{c}</span></button>)}</div>
-      <div className="pgrid">{list.length ? <>{list.slice(0, shown).map((p) => <Tile key={p.id} p={p} rate={rate} hot={hot.has(p.id)} left={left(p)} onAdd={tap} only={stockOnly} />)}
+      <div className="pgrid">{list.length ? <>{list.slice(0, shown).map((p) => <Tile key={p.id} p={p} rate={rate} hot={hot.has(p.id)} left={left(p)} onAdd={tap} only={stockOnly} hide={!seeStock} />)}
           {list.length > shown ? <button id="tmore" className="ptile more" onClick={() => setShown((n) => n + TILES * 2)}><Icon n="plus" /><span className="nm">Show {Math.min(TILES * 2, list.length - shown)} more</span><span className="st">{list.length - shown} more items{ql ? ' match' : ''}. Type to find one.</span></button> : null}</>
         : <Empty i="search" t={snap.products.length ? 'No items found. Try another word or another category.' : 'No items yet. The Admin adds them in Inventory.'} />}</div>
     </section>
@@ -509,7 +511,7 @@ export default function Till() {
         {sells && last ? <button className="btn sm" onClick={() => setView(last)} title={`Last sale ${last.no}, ${fCDF(last.total)}`} aria-label="Last sale"><Icon n="receipt" /><span className="lbl">Last sale</span></button> : null}
         {cart.length || customer ? <button className="iconbtn dark" onClick={() => (cart.length ? guarded(`cleared the sale for ${custName(customer)}: ${T.count} ${T.count === 1 ? 'item' : 'items'}, ${fCDF(T.total)}`, () => resetSale('cleared')) : resetSale())} title="Clear" aria-label="Clear sale"><Icon n="trash" /></button> : null}</div>
       {priced.length ? <div className="lhead" aria-hidden="true"><span>#</span><span>Item</span><span className="c">Qty</span><span className="r">Price</span><span className="r">Amount</span><span /></div> : null}
-      <div className="lines">{priced.length ? priced.map((l, i) => { const k = keyOf(l), on = sel?.k === k, short = !l.u.piece && st(l.p).qty - (inCart.get(l.pid) ?? 0) < 0, many = unitsOf(l.p).length > 1; return (
+      <div className="lines">{priced.length ? priced.map((l, i) => { const k = keyOf(l), on = sel?.k === k, short = seeStock && !l.u.piece && st(l.p).qty - (inCart.get(l.pid) ?? 0) < 0, many = unitsOf(l.p).length > 1; return (
         <div key={k} id={'ln-' + k} className={`line ${on ? 'on' : ''} ${on && flash ? 'flash' : ''}`} onClick={() => { if (!on) setSel({ k, n: (sel?.n ?? 0) + 1 }); }}>
           <span className="no">{i + 1}</span>
           <div className="li"><div className="ln">{l.p.name}</div>{many || short || l.u.u !== 'pcs' ? <div className="lp">{many ? <button className="uchip" onClick={() => setPick({ pid: l.pid, k })} title="Change unit">{unitLabel(l.u)} <Icon n="edit" /></button> : l.u.u !== 'pcs' ? <span className="uchip">{unitLabel(l.u)}</span> : null}{short ? <span className="chip warn">on order</span> : null}</div> : null}</div>
@@ -574,11 +576,11 @@ export default function Till() {
 
       {pick ? (() => { const p = byId.get(pick.pid)!, s = st(p); return (
         <Modal title={pick.k ? 'Change the unit' : 'How is it sold?'} icon={p.is_bundle ? 'gift' : 'layers'} onClose={() => setPick(null)} foot={<button className="btn" onClick={() => setPick(null)}>Cancel</button>}>
-          <p><b>{p.name}</b><br /><span className="code">{s.qty >= 0 ? s.qty : Math.abs(s.qty) + ' on order'} {p.stock_unit} in the shop{p.is_bundle ? `, ${s.open_pieces} pieces sold from an open set` : ''}</span></p>
+          <p><b>{p.name}</b>{seeStock ? <><br /><span className="code">{s.qty >= 0 ? s.qty : Math.abs(s.qty) + ' on order'} {p.stock_unit} in the shop{p.is_bundle ? `, ${s.open_pieces} pieces sold from an open set` : ''}</span></> : null}</p>
           <div className="ugrid">{unitsOf(p).map((u, i) => ({ u, i })).sort((a, b) => a.u.mult - b.u.mult).map(({ u, i }) => <button key={i} className="ubtn" onClick={() => { setPick(null); if (pick.k) setUnit(pick.k, i); else add(pick.pid, i); }}><b>{unitLabel(u)}</b><span>{unitNote(p, u)}</span><em>{fCDF(toCDF(u.usd, rate))}</em><Rounded by={roundedBy(u.usd, rate)} /></button>)}</div>
           {p.is_bundle ? <Note i="tag">The piece price is the last price set by the Admin. It cannot be changed at the shop.</Note> : null}
         </Modal>); })() : null}
-      {check ? <PriceCheck products={snap.products} stock={snap.stock} rate={rate} onClose={() => setCheck(false)} /> : null}
+      {check ? <PriceCheck products={snap.products} stock={seeStock ? snap.stock : null} rate={rate} onClose={() => setCheck(false)} /> : null}
       {guard ? <TillPassModal what={guard.what} onOk={() => { const g = guard; setGuard(null); g.go(); scan.current?.focus(); }} onClose={() => setGuard(null)} /> : null}
       {askCode ? <DiscCodeModal onOpen={(t) => { setTok(t); setAskCode(false); setDisc(true); }} onClose={() => setAskCode(false)} /> : null}
       {disc ? <DiscModal v={dp} gross={T.gross} onApply={(v) => { setDp(v); setDisc(false); }} onClose={() => setDisc(false)} /> : null}
@@ -594,7 +596,7 @@ export default function Till() {
           <PromoPicker products={snap.products} stockOf={(id) => { const p = byId.get(id); return p ? left(p) : 0; }} rate={rate} lines={promoLn} setLines={setPromoLn} />
         </Modal> : null}
       {showParked ? <ParkedModal list={parked} onResume={resume} onDelete={unpark} onClose={() => setShowParked(false)} /> : null}
-      {tickets ? <TicketsModal products={hotSort(snap.products, snap.ranks)} rate={rate} shopName={snap.shop.name} onClose={() => setTickets(false)} /> : null}
+      {tickets && tickets0 ? <TicketsModal products={hotSort(snap.products, snap.ranks)} rate={rate} shopName={snap.shop.name} onClose={() => setTickets(false)} /> : null}
       {view ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<button className="btn" onClick={() => setView(null)}>Close</button>}><div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, snap.settings.company, snap.shop, { copy: 'client', cash: cashStep }) }} /></Modal> : null}
     </>
   );
@@ -612,14 +614,15 @@ function RejectModal({ o, onClose, onDone }: { o: SaleOrder; onClose: () => void
   );
 }
 
-function PriceCheck({ products, stock, rate, onClose }: { products: Product[]; stock: Snapshot['stock']; rate: number; onClose: () => void }) {
+/** stock: null for a till operator who does not see the stock (Settings): the In shop column is left out. */
+function PriceCheck({ products, stock, rate, onClose }: { products: Product[]; stock: Snapshot['stock'] | null; rate: number; onClose: () => void }) {
   const [q, setQ] = useState('');
   const hit = findByCode(products, q), list = hit ? [hit] : products.filter((p) => !q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 40);
   return (
     <Modal title="Price check" icon="tag" wide onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
       <div className="field"><label>Search</label><input className="input" placeholder="Item name or barcode" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>
-      {list.length ? <div className="tw"><table className="t"><thead><tr><th>Item</th><th>Unit</th><th className="r">Price</th><th className="r">In shop</th></tr></thead><tbody>
-        {list.flatMap((p) => unitsOf(p).map((u, i) => { const s = stock[p.id]?.qty ?? 0; return <tr key={p.id + i}><td>{i === 0 ? <><b>{p.name}</b>{p.is_bundle ? <div className="code">mixed set</div> : null}</> : null}</td><td><span className="uchip">{unitLabel(u)}</span>{u.piece ? <span className="code"> last price</span> : null}</td><td className="r nw"><b>{fCDF(toCDF(u.usd, rate))}</b><Rounded by={roundedBy(u.usd, rate)} /></td><td className="r">{i === 0 ? (s < 0 ? Math.abs(s) + ' on order' : s) : ''}</td></tr>; }))}
+      {list.length ? <div className="tw"><table className="t"><thead><tr><th>Item</th><th>Unit</th><th className="r">Price</th>{stock ? <th className="r">In shop</th> : null}</tr></thead><tbody>
+        {list.flatMap((p) => unitsOf(p).map((u, i) => { const s = stock?.[p.id]?.qty ?? 0; return <tr key={p.id + i}><td>{i === 0 ? <><b>{p.name}</b>{p.is_bundle ? <div className="code">mixed set</div> : null}</> : null}</td><td><span className="uchip">{unitLabel(u)}</span>{u.piece ? <span className="code"> last price</span> : null}</td><td className="r nw"><b>{fCDF(toCDF(u.usd, rate))}</b><Rounded by={roundedBy(u.usd, rate)} /></td>{stock ? <td className="r">{i === 0 ? (s < 0 ? Math.abs(s) + ' on order' : s) : ''}</td> : null}</tr>; }))}
       </tbody></table></div> : <Empty i="search" t="No item matches" />}
     </Modal>
   );

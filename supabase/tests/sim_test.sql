@@ -571,7 +571,7 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
 -- the screen lock time: 1 hour until the Admin chooses another (or never); an app that does not send it keeps it
 select t.ok((select lock_minutes from settings) = 60, 'the screen locks after 1 hour until the Admin changes it');
 select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features, 'lock_minutes', 0) from settings));
@@ -600,11 +600,11 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings)));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false}'::jsonb,
   'saving settings without the switches leaves them as they were, so an older app cannot turn one off');
 -- sending a switch as off does turn it off
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":false,"barcode":false}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false}'::jsonb,
   'and sending it as off does turn it off');
 reset role;
 
@@ -2907,5 +2907,17 @@ reset role;
 select t.ok((select qty = 0.25 and line_usd = 3.88 from invoice_items where invoice_id = t.get('dvi')::uuid) and (select credit_usd = 3.88 from invoices where id = t.get('dvi')::uuid),
   'a credit sale is edited to 0.25');
 select t.ok(t.unbalanced() = 0, 'a credit sale in decimals keeps the books balanced');
+
+-- ---------- till operators: the stock and price tickets only when the Admin allows it ----------
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'features', jsonb_build_object('till_stock', true)));
+reset role;
+select t.ok((select (features->>'till_stock')::boolean and not (features->>'till_tickets')::boolean from settings), 'the Admin lets till operators see the stock; price tickets stay off');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'features', jsonb_build_object('till_stock', false, 'till_tickets', true)));
+reset role;
+select t.ok((select not (features->>'till_stock')::boolean and (features->>'till_tickets')::boolean from settings), 'and can turn the stock off and price tickets on');
 
 \echo ALL TESTS PASSED

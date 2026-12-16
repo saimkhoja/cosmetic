@@ -23,7 +23,11 @@ export interface Features { customer_optional?: boolean; barcode?: boolean; till
   /** the shop admin changes money at the counter: buys and sells dollars at the rates set in Settings */
   money_exchange?: boolean;
   /** a Shop Admin may send goods to another shop (TRF-0001); that shop's Shop Admin accepts or rejects them */
-  shop_transfers?: boolean }
+  shop_transfers?: boolean;
+  /** till operators see the shop's stock at the till (off: prices only) */
+  till_stock?: boolean;
+  /** till operators print price tickets from the till */
+  till_tickets?: boolean }
 /** rate: the sales rate (prices, tickets, tills). book_rate: the internal rate (suppliers, expenses, vouchers). */
 export interface Settings {
   rate: number; book_rate?: number; vat: number; tz: string; company: Company; features?: Features;
