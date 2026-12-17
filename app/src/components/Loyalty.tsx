@@ -1,5 +1,5 @@
 // Loyalty cards: Rewards in the till's payment window, and the Admin's list of cards.
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { rpc } from '../lib/supabase';
 import { dt, fCDF } from '../lib/format';
@@ -15,31 +15,36 @@ export const fPts = (n: number) => (Number(n) || 0).toLocaleString('en-US', { mi
 export const cardNoOk = (t: string) => /^\d{1,15}$/.test(t.trim());
 /** points as typed: 0 or more with at most 2 decimals, else null */
 export const ptsOf = (t: string) => { const s = t.trim().replace(',', '.'); if (!s) return 0; if (!/^\d{1,12}(\.\d{1,2})?$/.test(s)) return null; return Number(s); };
-/** The points a sale earns, as the server counts them: 1 point for every `earnCdf` paid, cut to 2 decimals. */
-export const earnedOn = (paid: number, earnCdf: number) => (earnCdf > 0 && paid > 0 ? Math.floor((paid * 100) / earnCdf) / 100 : 0);
+/** A range of invoice amounts (CDF, both ends included) and the points an invoice in it earns. The Admin sets them. */
+export interface LoyaltyRange { id: string; start_cdf: number; end_cdf: number; points: number }
+/** The range an amount falls in, if any. */
+export const rangeOf = (paid: number, ranges: LoyaltyRange[]) => ranges.find((r) => paid >= Number(r.start_cdf) && paid <= Number(r.end_cdf)) ?? null;
+/** The points a sale earns, as the server counts them: those of the range its total (after points used) falls in, else 0. */
+export const earnedOn = (paid: number, ranges: LoyaltyRange[]) => (paid > 0 ? Number(rangeOf(paid, ranges)?.points ?? 0) : 0);
 
 /** Points used on a sale, checked: the card's balance, and never all of the sale. */
-export function rewardsCheck(card: LoyaltyCard | null, used: string, total: number, pointValue: number, earnCdf: number) {
+export function rewardsCheck(card: LoyaltyCard | null, used: string, total: number, pointValue: number, ranges: LoyaltyRange[]) {
   const pu = ptsOf(used);
   if (pu === null) return { err: 'Type the points used, e.g. 50 or 12.50', ptsCdf: 0, earned: 0, pu: 0 };
   if (pu > 0 && !card) return { err: 'Find the card first: type its number and press Enter', ptsCdf: 0, earned: 0, pu };
   if (card && pu > Number(card.points)) return { err: `Only ${fPts(card.points)} points on this card: ${fPts(pu)} cannot be used`, ptsCdf: 0, earned: 0, pu };
   const ptsCdf = Math.round(pu * pointValue);
   if (pu > 0 && ptsCdf >= total) return { err: `Points pay part of a sale, not all of it: use less than ${fPts(Math.floor((total / pointValue) * 100) / 100)} points`, ptsCdf: 0, earned: 0, pu };
-  return { err: '', ptsCdf, earned: card ? earnedOn(total - ptsCdf, earnCdf) : 0, pu };
+  return { err: '', ptsCdf, earned: card ? earnedOn(total - ptsCdf, ranges) : 0, pu };
 }
 
 /** Rewards in the payment window: the card by its number (Enter), a new card, the points used and the points earned. */
-export function Rewards({ total, pointValue, earnCdf, onChange }: { total: number; pointValue: number; earnCdf: number; onChange: (r: { out: RewardsOut | null; err: string; ptsCdf: number }) => void }) {
+export function Rewards({ total, pointValue, onChange }: { total: number; pointValue: number; onChange: (r: { out: RewardsOut | null; err: string; ptsCdf: number }) => void }) {
   const [no, setNo] = useState(''), [card, setCard] = useState<LoyaltyCard | null>(null), [used, setUsed] = useState('0'), [msg, setMsg] = useState('');
   const [adding, setAdding] = useState<{ no: string; name: string; phone: string } | null>(null);
+  const [ranges, setRanges] = useState<LoyaltyRange[]>([]);
   const look = useAction(), mk = useAction(), noIn = useRef<HTMLInputElement>(null);
-  const R = rewardsCheck(card, used, total, pointValue, earnCdf);
-  useEffect(() => { noIn.current?.focus(); }, []);
+  const R = rewardsCheck(card, used, total, pointValue, ranges);
+  useEffect(() => { noIn.current?.focus(); if (navigator.onLine) rpc<LoyaltyRange[]>('loyalty_ranges').then(setRanges, () => undefined); }, []);
   useEffect(() => {
     onChange({ err: R.err, ptsCdf: R.ptsCdf, out: card && !R.err ? { no: card.no, points_used: R.pu, point_value: pointValue, pts_cdf: R.ptsCdf, earned: R.earned, balance: Math.round((Number(card.points) - R.pu + R.earned) * 100) / 100 } : null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card, used, total, pointValue, earnCdf, R.err, R.ptsCdf, R.earned]);
+  }, [card, used, total, pointValue, R.err, R.ptsCdf, R.earned]);
   const find = () => look.run(async () => {
     setMsg(''); const n = no.trim();
     if (!cardNoOk(n)) throw new Error('A loyalty card number is 1 to 15 digits');
@@ -132,6 +137,74 @@ export function LoyaltyCardsModal({ onClose }: { onClose: () => void }) {
         {d.cards.map((c) => <tr key={c.id}><td><b>{c.no}</b></td><td>{c.name || '-'}{c.phone ? <div className="code">{c.phone}</div> : null}</td><td className="r nw">{Number(c.opening_points) ? fPts(Number(c.opening_points)) : '-'}</td><td className="r nw"><b>{fPts(c.points)}</b></td>
           <td className="nw">{c.created_at ? dt(c.created_at) : ''}<div className="code">{[c.shop_name ?? 'Admin', c.created_by_name].filter(Boolean).join(', ')}</div></td><td className="nw">{c.last_used_at ? dt(c.last_used_at) : '-'}</td></tr>)}
       </tbody></table></div> : d ? <Empty i="gift" t={q ? 'No card matches' : 'No loyalty cards yet. Make one with New card, or at the till in Rewards.'} /> : null}
+    </Modal>
+  );
+}
+
+/** A whole CDF amount as typed (spaces and commas allowed), else null */
+const cdfOf = (t: string) => { const x = t.replace(/[\s,]/g, ''); return /^\d{1,13}$/.test(x) ? Number(x) : null; };
+const RNG = { start: 'lrs', end: 'lre', pts: 'lrp' } as const;
+
+/** The Admin's Reward point ranges: an invoice whose total is from Start to End (CDF) earns that many points.
+ *  New adds a row: type Start, Enter, End, Enter, Points earned, Enter (or Save). Edit changes the selected row; Delete removes it; Find shows the range of an amount. */
+export function LoyaltyRangesModal({ onClose }: { onClose: () => void }) {
+  const [list, setList] = useState<LoyaltyRange[] | null>(null), [sel, setSel] = useState(''), [find, setFind] = useState(''), [finding, setFinding] = useState(false);
+  const [ed, setEd] = useState<{ id: string; start: string; end: string; pts: string } | null>(null), [done, setDone] = useState('');
+  const a = useAction(), sv = useAction();
+  const load = () => a.run(async () => setList(await rpc<LoyaltyRange[]>('loyalty_ranges')));
+  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ed) (document.getElementById(RNG.start) as HTMLInputElement | null)?.select(); }, [ed?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const amt = cdfOf(find), hit = finding && amt !== null && list ? rangeOf(amt, list) : null;
+  const shown = (list ?? []).filter((r) => !finding || amt === null || r.id === hit?.id);
+  const cur = list?.find((r) => r.id === sel) ?? null;
+  const startNew = () => { setDone(''); const last = list?.length ? list[list.length - 1] : null; setEd({ id: '', start: last ? String(Number(last.end_cdf) + 1) : '1', end: '', pts: '' }); setSel(''); };
+  const startEdit = (r: LoyaltyRange | null) => { if (!r) return; setDone(''); setSel(r.id); setEd({ id: r.id, start: String(r.start_cdf), end: String(r.end_cdf), pts: String(Number(r.points)) }); };
+  const save = () => sv.run(async () => {
+    if (!ed) return;
+    const st = cdfOf(ed.start), en = cdfOf(ed.end), pt = ptsOf(ed.pts);
+    if (st === null) throw new Error('Type the start of the range in CDF, a whole number');
+    if (en === null) throw new Error('Type the end of the range in CDF, a whole number');
+    if (en < st) throw new Error(`The end of the range (${fCDF(en)}) is below its start (${fCDF(st)})`);
+    if (pt === null || !ed.pts.trim()) throw new Error('Type the points earned, e.g. 5 or 2.50');
+    const r = await rpc<LoyaltyRange>('save_loyalty_range', { p: { id: ed.id || null, start_cdf: st, end_cdf: en, points: pt } });
+    setDone(`${ed.id ? 'Changed' : 'Saved'}: ${fCDF(r.start_cdf)} to ${fCDF(r.end_cdf)} earns ${fPts(r.points)} points.`);
+    setEd(null); setSel(r.id); await load();
+  });
+  const del = () => sv.run(async () => {
+    if (!cur || !confirm(`Delete the range ${fCDF(cur.start_cdf)} to ${fCDF(cur.end_cdf)} (${fPts(cur.points)} points)? Sales in it will earn no points.`)) return;
+    await rpc('delete_loyalty_range', { p_id: cur.id });
+    setDone(`Deleted: ${fCDF(cur.start_cdf)} to ${fCDF(cur.end_cdf)}.`); setSel(''); await load();
+  });
+  // Enter moves Start → End → Points earned → Save; Esc cancels
+  const keys = (next: string | null) => (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (next) { const el = document.getElementById(next) as HTMLInputElement | null; el?.focus(); el?.select(); } else void save(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEd(null); sv.setErr?.(''); }
+  };
+  const edRow = (n: number) => ed ? <tr className="on" id="lredit"><td>{n}</td>
+    <td><input id={RNG.start} className="input" inputMode="numeric" autoComplete="off" placeholder="Start (CDF)" value={ed.start} onFocus={(e) => e.target.select()} onChange={(e) => setEd({ ...ed, start: e.target.value.replace(/[^\d\s,]/g, '') })} onKeyDown={keys(RNG.end)} /></td>
+    <td><input id={RNG.end} className="input" inputMode="numeric" autoComplete="off" placeholder="End (CDF)" value={ed.end} onChange={(e) => setEd({ ...ed, end: e.target.value.replace(/[^\d\s,]/g, '') })} onKeyDown={keys(RNG.pts)} /></td>
+    <td><input id={RNG.pts} className="input" inputMode="decimal" autoComplete="off" placeholder="Points" value={ed.pts} onChange={(e) => setEd({ ...ed, pts: e.target.value.replace(/[^\d.,]/g, '') })} onKeyDown={keys(null)} /></td></tr> : null;
+  return (
+    <Modal title="Reward point ranges" icon="gift" wide onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
+      <div className="lr-bar">
+        <button type="button" id="lrfind" className={`btn ${finding ? 'primary' : ''}`} onClick={() => { setFinding(!finding); setFind(''); }}><Icon n="search" /> Find</button>
+        <button type="button" id="lrnew" className="btn" disabled={!!ed} onClick={startNew}><Icon n="plus" /> New</button>
+        <button type="button" id="lredit-btn" className="btn" disabled={!!ed || !cur} onClick={() => startEdit(cur)}><Icon n="edit" /> Edit</button>
+        <button type="button" id="lrdel" className="btn" disabled={!!ed || !cur || sv.busy} onClick={() => void del()}><Icon n="trash" /> Delete</button>
+      </div>
+      {finding ? <div className="field"><label htmlFor="lrq">Invoice amount (CDF)</label><input id="lrq" className="input" inputMode="numeric" autoComplete="off" autoFocus placeholder="e.g. 25000" value={find} onChange={(e) => setFind(e.target.value.replace(/[^\d\s,]/g, ''))} />
+        {amt !== null && list ? <span className="hint" id="lrfound">{hit ? <>An invoice of {fCDF(amt)} earns <b>{fPts(hit.points)} points</b>.</> : <>An invoice of {fCDF(amt)} is in no range: it earns no points.</>}</span> : null}</div> : null}
+      {done ? <Note i="check">{done}</Note> : null}
+      <div className="lerr">{a.err || sv.err}</div>
+      {list ? <div className="tw"><table className="t plist" id="lrlist"><thead><tr><th style={{ width: 50 }}>No</th><th className="r">Start range</th><th className="r">End range</th><th className="r">Points earned</th></tr></thead><tbody>
+        {shown.map((r, i) => ed && ed.id === r.id ? <Fragment key={r.id}>{edRow(i + 1)}</Fragment> : <tr key={r.id} className={sel === r.id ? 'on' : ''} style={{ cursor: 'pointer' }} onClick={() => !ed && setSel(r.id)} onDoubleClick={() => !ed && startEdit(r)}>
+          <td>{i + 1}</td><td className="r nw">{fCDF(r.start_cdf)}</td><td className="r nw">{fCDF(r.end_cdf)}</td><td className="r nw"><b>{fPts(r.points)}</b></td></tr>)}
+        {ed && !ed.id ? edRow(shown.length + 1) : null}
+        {!shown.length && !ed ? <tr><td colSpan={4}><Empty i="gift" t={finding && amt !== null ? 'No range has this amount' : 'No ranges yet: sales earn no points. Press New to add one.'} /></td></tr> : null}
+      </tbody></table></div> : null}
+      {ed ? <div className="rw-acts" style={{ marginTop: 10 }}><span className="hint" style={{ marginRight: 'auto' }}>Type the start, Enter, the end, Enter, the points, then Enter or Save.</span>
+        <button type="button" className="btn" onClick={() => setEd(null)}>Cancel</button><button type="button" id="lrsave" className="btn primary" disabled={sv.busy} onClick={() => void save()}><Icon n="check" /> Save</button></div>
+        : <div className="hint" style={{ marginTop: 10 }}>An invoice earns the points of the range its total is in (the total paid, after points used). Ranges never overlap. Click a row to select it; double-click to edit.</div>}
     </Modal>
   );
 }

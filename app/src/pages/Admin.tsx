@@ -11,7 +11,7 @@ import { R } from '../components/Layout';
 import { QtyCell } from './Inventory';
 import { stockValue } from '../lib/units';
 import { DeliveryModal } from './Deliveries';
-import { fPts, LoyaltyCardsModal } from '../components/Loyalty';
+import { LoyaltyCardsModal, LoyaltyRangesModal } from '../components/Loyalty';
 import type { Ledger, Product, Profile, Role, Shop } from '../lib/types';
 import type { PasscodeKind, Upkeep } from '../data/queries';
 
@@ -297,7 +297,7 @@ export function SettingsPage() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const v = f ?? (s ? { rate: String(s.rate), book_rate: String(bookRate(s)), vat: String(s.vat), customer_optional: s.features?.customer_optional ? '1' : '', barcode: s.features?.barcode ? '1' : '', till_sells: s.features?.till_sells ? '1' : '', till_passcode: s.features?.till_passcode ? '1' : '', till_passcode_disc: s.features?.till_passcode_disc ? '1' : '', cash_change: s.features?.cash_change ? '1' : '', usd_pay: s.features?.usd_pay ? '1' : '', one_copy: s.features?.one_copy ? '1' : '', no_warehouse: s.features?.no_warehouse ? '1' : '', vendeurs: s.features?.vendeurs ? '1' : '', money_exchange: s.features?.money_exchange ? '1' : '', stock_only: s.features?.stock_only ? '1' : '', bill_on_receive: s.features?.bill_on_receive ? '1' : '', price_on_receive: s.features?.price_on_receive ? '1' : '', shop_transfers: s.features?.shop_transfers ? '1' : '', till_stock: s.features?.till_stock ? '1' : '', till_tickets: s.features?.till_tickets ? '1' : '', credit_edit: s.features?.credit_edit ? '1' : '', cash_promo: s.features?.cash_promo ? '1' : '', fx_buy_rate: String(s.fx_buy_rate || bookRate(s)), fx_sell_rate: String(s.fx_sell_rate || bookRate(s)), lock_minutes: String(s.lock_minutes ?? 60), loyalty: s.features?.loyalty ? '1' : '', point_value: String(s.point_value ?? 10), point_earn_cdf: String(s.point_earn_cdf ?? 1000), ...Object.fromEntries(['name', 'phone', 'address', 'email', 'rccm', 'idnat', 'nif', 'footer'].map((k) => [k, String((s.company as Record<string, string>)[k] ?? '')])) } : null);
   const [shop, setShop] = useState({ name: '', code: '', address: '' });
-  const [edit, setEdit] = useState<Shop | null>(null), [cards, setCards] = useState(false);
+  const [edit, setEdit] = useState<Shop | null>(null), [cards, setCards] = useState(false), [ranges, setRanges] = useState(false);
   if (!v) return <Empty i="refresh" t="Loading" tall />;
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...v, [k]: e.target.value });
   const fld = (k: string, l: string, max = 80) => <div className="field"><label htmlFor={'s-' + k}>{l}</label><input id={'s-' + k} className="input" maxLength={max} value={v[k]} onChange={set(k)} />{k === 'footer' ? <span className="hint">{String(v[k] ?? '').length} of {max} characters. Printed at the bottom of every invoice; tills take it within a minute or two.</span> : null}</div>;
@@ -314,15 +314,14 @@ export function SettingsPage() {
     <div className="seg" role="radiogroup" style={{ flexWrap: 'wrap' }}>{LOCK_TIMES.map((m) =>
       <button key={m} type="button" role="radio" aria-checked={lm === m} id={'s-lock-' + m} className={lm === m ? 'on' : ''} onClick={() => setF({ ...v, lock_minutes: String(m) })}>{m ? lockLabel(m) : 'Never'}</button>)}</div>
     <div className="hint" style={{ marginTop: 6 }}>{lm ? `Every till and computer locks after ${lockLabel(lm)} without a click, key or touch.` : 'The screen never locks: anyone at an unattended till or computer can use the login that is signed in there. Sign out when leaving.'} A till or computer that is already open takes the change when the app is reloaded or opened again.</div></div>;
-  // loyalty: what 1 point is worth now (as saved) and what earns one, with an example
-  const pvNow = Number(s?.point_value ?? 10), peNow = Number(s?.point_earn_cdf ?? 1000), pvNew = Number(v.point_value) || 0, peNew = Number(v.point_earn_cdf) || 0;
+  // loyalty: what 1 point is worth now (as saved); the points earned come from the ranges (their own window)
+  const pvNow = Number(s?.point_value ?? 10);
   const loyaltyBox = () => <div id="s-loyaltybox" style={{ margin: '6px 0 4px 34px' }}>
     <div className="frow">
       <div className="field"><label htmlFor="s-pv">Point value: 1 point is worth (CDF)</label><input id="s-pv" type="number" min="0.01" step="any" className="input" value={v.point_value} onChange={set('point_value')} />
         <span className="hint">Current value: <b id="s-pvnow">1 point = {fCDF(pvNow)}</b>. Points used at the till come off the sale at this value.</span></div>
-      <div className="field"><label htmlFor="s-pe">Points earned: 1 point for every (CDF spent)</label><input id="s-pe" type="number" min="1" step="1" className="input" value={v.point_earn_cdf} onChange={set('point_earn_cdf')} />
-        <span className="hint">Now 1 point for every {fCDF(peNow)} paid.</span></div></div>
-    {pvNew > 0 && peNew >= 1 ? <div className="hint">For example, a sale of {fCDF(25000)} earns {fPts(Math.floor((25000 * 100) / peNew) / 100)} points, worth {fCDF(Math.round((Math.floor((25000 * 100) / peNew) / 100) * pvNew))} on a later sale.</div> : null}
+      <div className="field"><label>Points earned</label><button type="button" id="s-ranges" className="btn" onClick={() => setRanges(true)}><Icon n="tag" /> Reward point ranges</button>
+        <span className="hint">An invoice earns the points of the CDF range its total is in, e.g. 20,000 to 100,000 CDF: 5 points.</span></div></div>
     <button type="button" id="s-cards" className="btn sm" style={{ marginTop: 8 }} onClick={() => setCards(true)}><Icon n="gift" /> Loyalty cards</button></div>;
   const save = () => a.run(async () => {
     await rpc('save_settings', { p: { rate: Number(v.rate), book_rate: Number(v.book_rate), vat: Number(v.vat), features: { customer_optional: !!v.customer_optional, barcode: !!v.barcode, till_sells: !!v.till_sells, till_passcode: !!v.till_passcode, till_passcode_disc: !!v.till_passcode && !!v.till_passcode_disc, cash_change: !!v.cash_change, usd_pay: !!v.usd_pay, one_copy: !!v.one_copy, no_warehouse: !!v.no_warehouse, vendeurs: !!v.vendeurs, money_exchange: !!v.money_exchange, cash_promo: !!v.cash_promo, stock_only: !!v.stock_only, bill_on_receive: !!v.bill_on_receive, price_on_receive: !!v.price_on_receive, shop_transfers: !!v.shop_transfers, till_stock: !!v.till_stock, till_tickets: !!v.till_tickets, loyalty: !!v.loyalty, credit_edit: !!v.credit_edit }, fx_buy_rate: Number(v.fx_buy_rate) || null, fx_sell_rate: Number(v.fx_sell_rate) || null, lock_minutes: Number(v.lock_minutes), point_value: Number(v.point_value), point_earn_cdf: Number(v.point_earn_cdf), company: { name: v.name, phone: v.phone, address: v.address, email: v.email, rccm: v.rccm, idnat: v.idnat, nif: v.nif, footer: v.footer } } });
@@ -342,6 +341,7 @@ export function SettingsPage() {
           <div className="field"><label>Address</label><input className="input" maxLength={80} value={shop.address} onChange={(e) => setShop({ ...shop, address: e.target.value })} /></div><div className="lerr">{b.err}</div><button className="btn ghost full" disabled={b.busy} onClick={() => void addShop()}><Icon n="plus" /> Add shop</button></div></div>
       {edit ? <ShopEdit shop={edit} onClose={() => setEdit(null)} /> : null}
       {cards ? <LoyaltyCardsModal onClose={() => setCards(false)} /> : null}
+      {ranges ? <LoyaltyRangesModal onClose={() => setRanges(false)} /> : null}
       <div className="card" id="tillopts"><h3><Icon n="cart" /> Options</h3>
         {/* the switches in groups that open and close; each group shows how many of its switches are on */}
         {OPTION_GROUPS.map((g) => { const on = g.keys.filter((k) => (k === 'lock_minutes' ? v[k] !== '0' : !!v[k])).length; return (
