@@ -27,7 +27,9 @@ export interface Features { customer_optional?: boolean; barcode?: boolean; till
   /** till operators see the shop's stock at the till (off: prices only) */
   till_stock?: boolean;
   /** till operators print price tickets from the till */
-  till_tickets?: boolean }
+  till_tickets?: boolean;
+  /** loyalty cards: Rewards at the till, points earned on cash sales and used as a discount */
+  loyalty?: boolean }
 /** rate: the sales rate (prices, tickets, tills). book_rate: the internal rate (suppliers, expenses, vouchers). */
 export interface Settings {
   rate: number; book_rate?: number; vat: number; tz: string; company: Company; features?: Features;
@@ -37,6 +39,8 @@ export interface Settings {
   shop_sales_limit_usd?: number | null;
   /** minutes without activity before the screen locks; 0 = never */
   lock_minutes?: number;
+  /** loyalty: the value of 1 point in CDF, and the CDF a customer spends to earn 1 point */
+  point_value?: number; point_earn_cdf?: number;
 }
 export interface Shop { id: string; code: string; name: string; address: string; active: boolean }
 export interface Product {
@@ -67,6 +71,8 @@ export interface Invoice {
   usd_rate?: number | null;
   /** the total the till operator printed, when the shop admin changed the order before approving it */
   revised_from?: number | null;
+  /** a loyalty card on the sale: its number, the points used and their value off the total, the points earned, the card's balance after */
+  loyalty_no?: string | null; points_used?: number; points_cdf?: number; points_earned?: number; points_balance?: number | null;
   /** goods on credit: the vendeur who owes the invoice, and when it falls due */
   vendeur_id?: string | null; due_date?: string | null;
   /** a sale to a vendeur from Vendeurs: what the vendeur owes, the selling prices in USD added up */

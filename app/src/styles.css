@@ -662,3 +662,24 @@ button.uchip svg{font-size:11px}
 
 /* Goods in: a selling price more than 10% above or below the cost */
 .input.sellbad{background:var(--bad-l);color:var(--bad);font-weight:700}
+
+/* loyalty: Rewards in the payment window */
+.rwbar{margin:0 0 14px}
+.rwbar #rwbtn{width:100%;justify-content:center}
+.rwbar kbd{font:700 11px/1 ui-monospace,monospace;border:1px solid currentColor;border-radius:5px;padding:2px 5px;opacity:.75;margin-left:4px}
+.rewards{margin-top:10px;border:1px solid var(--line);border-radius:14px;padding:12px}
+.rw-row{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px;align-items:start}
+.rw-no label,.rw-pts label{display:block;font-size:13px;font-weight:700;margin-bottom:4px}
+.rw-find{display:flex;gap:8px}
+.rw-find .input{flex:1;min-width:0;font-size:18px;font-weight:800;letter-spacing:.5px}
+.rw-card{margin-top:8px;display:flex;flex-direction:column;gap:2px}
+.rw-card b{font-size:18px}
+.rw-card span{font-size:13px;opacity:.8}
+.rw-pts .field{margin-bottom:8px}
+.rw-pts .input{font-weight:800}
+.rw-out{display:flex;align-items:center;opacity:.9}
+.rw-newcard{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.rw-newcard .frow{margin-top:8px}
+.rw-acts{display:flex;gap:8px;justify-content:flex-end}
+@media (max-width:560px){.rw-row{grid-template-columns:1fr}}
+.receipt .rloy{margin-top:4px;border-top:1px dashed #000}
