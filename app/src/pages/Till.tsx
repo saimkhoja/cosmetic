@@ -603,7 +603,7 @@ export default function Till() {
       {disc ? <DiscModal v={dp} gross={T.gross} onApply={(v) => { setDp(v); setDisc(false); }} onClose={() => setDisc(false)} /> : null}
       {reject ? <RejectModal o={reject} onClose={() => setReject(null)} onDone={() => { if (editing?.id === reject.id) setEditing(null); setReject(null); void orders.refetch(); }} /> : null}
       {editing ? <OrderEditor o={editing} init={orderLines(editing)} byId={byId} snap={snap} onClose={() => setEditing(null)} onReject={() => { setReject(editing); }} onApprove={async (lines, d) => { if (await sellOrder(lines, d, editing)) setEditing(null); }} /> : null}
-      {cashFor ? <CashModal total={cashFor.total} info={cashFor.info} prints={cashFor.prints !== false} rate={rate} usdRate={usdRate} usdPay={usdPay} cash={cashStep} rwFirst={!!cashFor.rwOpen} loyalty={cashFor.rewards && snap ? { pointValue: Number(snap.settings.point_value ?? 10), earnCdf: Number(snap.settings.point_earn_cdf ?? 1000) } : null}
+      {cashFor ? <CashModal total={cashFor.total} info={cashFor.info} prints={cashFor.prints !== false} rate={rate} usdRate={usdRate} usdPay={usdPay} cash={cashStep} rwFirst={!!cashFor.rwOpen} loyalty={cashFor.rewards && snap ? { pointValue: Number(snap.settings.point_value ?? 10) } : null}
         onClose={() => { cashFor.cancel(); setCashFor(null); }} onPay={async (p, rw) => { if (await cashFor.go(p, rw)) setCashFor(null); }} /> : null}
       {promoPick && snap ? <Modal title="Promo items with this sale" icon="gift" wide onClose={() => setPromoPick(false)} foot={<><button className="btn" onClick={() => { setPromoLn({}); setPromoPick(false); }}>Clear</button><button className="btn primary" id="promook" onClick={() => {
           const short = promoLines(promoLn).find((l) => { const p = byId.get(l.product_id); return !p || l.qty > left(p); });
@@ -648,7 +648,7 @@ function PriceCheck({ products, stock, rate, onClose }: { products: Product[]; s
 /** The payment window: what the customer hands over (Francs, and dollars when allowed), and the change to give. */
 /** `cash`: ask what the customer hands over (else the exact total is taken). `loyalty`: Rewards (F5), a loyalty card on the sale. */
 function CashModal({ total: total0, info, prints, rate, usdRate, usdPay, cash = true, rwFirst = false, loyalty, onClose, onPay }: { total: number; info: string; prints: boolean; rate: number; usdRate: number; usdPay: boolean; cash?: boolean; rwFirst?: boolean;
-  loyalty?: { pointValue: number; earnCdf: number } | null; onClose: () => void; onPay: (pay: PayIn, rw: RewardsOut | null) => Promise<void> }) {
+  loyalty?: { pointValue: number } | null; onClose: () => void; onPay: (pay: PayIn, rw: RewardsOut | null) => Promise<void> }) {
   const [v, setV] = useState(''), [u, setU] = useState(''), [back, setBack] = useState(false), [busy, setBusy] = useState(false);
   const [rwOpen, setRwOpen] = useState(rwFirst && !!loyalty), [rw, setRw] = useState<{ out: RewardsOut | null; err: string; ptsCdf: number }>({ out: null, err: '', ptsCdf: 0 });
   // the points used come off the total to pay
@@ -673,7 +673,7 @@ function CashModal({ total: total0, info, prints, rate, usdRate, usdPay, cash = 
       {loyalty ? <div className="rwbar">
         <button type="button" id="rwbtn" className={`btn ${rwOpen ? 'primary' : ''}`} onClick={() => { setRwOpen(!rwOpen); if (!rwOpen) setTimeout(() => document.getElementById('rwno')?.focus(), 30); }} aria-expanded={rwOpen}>
           <Icon n="gift" /> Rewards <kbd>F5</kbd></button>
-        {rwOpen ? <Rewards total={total0} pointValue={loyalty.pointValue} earnCdf={loyalty.earnCdf} onChange={setRw} /> : null}</div> : null}
+        {rwOpen ? <Rewards total={total0} pointValue={loyalty.pointValue} onChange={setRw} /> : null}</div> : null}
       {cash ? <div className="cashin">
         {usdPay ? <div className="frow">
           <div className="field"><label htmlFor="cashusd">USD received</label><input id="cashusd" className="input" type="number" min="0" step="1" inputMode="decimal" autoComplete="off" value={u} autoFocus onChange={(e) => setU(e.target.value)} onKeyDown={enter} placeholder="0" /></div>

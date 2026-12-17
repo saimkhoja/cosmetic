@@ -1,4 +1,4 @@
--- QuickSales: which database updates (migrations 10 to 92) this installation has.
+-- QuickSales: which database updates (migrations 10 to 94) this installation has.
 -- Paste it into the Supabase SQL Editor and click Run. It only reads; it changes nothing.
 -- Each "MISSING" file must be run, in order. A migration re-creates functions from the newest version it knows, so
 -- after running a missing older file, run every later file again too (they are safe to run twice). For example,
@@ -86,5 +86,7 @@ select step, case when ok then 'done' else 'MISSING: run this file' end as statu
   (89, '20270111000001_qs_name.sql',             exists (select 1 from pg_proc where proname = 'delete_account' and pg_get_functiondef(oid) like '%used by QS%')),
   (90, '20270112000001_decimal_sales.sql',       exists (select 1 from pg_proc where proname = 'sale_qty' and pg_get_functiondef(oid) like '%enter a quantity above 0%')),
   (91, '20270113000001_till_switches.sql',       exists (select 1 from pg_proc where proname = 'save_settings' and pg_get_functiondef(oid) like '%till_tickets%')),
-  (92, '20270114000001_loyalty.sql',             exists (select 1 from pg_proc where proname = 'loyalty_new'))
+  (92, '20270114000001_loyalty.sql',             exists (select 1 from pg_proc where proname = 'loyalty_new')),
+  (93, '20270115000001_loyalty_opening.sql',     exists (select 1 from information_schema.columns where table_name = 'loyalty_cards' and column_name = 'opening_points')),
+  (94, '20270116000001_loyalty_ranges.sql',      exists (select 1 from pg_proc where proname = 'save_loyalty_range'))
 ) as m(n, step, ok) order by n;

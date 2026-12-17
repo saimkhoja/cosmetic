@@ -683,3 +683,5 @@ button.uchip svg{font-size:11px}
 .rw-acts{display:flex;gap:8px;justify-content:flex-end}
 @media (max-width:560px){.rw-row{grid-template-columns:1fr}}
 .receipt .rloy{margin-top:4px;border-top:1px dashed #000}
+.lr-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+#lrlist input.input{min-width:0;width:100%;text-align:right}
