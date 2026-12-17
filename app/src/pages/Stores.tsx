@@ -613,13 +613,13 @@ export function Returns() {
 function NewReturn({ onClose }: { onClose: () => void }) {
   const { profile } = useAuth(), products = useProducts(), stock = useStock(profile!.shop_id), refresh = useRefresh(), toast = useToast(), a = useAction();
   const settings = useSettings(), shops = useShops(), noStore = useNoStore(), transfers = !!settings.data?.features?.shop_transfers;
-  const [reason, setReason] = useState(''), [q, setQ] = useState('');
+  const [reason, setReason] = useState('');
   const [step, setStep] = useState<'items' | 'where'>('items'), [dest, setDest] = useState<'back' | 'shop' | ''>(''), [to, setTo] = useState('');
-  const { pcsOf, cell } = useQtyLines();
-  const at = new Map((stock.data ?? []).map((r) => [r.product_id, r.qty]));
-  const ql = q.trim().toLowerCase(), all = (products.data ?? []).filter((p) => p.active && (at.get(p.id) ?? 0) > 0);
+  const qty = useQtyLines(), { pcsOf } = qty;
+  const at = useMemo(() => new Map((stock.data ?? []).map((r) => [r.product_id, r.qty])), [stock.data]);
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active && (at.get(p.id) ?? 0) > 0), [products.data, at]);
   const chosen = all.filter((p) => pcsOf(p) > 0), over = chosen.filter((p) => pcsOf(p) > (at.get(p.id) ?? 0));
-  const list = all.filter((p) => pcsOf(p) > 0 || !ql || (p.name + ' ' + p.sku).toLowerCase().includes(ql)).slice(0, 150);
+  const retCols = [{ th: 'In shop', td: (p: Product) => <QtyCell p={p} q={at.get(p.id) ?? 0} cls={pcsOf(p) > (at.get(p.id) ?? 0) ? 'bad' : ''} /> }];
   const others = (shops.data ?? []).filter((s) => s.active && s.id !== profile!.shop_id), target = others.find((s) => s.id === to);
   const units = sum(chosen, pcsOf), what = `${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units`;
   const check = () => {
@@ -643,7 +643,7 @@ function NewReturn({ onClose }: { onClose: () => void }) {
       ? <button className="btn primary" id="retnext" disabled={a.busy} onClick={() => void next()}><Icon n="check" /> Confirm</button>
       : <button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Send back</button>}</>;
   return (
-    <Modal title={where ? 'Where do the goods go?' : 'Send goods back'} icon="truck" wide onClose={onClose} foot={foot}>
+    <Modal title={where ? 'Where do the goods go?' : 'Send goods back'} icon="truck" wide={where} xl={!where} onClose={onClose} foot={foot}>
       {where ? <>
         <Note i="doc">{what}. Reason: {reason.trim()}</Note>
         <div className="choices four" role="radiogroup" aria-label="Where the goods go">
@@ -658,13 +658,15 @@ function NewReturn({ onClose }: { onClose: () => void }) {
           : dest === 'back' ? `${what} leave the shop stock now; the Admin decides where they go.`
           : target ? `${what} leave the shop stock now and wait for ${target.name} to accept them. If ${target.name} rejects them, they come back into your stock.` : 'Choose the shop.'}</Note>
       </> : <>
-        <div className="field"><label>Reason</label><input id="retr" className="input" maxLength={120} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Damaged packaging, expired, not selling" autoFocus /></div>
-        <div className="search" style={{ maxWidth: 'none', marginBottom: 10 }}><Icon n="search" /><input placeholder="Find an item in the shop" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        <div className="tw" style={{ maxHeight: '44vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>
-          {list.length ? <table className="t"><thead><tr><th>Item</th><th className="r">In shop</th><th style={{ width: 200 }}>Send back</th></tr></thead><tbody>
-            {list.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku}</div></td><td className="r"><QtyCell p={p} q={at.get(p.id) ?? 0} cls={over.includes(p) ? 'bad' : ''} /></td><td>{cell(p)}</td></tr>)}
-          </tbody></table> : <Empty i="box" t="No stock in the shop to send back" />}
-        </div>
+        {/* Enter in the reason goes to the item search; from there it works as goods in: Enter on an item goes to its
+            quantity, Enter in the quantity back to the search, Up and Down from one item's quantity to the next */}
+        <div className="field"><label>Reason</label><input id="retr" className="input" maxLength={120} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Damaged packaging, expired, not selling"
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('pscan')?.focus(); } }} /></div>
+        {all.length ? <StockPicker all={all} qty={qty} codes={!!settings.data?.features?.barcode}
+          cols={retCols} qtyHead="Send back" aria={(p) => `Quantity ${p.name}`}
+          warn={(p) => (pcsOf(p) > (at.get(p.id) ?? 0) ? `More than the shop has (${at.get(p.id) ?? 0})` : null)}
+          sideTitle="To send back" sideNote={reason.trim() ? `Reason: ${reason.trim()}` : 'Write the reason above'} />
+          : <div className="card"><Empty i="box" t={stock.isLoading || products.isLoading ? 'Loading' : 'No stock in the shop to send back'} /></div>}
         <Note i="truck" warn={!!over.length} style={{ marginTop: 12 }}>{what} leave the shop stock now{transfers ? '. Confirm, then choose where they go: back, or to another shop.' : '; the Admin decides where they go.'}</Note>
       </>}
       <div className="lerr">{a.err}</div>
