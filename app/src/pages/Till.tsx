@@ -168,16 +168,20 @@ export default function Till() {
   }, [shopId, isAdmin]);
   useEffect(() => {
     void load(); startSync(); loadOutbox(); void flushOpen();
-    const fresh = () => { if (navigator.onLine) void refreshSnapshot(shopId).then(setSnap).catch(() => {}); };
-    const t = setInterval(fresh, 120000);
+    // the stock as the server has it (the other tills' sales, goods in) every 5 minutes: this till's own sales come off
+    // its stock at once, so a shorter wait only loads the database with whole stock lists
+    let lastAt = Date.now();
+    const fresh = () => { if (!navigator.onLine) return; lastAt = Date.now(); void refreshSnapshot(shopId).then(setSnap).catch(() => {}); };
+    const t = setInterval(fresh, 5 * 60_000);
     // a change to the items (a new price…) is heard at once and the items come again within seconds; each till waits a
     // moment of its own so they do not all download at the same instant, and a burst of changes downloads once
     let soon: ReturnType<typeof setTimeout> | undefined;
     const live = supabase.channel('catalog-' + shopId)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'catalog_version' }, () => { clearTimeout(soon); soon = setTimeout(fresh, 1000 + Math.random() * 2000); })
       .subscribe();
-    // back on the till's tab: prices and Settings (the invoice message too) as they are now
-    const seen = () => { if (document.visibilityState === 'visible') fresh(); };
+    // back on the till's tab: prices and Settings (the invoice message too) as they are now; not again within a minute,
+    // so going back and forth between tabs (or the print window) does not download everything each time
+    const seen = () => { if (document.visibilityState === 'visible' && Date.now() - lastAt > 60_000) fresh(); };
     document.addEventListener('visibilitychange', seen);
     const on = () => void load();
     const upd = () => { loadOutbox(); void orders.refetch(); };
