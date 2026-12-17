@@ -2928,25 +2928,33 @@ select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'point_value', 10, 'point_earn_cdf', 1000,
   'features', jsonb_build_object('loyalty', true)));
 -- the points a sale earns come from ranges of the invoice total that the Admin sets
-select t.fails($$select public.save_loyalty_range('{"start_cdf":5000,"end_cdf":4000,"points":1}')$$, 'below its start', 'the end of a range is not below its start');
-select t.fails($$select public.save_loyalty_range('{"start_cdf":1,"end_cdf":4000,"points":"1.234"}')$$, '2 decimals', 'points earned have at most 2 decimals');
-select t.fails($$select public.save_loyalty_range('{"start_cdf":"1.5","end_cdf":4000,"points":1}')$$, 'whole number', 'a range is in whole CDF');
-select public.save_loyalty_range('{"start_cdf":1,"end_cdf":9999,"points":"1.5"}');
-select public.save_loyalty_range('{"start_cdf":10000,"end_cdf":49999,"points":5}');
-select t.fails($$select public.save_loyalty_range('{"start_cdf":40000,"end_cdf":60000,"points":9}')$$, 'overlaps 10,000 CDF to 49,999 CDF', 'ranges never overlap');
-select public.save_loyalty_range('{"start_cdf":50000,"end_cdf":999999999,"points":20}');
-select t.put('lrx', public.save_loyalty_range('{"start_cdf":1000000000,"end_cdf":1000000005,"points":1}')->>'id');
-select t.ok((public.save_loyalty_range(jsonb_build_object('id', t.get('lrx'), 'start_cdf', 1000000000, 'end_cdf', 1000000009, 'points', 2))->>'points')::numeric = 2, 'the Admin edits a range');
-select t.fails(format($$select public.save_loyalty_range('{"id":"%s","start_cdf":999999000,"end_cdf":1000000009,"points":2}')$$, t.get('lrx')), 'overlaps', 'an edited range never overlaps another');
+select t.fails($$select public.save_loyalty_range('{"start_cdf":5000,"end_cdf":4000,"reward_pct":1}')$$, 'below its start', 'the end of a range is not below its start');
+select t.fails($$select public.save_loyalty_range('{"start_cdf":1,"end_cdf":4000,"reward_pct":"1.234"}')$$, '2 decimals', 'a reward percentage has at most 2 decimals');
+select t.fails($$select public.save_loyalty_range('{"start_cdf":1,"end_cdf":4000,"reward_pct":101}')$$, '0 to 100', 'a reward is at most 100%');
+select t.fails($$select public.save_loyalty_range('{"start_cdf":"1.5","end_cdf":4000,"reward_pct":1}')$$, 'whole number', 'a range is in whole CDF');
+select public.save_loyalty_range('{"start_cdf":1,"end_cdf":9999,"reward_pct":"1.5"}');
+select public.save_loyalty_range('{"start_cdf":10000,"end_cdf":49999,"reward_pct":5}');
+select t.fails($$select public.save_loyalty_range('{"start_cdf":40000,"end_cdf":60000,"reward_pct":9}')$$, 'overlaps 10,000 CDF to 49,999 CDF', 'ranges never overlap');
+select public.save_loyalty_range('{"start_cdf":50000,"end_cdf":999999999,"reward_pct":20}');
+select t.put('lrx', public.save_loyalty_range('{"start_cdf":1000000000,"end_cdf":1000000005,"reward_pct":1}')->>'id');
+select t.ok((public.save_loyalty_range(jsonb_build_object('id', t.get('lrx'), 'start_cdf', 1000000000, 'end_cdf', 1000000009, 'reward_pct', 2))->>'reward_pct')::numeric = 2, 'the Admin edits a range');
+select t.fails(format($$select public.save_loyalty_range('{"id":"%s","start_cdf":999999000,"end_cdf":1000000009,"reward_pct":2}')$$, t.get('lrx')), 'overlaps', 'an edited range never overlaps another');
 select public.delete_loyalty_range(t.get('lrx')::uuid);
 select t.ok(jsonb_array_length(public.loyalty_ranges()) = 3 and (public.loyalty_ranges()->0->>'start_cdf')::bigint = 1, 'the Admin deletes a range; ranges are listed lowest first');
 select t.as('00000000-0000-0000-0000-00000000000c');
-select t.fails($$select public.save_loyalty_range('{"start_cdf":2000000000,"end_cdf":2000000001,"points":1}')$$, 'permission', 'only the Admin sets the ranges');
+select t.fails($$select public.save_loyalty_range('{"start_cdf":2000000000,"end_cdf":2000000001,"reward_pct":1}')$$, 'permission', 'only the Admin sets the ranges');
 select t.fails(format($$select public.delete_loyalty_range('%s')$$, (public.loyalty_ranges()->0->>'id')), 'permission', 'only the Admin deletes a range');
 select t.ok(jsonb_array_length(public.loyalty_ranges()) = 3, 'the till reads the ranges to show the points a sale earns');
 reset role;
-select t.ok(t.logged('Loyalty range added: 10,000 CDF to 49,999 CDF earns 5.00 points') and t.logged('Loyalty range changed: 1,000,000,000 CDF to 1,000,000,005 CDF earning 1.00 points, now 1,000,000,000 CDF to 1,000,000,009 CDF earning 2.00 points')
-  and t.logged('Loyalty range deleted: 1,000,000,000 CDF to 1,000,000,009 CDF earned 2.00 points'), 'ranges added, changed and deleted are in the activity log');
+select t.ok(app.points_for(0) = 0 and app.points_for(9999) = 15 and app.points_for(25000) = 125 and app.points_for(53001) = 1060
+  and app.points_for(2000000000) = 0, 'points = total x reward % / 10 CDF a point, rounded to whole points; above the last range, none');
+update settings set point_value = 90 where id = 1;
+update loyalty_ranges set reward_pct = 10 where start_cdf = 50000;
+select t.ok(app.points_for(53001) = 59 and app.points_for(530011) = 589 and app.points_for(25000) = 14, 'with 1 point = 90 CDF: 53,001 at 10% earns 59 (58.89), 530,011 earns 589, 25,000 at 5% earns 14 (13.89)');
+update settings set point_value = 10 where id = 1;
+update loyalty_ranges set reward_pct = 20 where start_cdf = 50000;
+select t.ok(t.logged('Loyalty range added: 10,000 CDF to 49,999 CDF, reward 5.00%') and t.logged('Loyalty range changed: 1,000,000,000 CDF to 1,000,000,005 CDF, reward 1.00%, now 1,000,000,000 CDF to 1,000,000,009 CDF, reward 2.00%')
+  and t.logged('Loyalty range deleted: 1,000,000,000 CDF to 1,000,000,009 CDF, reward 2.00%'), 'ranges added, changed and deleted are in the activity log');
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
 select t.fails($$select public.loyalty_new('{"no":"1234567890123456"}')$$, '1 to 15 digits', 'a card number has at most 15 digits');
@@ -2967,8 +2975,8 @@ select t.put('lr1', public.submit_invoice(jsonb_build_object('id', t.get('li1'),
   'loyalty_no', '123456789012345', 'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', 10, 'price', t.get('lsale')::bigint))))::text);
 reset role;
 select t.put('ltot1', (select total::text from invoices where id = t.get('li1')::uuid));
-select t.ok((select points_earned = (case when total between 1 and 9999 then 1.5 when total between 10000 and 49999 then 5 when total between 50000 and 999999999 then 20 else 0 end) and points_used = 0 and loyalty_no = '123456789012345' from invoices where id = t.get('li1')::uuid)
-  and (select points from loyalty_cards where no = '123456789012345') = (case when t.get('ltot1')::bigint between 1 and 9999 then 1.5 when t.get('ltot1')::bigint between 10000 and 49999 then 5 when t.get('ltot1')::bigint between 50000 and 999999999 then 20 else 0 end), 'a cash sale with the card earns the points of the range its total is in');
+select t.ok((select points_earned = round(total * (case when total between 1 and 9999 then 1.5 when total between 10000 and 49999 then 5 when total between 50000 and 999999999 then 20 else 0 end) / 100 / 10) and points_used = 0 and loyalty_no = '123456789012345' from invoices where id = t.get('li1')::uuid)
+  and (select points from loyalty_cards where no = '123456789012345') = round(t.get('ltot1')::bigint * (case when t.get('ltot1')::bigint between 1 and 9999 then 1.5 when t.get('ltot1')::bigint between 10000 and 49999 then 5 when t.get('ltot1')::bigint between 50000 and 999999999 then 20 else 0 end) / 100 / 10), 'a cash sale with the card earns its total x the reward % of its range / the value of a point, in whole points');
 -- points used: more than the card has is refused; 5 points take 50 CDF off and the rest earns points
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
@@ -2985,8 +2993,8 @@ select t.put('lr2', public.submit_invoice(jsonb_build_object('id', t.get('li2'),
   'loyalty_no', '123456789012345', 'points_used', 5, 'point_value', 10,
   'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', 1, 'price', t.get('lsale')::bigint))))::text);
 reset role;
-select t.ok((select total = gross - 50 and points_cdf = 50 and points_used = 5 and points_earned = (case when gross - 50 between 1 and 9999 then 1.5 when gross - 50 between 10000 and 49999 then 5 when gross - 50 between 50000 and 999999999 then 20 else 0 end)
-    and vat = round(total * 16 / 116.0) and points_balance = t.get('lbal1')::numeric - 5 + (case when gross - 50 between 1 and 9999 then 1.5 when gross - 50 between 10000 and 49999 then 5 when gross - 50 between 50000 and 999999999 then 20 else 0 end) from invoices where id = t.get('li2')::uuid)
+select t.ok((select total = gross - 50 and points_cdf = 50 and points_used = 5 and points_earned = round((gross - 50) * (case when gross - 50 between 1 and 9999 then 1.5 when gross - 50 between 10000 and 49999 then 5 when gross - 50 between 50000 and 999999999 then 20 else 0 end) / 100 / 10)
+    and vat = round(total * 16 / 116.0) and points_balance = t.get('lbal1')::numeric - 5 + round((gross - 50) * (case when gross - 50 between 1 and 9999 then 1.5 when gross - 50 between 10000 and 49999 then 5 when gross - 50 between 50000 and 999999999 then 20 else 0 end) / 100 / 10) from invoices where id = t.get('li2')::uuid)
   and (select points from loyalty_cards where no = '123456789012345') = (select points_balance from invoices where id = t.get('li2')::uuid),
   '5 points at 10 CDF take 50 CDF off the total; the rest earns points; the card balance follows');
 select t.ok(t.unbalanced() = 0, 'a sale with points keeps the books balanced');
@@ -3000,7 +3008,7 @@ select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","devi
 -- the invoice edited: points used stay, points earned follow; deleted: the card is as before the sale
 select public.edit_invoice(t.get('li2')::uuid, jsonb_build_array(jsonb_build_object('line_no', 1, 'qty', '3')), 0, 'took three');
 reset role;
-select t.ok((select total = gross - 50 and points_earned = (case when gross - 50 between 1 and 9999 then 1.5 when gross - 50 between 10000 and 49999 then 5 when gross - 50 between 50000 and 999999999 then 20 else 0 end) from invoices where id = t.get('li2')::uuid)
+select t.ok((select total = gross - 50 and points_earned = round((gross - 50) * (case when gross - 50 between 1 and 9999 then 1.5 when gross - 50 between 10000 and 49999 then 5 when gross - 50 between 50000 and 999999999 then 20 else 0 end) / 100 / 10) from invoices where id = t.get('li2')::uuid)
   and (select points from loyalty_cards where no = '123456789012345') = t.get('lbal1')::numeric - 5 + (select points_earned from invoices where id = t.get('li2')::uuid),
   'an edited invoice keeps its 50 CDF of points off; the points earned follow the new total');
 set role authenticated;
