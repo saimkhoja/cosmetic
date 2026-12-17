@@ -2850,6 +2850,21 @@ select t.ok((select status = 'received' and outcome = 'shop' and received_by_nam
   and (select status = 'cancelled' and rejected_at is null from shop_returns where id = (t.get('tf3')::jsonb->>'id')::uuid), 'accepted, rejected and cancelled are recorded');
 select t.ok(t.transit_of(array[t.get('tf1')::jsonb->>'no', t.get('tf2')::jsonb->>'no', t.get('tf3')::jsonb->>'no']) = 0, 'nothing is left in transit');
 select t.ok(t.logged('Transfer ' || (t.get('tf1')::jsonb->>'no') || ' from % accepted%') and t.logged('Transfer ' || (t.get('tf2')::jsonb->>'no') || ' from % rejected%'), 'the activity log has both');
+-- a transfer can go beyond the shop's stock, on order: the stock goes below 0; a return cannot
+select t.put('tf_g1', t.qty_at(t.get('gom'), t.get('cgel'))::text);
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.create_return('{"reason":"Damaged","lines":[{"product_id":"%s","qty":%s}]}')$$, t.get('cgel'), t.get('tf_g1')::numeric + 3), 'does not have that many', 'a return still stops at what the shop has');
+select t.put('tf4', public.create_return(jsonb_build_object('reason', 'Limete needs them now', 'to_shop_id', t.get('lim'), 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('cgel'), 'qty', t.get('tf_g1')::numeric + 3))))::text);
+reset role;
+select t.ok(t.qty_at(t.get('gom'), t.get('cgel')) = -3, 'a transfer of 3 more than the shop has leaves it 3 on order (stock -3)');
+select t.ok(t.logged('Transfer ' || (t.get('tf4')::jsonb->>'no') || ' sent to %On order (beyond the shop stock): % (3)'), 'the activity log says what went on order');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000e');
+select public.reject_transfer((t.get('tf4')::jsonb->>'id')::uuid, 'Not needed');
+reset role;
+select t.ok(t.qty_at(t.get('gom'), t.get('cgel')) = t.get('tf_g1')::numeric, 'rejected: the stock is back as before');
+select t.ok(t.transit_of(array[t.get('tf4')::jsonb->>'no']) = 0 and t.unbalanced() = 0, 'nothing in transit and the books balance');
 
 -- vendeur payments and money exchanges record who took them
 reset role;

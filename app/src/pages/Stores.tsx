@@ -609,7 +609,8 @@ export function Returns() {
 }
 
 /** The Shop Admin sends goods back. With transfers between shops on, "Confirm" then asks where they go: back (the Admin
- *  or the central store), or to another shop, which accepts or rejects them. */
+ *  or the central store), or to another shop, which accepts or rejects them. A transfer can send more than the shop
+ *  holds: the rest goes on order (the shop's stock goes below 0). Goods sent back stop at what the shop holds. */
 function NewReturn({ onClose }: { onClose: () => void }) {
   const { profile } = useAuth(), products = useProducts(), stock = useStock(profile!.shop_id), refresh = useRefresh(), toast = useToast(), a = useAction();
   const settings = useSettings(), shops = useShops(), noStore = useNoStore(), transfers = !!settings.data?.features?.shop_transfers;
@@ -617,14 +618,17 @@ function NewReturn({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState<'items' | 'where'>('items'), [dest, setDest] = useState<'back' | 'shop' | ''>(''), [to, setTo] = useState('');
   const qty = useQtyLines(), { pcsOf } = qty;
   const at = useMemo(() => new Map((stock.data ?? []).map((r) => [r.product_id, r.qty])), [stock.data]);
-  const all = useMemo(() => (products.data ?? []).filter((p) => p.active && (at.get(p.id) ?? 0) > 0), [products.data, at]);
+  // with transfers on, every item can be chosen: what the shop does not have goes to the other shop on order
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active && (transfers || (at.get(p.id) ?? 0) > 0)), [products.data, at, transfers]);
   const chosen = all.filter((p) => pcsOf(p) > 0), over = chosen.filter((p) => pcsOf(p) > (at.get(p.id) ?? 0));
-  const retCols = [{ th: 'In shop', td: (p: Product) => <QtyCell p={p} q={at.get(p.id) ?? 0} cls={pcsOf(p) > (at.get(p.id) ?? 0) ? 'bad' : ''} /> }];
+  const has = (p: Product) => Math.max(0, at.get(p.id) ?? 0), onOrder = (p: Product) => pcsOf(p) - has(p);
+  const ordTxt = over.map((p) => `${p.name} ${onOrder(p)} ${p.stock_unit}`).join(', ');
+  const retCols = [{ th: 'In shop', td: (p: Product) => { const q = at.get(p.id) ?? 0; return q < 0 ? <span className="chip bad">{Math.abs(q)} on order</span> : <QtyCell p={p} q={q} cls={pcsOf(p) > q ? (transfers ? 'warn' : 'bad') : ''} />; } }];
   const others = (shops.data ?? []).filter((s) => s.active && s.id !== profile!.shop_id), target = others.find((s) => s.id === to);
   const units = sum(chosen, pcsOf), what = `${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units`;
   const check = () => {
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
-    if (over.length) throw new Error('The shop does not have that many: ' + over.map((p) => p.name).join(', '));
+    if (over.length && !transfers) throw new Error('The shop does not have that many: ' + over.map((p) => p.name).join(', '));
   };
   const next = () => a.run(async () => { check(); if (reason.trim().length < 4) throw new Error('Write why the goods go'); setStep('where'); });
   const save = () => a.run(async () => {
@@ -632,9 +636,10 @@ function NewReturn({ onClose }: { onClose: () => void }) {
     const tr = transfers && dest === 'shop';
     if (transfers && !dest) throw new Error('Choose where the goods go');
     if (tr && !target) throw new Error('Choose the shop');
+    if (!tr && over.length) throw new Error(`Goods sent back stop at what the shop has. More than the shop has: ${over.map((p) => p.name).join(', ')}. Send them to another shop (on order), or lower the quantity`);
     const r = await rpc<{ no: string }>('create_return', { p: { reason, to_shop_id: tr ? to : null, lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })) } });
     await refresh('returns', 'stock', 'audit');
-    toast(tr ? `${r.no} sent to ${target!.name}: waiting for them to accept it` : `${r.no} sent back: the Admin decides where it goes`); onClose();
+    toast(tr ? `${r.no} sent to ${target!.name}: waiting for them to accept it${over.length ? `. On order: ${ordTxt}` : ''}` : `${r.no} sent back: the Admin decides where it goes`); onClose();
   });
   const where = step === 'where';
   const foot = where
@@ -647,8 +652,8 @@ function NewReturn({ onClose }: { onClose: () => void }) {
       {where ? <>
         <Note i="doc">{what}. Reason: {reason.trim()}</Note>
         <div className="choices four" role="radiogroup" aria-label="Where the goods go">
-          <button type="button" role="radio" aria-checked={dest === 'back'} className={`choice${dest === 'back' ? ' on' : ''}`} onClick={() => setDest('back')}>
-            <Icon n={noStore ? 'exchange' : 'box'} /><b>{noStore ? 'Send back to the Admin' : 'To the central store'}</b><span>The Admin decides where they go</span></button>
+          <button type="button" role="radio" aria-checked={dest === 'back'} disabled={!!over.length} className={`choice${dest === 'back' ? ' on' : ''}`} onClick={() => setDest('back')}>
+            <Icon n={noStore ? 'exchange' : 'box'} /><b>{noStore ? 'Send back to the Admin' : 'To the central store'}</b><span>{over.length ? 'Only what the shop has can go back' : 'The Admin decides where they go'}</span></button>
           <button type="button" role="radio" aria-checked={dest === 'shop'} className={`choice${dest === 'shop' ? ' on' : ''}`} onClick={() => setDest('shop')}>
             <Icon n="store" /><b>To another shop</b><span>Goes into that shop's stock when it accepts</span></button>
         </div>
@@ -657,6 +662,7 @@ function NewReturn({ onClose }: { onClose: () => void }) {
         <Note i={dest === 'shop' ? 'store' : 'truck'} warn={!dest || (dest === 'shop' && !target)}>{!dest ? 'Choose where the goods go.'
           : dest === 'back' ? `${what} leave the shop stock now; the Admin decides where they go.`
           : target ? `${what} leave the shop stock now and wait for ${target.name} to accept them. If ${target.name} rejects them, they come back into your stock.` : 'Choose the shop.'}</Note>
+        {over.length ? <Note i="alert" warn>On order, more than your shop has: <b id="trford">{ordTxt}</b>. Your stock of {over.length === 1 ? 'this item goes' : 'these items go'} below 0 and shows as on order until goods come in.</Note> : null}
       </> : <>
         {/* Enter in the reason goes to the item search; from there it works as goods in: Enter on an item goes to its
             quantity, Enter in the quantity back to the search, Up and Down from one item's quantity to the next */}
@@ -664,10 +670,10 @@ function NewReturn({ onClose }: { onClose: () => void }) {
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('pscan')?.focus(); } }} /></div>
         {all.length ? <StockPicker all={all} qty={qty} codes={!!settings.data?.features?.barcode}
           cols={retCols} qtyHead="Send back" aria={(p) => `Quantity ${p.name}`}
-          warn={(p) => (pcsOf(p) > (at.get(p.id) ?? 0) ? `More than the shop has (${at.get(p.id) ?? 0})` : null)}
+          warn={(p) => (pcsOf(p) > (at.get(p.id) ?? 0) ? (transfers ? `The shop has ${has(p)}: sent to another shop, ${onOrder(p)} go on order` : `More than the shop has (${at.get(p.id) ?? 0})`) : null)}
           sideTitle="To send back" sideNote={reason.trim() ? `Reason: ${reason.trim()}` : 'Write the reason above'} />
           : <div className="card"><Empty i="box" t={stock.isLoading || products.isLoading ? 'Loading' : 'No stock in the shop to send back'} /></div>}
-        <Note i="truck" warn={!!over.length} style={{ marginTop: 12 }}>{what} leave the shop stock now{transfers ? '. Confirm, then choose where they go: back, or to another shop.' : '; the Admin decides where they go.'}</Note>
+        <Note i="truck" warn={!!over.length} style={{ marginTop: 12 }}>{what} leave the shop stock now{transfers ? '. Confirm, then choose where they go: back, or to another shop.' : '; the Admin decides where they go.'}{transfers && over.length ? ` More than the shop has (${ordTxt}): only a transfer to another shop can send these, on order.` : ''}</Note>
       </>}
       <div className="lerr">{a.err}</div>
     </Modal>
