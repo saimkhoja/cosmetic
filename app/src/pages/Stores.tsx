@@ -8,8 +8,8 @@ import { useCategories, useCosts, useGrns, useLedgers, useProducts, useRefresh, 
 /** With no central store, goods from a supplier go straight into a shop. */
 export const useNoStore = () => !!useSettings().data?.features?.no_warehouse;
 import { rpc, supabase } from '../lib/supabase';
-import { ctnTxt } from '../lib/units';
-import { dt, fUSD, ld, sum, today } from '../lib/format';
+import { ctnTxt, goodsValue } from '../lib/units';
+import { dt, fCDF, fUSD, ld, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
 import { RejectTransfer, useAcceptTransfer } from '../components/StockArrivals';
@@ -521,8 +521,20 @@ function DeleteGrnModal({ g, onClose }: { g: Grn; onClose: () => void }) {
   );
 }
 
+/** What a return or a transfer is worth at selling price, for the Shop Admin and the Admin; null for the warehouse, which
+ *  sees quantities only, and until the prices and the rate are loaded. */
+function useReturnValue(byId: Map<string, Product>) {
+  const { profile } = useAuth(), rate = useSettings().data?.rate ?? 0;
+  return profile!.role === 'whop' || !rate || !byId.size ? null : (lines: { product_id: string; qty: number }[]) => goodsValue(lines, byId, rate);
+}
+/** The total amount under the items of a return or a transfer. Returns keep no price of their own: it is today's. */
+const ReturnTotal = ({ v }: { v: { cdf: number; usd: number } }) => (
+  <div className="rettotal" style={{ padding: '12px 16px', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'flex-end', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+    <span style={{ color: 'var(--muted)', fontWeight: 700 }}>Total amount sent, at today's selling price</span><b style={{ fontSize: 18 }}>{fCDF(v.cdf)}</b><span className="code">{fUSD(v.usd)}</span></div>
+);
 const OUTCOME: Record<string, [string, string]> = { store: ['Into the central store', 'box'], supplier: ['Back to the supplier', 'exchange'], shop: ['Moved to another shop', 'store'], writeoff: ['Thrown away', 'trash'] };
 function ReturnCard({ x, shop, toShop, noStore, rts, decide, byId, onReceive, onCancel }: { x: ShopReturn; shop: string; toShop: string; noStore: boolean; rts?: string; decide: boolean; byId: Map<string, Product>; onReceive?: () => void; onCancel?: () => void }) {
+  const worth = useReturnValue(byId);
   if (x.kind === 'transfer') return <TransferCard x={x} shop={shop} toShop={toShop} byId={byId} onCancel={onCancel} />;
   const short = x.status === 'received' && x.return_items.some((i) => (i.received_qty ?? i.qty) < i.qty);
   const decided = x.status === 'received' && !!x.outcome && x.outcome !== 'store', came = decided || noStore ? 'Came back' : 'Arrived';
@@ -540,15 +552,16 @@ function ReturnCard({ x, shop, toShop, noStore, rts, decide, byId, onReceive, on
         {onCancel && x.status === 'pending' ? <button className="btn sm" onClick={onCancel}><Icon n="x" /> Cancel</button> : null}
       </div>
       <Note i="doc" style={{ margin: '12px 16px 0' }}>Reason: {x.reason}{x.received_note ? `. ${x.status === 'cancelled' ? 'Cancelled' : decided ? 'Admin note' : 'Store note'}: ${x.received_note}` : ''}{by}{decided && x.outcome === 'supplier' && decide ? '. Settle what the supplier credits under Accounts.' : ''}</Note>
-      <div className="tw"><table className="t"><thead><tr><th>Item</th><th className="r">Sent back</th>{x.status === 'received' ? <th className="r">{came}</th> : null}</tr></thead><tbody>
-        {x.return_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r"><b>{i.qty}</b> {p?.stock_unit}</td>{x.status === 'received' ? <td className="r"><span className={`chip ${(i.received_qty ?? i.qty) < i.qty ? 'warn' : 'ok'}`}>{i.received_qty ?? i.qty}</span></td> : null}</tr>; })}
+      <div className="tw"><table className="t"><thead><tr><th>Item</th><th className="r">Sent back</th>{x.status === 'received' ? <th className="r">{came}</th> : null}{worth ? <th className="r">Amount</th> : null}</tr></thead><tbody>
+        {x.return_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r"><b>{i.qty}</b> {p?.stock_unit}</td>{x.status === 'received' ? <td className="r"><span className={`chip ${(i.received_qty ?? i.qty) < i.qty ? 'warn' : 'ok'}`}>{i.received_qty ?? i.qty}</span></td> : null}{worth ? <td className="r nw"><b>{fCDF(worth([i]).cdf)}</b></td> : null}</tr>; })}
       </tbody></table></div>
+      {worth ? <ReturnTotal v={worth(x.return_items)} /> : null}
     </div>
   );
 }
 /** A transfer between shops: the sending shop and the Admin can cancel it while it waits; the shop it goes to accepts or rejects it. */
 function TransferCard({ x, shop, toShop, byId, onCancel }: { x: ShopReturn; shop: string; toShop: string; byId: Map<string, Product>; onCancel?: () => void }) {
-  const { profile } = useAuth(), acc = useAcceptTransfer(), [reject, setReject] = useState(false);
+  const { profile } = useAuth(), acc = useAcceptTransfer(), worth = useReturnValue(byId), [reject, setReject] = useState(false);
   const mine = profile!.role === 'shopadmin' && x.to_shop_id === profile!.shop_id, pending = x.status === 'pending';
   const status = pending ? <span className="chip warn"><Icon n="clock" /> {mine ? 'Waiting for your approval' : `Waiting for ${toShop} to accept`}</span>
     : x.status === 'received' ? <span className="chip ok"><Icon n="check" /> Accepted by {toShop}</span>
@@ -567,9 +580,10 @@ function TransferCard({ x, shop, toShop, byId, onCancel }: { x: ShopReturn; shop
         {!mine && onCancel && pending ? <button className="btn sm" onClick={onCancel}><Icon n="x" /> Cancel</button> : null}
       </div>
       <Note i="doc" style={{ margin: '12px 16px 0' }}>Reason: {x.reason}{after}</Note>
-      <div className="tw"><table className="t"><thead><tr><th>Item</th><th className="r">{x.status === 'received' ? 'Moved' : 'Sent'}</th></tr></thead><tbody>
-        {x.return_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r"><b>{i.qty}</b> {p?.stock_unit}</td></tr>; })}
+      <div className="tw"><table className="t"><thead><tr><th>Item</th><th className="r">{x.status === 'received' ? 'Moved' : 'Sent'}</th>{worth ? <th className="r">Amount</th> : null}</tr></thead><tbody>
+        {x.return_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r"><b>{i.qty}</b> {p?.stock_unit}</td>{worth ? <td className="r nw"><b>{fCDF(worth([i]).cdf)}</b></td> : null}</tr>; })}
       </tbody></table></div>
+      {worth ? <ReturnTotal v={worth(x.return_items)} /> : null}
       {reject ? <RejectTransfer x={x} from={shop} onClose={() => setReject(false)} /> : null}
     </div>
   );
@@ -625,7 +639,10 @@ function NewReturn({ onClose }: { onClose: () => void }) {
   const ordTxt = over.map((p) => `${p.name} ${onOrder(p)} ${p.stock_unit}`).join(', ');
   const retCols = [{ th: 'In shop', td: (p: Product) => { const q = at.get(p.id) ?? 0; return q < 0 ? <span className="chip bad">{Math.abs(q)} on order</span> : <QtyCell p={p} q={q} cls={pcsOf(p) > q ? (transfers ? 'warn' : 'bad') : ''} />; } }];
   const others = (shops.data ?? []).filter((s) => s.active && s.id !== profile!.shop_id), target = others.find((s) => s.id === to);
-  const units = sum(chosen, pcsOf), what = `${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units`;
+  // what the goods are worth at selling price: shown all the time, from the first item to the last Confirm
+  const byId = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]), worth = useReturnValue(byId), total = worth?.(chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })));
+  const amtCols = [{ th: 'Amount', td: (p: Product) => { const q = pcsOf(p); return worth && q > 0 ? <b className="nw">{fCDF(worth([{ product_id: p.id, qty: q }]).cdf)}</b> : <span className="code">-</span>; } }];
+  const units = sum(chosen, pcsOf), what = `${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units${total && chosen.length ? `, ${fCDF(total.cdf)}` : ''}`;
   const check = () => {
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
     if (over.length && !transfers) throw new Error('The shop does not have that many: ' + over.map((p) => p.name).join(', '));
@@ -637,14 +654,17 @@ function NewReturn({ onClose }: { onClose: () => void }) {
     if (transfers && !dest) throw new Error('Choose where the goods go');
     if (tr && !target) throw new Error('Choose the shop');
     if (!tr && over.length) throw new Error(`Goods sent back stop at what the shop has. More than the shop has: ${over.map((p) => p.name).join(', ')}. Send them to another shop (on order), or lower the quantity`);
+    const amt = total ? `, ${fCDF(total.cdf)}` : '';   // as shown when it was confirmed
     const r = await rpc<{ no: string }>('create_return', { p: { reason, to_shop_id: tr ? to : null, lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })) } });
     await refresh('returns', 'stock', 'audit');
-    toast(tr ? `${r.no} sent to ${target!.name}: waiting for them to accept it${over.length ? `. On order: ${ordTxt}` : ''}` : `${r.no} sent back: the Admin decides where it goes`); onClose();
+    toast(tr ? `${r.no} sent to ${target!.name}${amt}: waiting for them to accept it${over.length ? `. On order: ${ordTxt}` : ''}` : `${r.no} sent back${amt}: the Admin decides where it goes`); onClose();
   });
   const where = step === 'where';
+  const totalBox = <span id="rettotal" style={{ flex: '1 1 230px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ color: 'var(--muted)', fontWeight: 700 }}>Total amount</span>
+    <b style={{ fontSize: 20 }}>{total ? fCDF(total.cdf) : '-'}</b>{total ? <span className="code">{fUSD(total.usd)}</span> : null}</span>;
   const foot = where
-    ? <><button className="btn" onClick={() => { setStep('items'); a.setErr(''); }}>Back</button><button className="btn primary" id="retgo" disabled={a.busy || !dest || (dest === 'shop' && !target)} onClick={() => void save()}><Icon n="check" /> Confirm</button></>
-    : <><button className="btn" onClick={onClose}>Cancel</button>{transfers
+    ? <>{totalBox}<button className="btn" onClick={() => { setStep('items'); a.setErr(''); }}>Back</button><button className="btn primary" id="retgo" disabled={a.busy || !dest || (dest === 'shop' && !target)} onClick={() => void save()}><Icon n="check" /> Confirm</button></>
+    : <>{totalBox}<button className="btn" onClick={onClose}>Cancel</button>{transfers
       ? <button className="btn primary" id="retnext" disabled={a.busy} onClick={() => void next()}><Icon n="check" /> Confirm</button>
       : <button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Send back</button>}</>;
   return (
@@ -669,7 +689,7 @@ function NewReturn({ onClose }: { onClose: () => void }) {
         <div className="field"><label>Reason</label><input id="retr" className="input" maxLength={120} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Damaged packaging, expired, not selling"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('pscan')?.focus(); } }} /></div>
         {all.length ? <StockPicker all={all} qty={qty} codes={!!settings.data?.features?.barcode}
-          cols={retCols} qtyHead="Send back" aria={(p) => `Quantity ${p.name}`}
+          cols={retCols} after={amtCols} qtyHead="Send back" aria={(p) => `Quantity ${p.name}`}
           warn={(p) => (pcsOf(p) > (at.get(p.id) ?? 0) ? (transfers ? `The shop has ${has(p)}: sent to another shop, ${onOrder(p)} go on order` : `More than the shop has (${at.get(p.id) ?? 0})`) : null)}
           sideTitle="To send back" sideNote={reason.trim() ? `Reason: ${reason.trim()}` : 'Write the reason above'} />
           : <div className="card"><Empty i="box" t={stock.isLoading || products.isLoading ? 'Loading' : 'No stock in the shop to send back'} /></div>}
