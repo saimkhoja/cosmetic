@@ -34,6 +34,9 @@ export function stockValue(rows: { p: Product; qty: number }[], rate: number) {
   const r = rows.filter((x) => x.qty > 0);
   return { usd: r.reduce((s, x) => s + pcValue(x.p) * x.qty, 0), cdf: r.reduce((s, x) => s + toCDF(pcValue(x.p), rate) * x.qty, 0), lines: r.length, units: r.reduce((s, x) => s + x.qty, 0) };
 }
+/** Goods of a return or a transfer at selling price, in Francs and dollars. */
+export const goodsValue = (lines: { product_id: string; qty: number }[], byId: Map<string, Product>, rate: number) =>
+  stockValue(lines.flatMap((i) => { const p = byId.get(i.product_id); return p ? [{ p, qty: Number(i.qty) }] : []; }), rate);
 export function unitNote(p: Product, u: Unit) {
   return u.piece ? `single piece from an open ${p.stock_unit}` : u.mult > 1 ? `${u.mult} ${p.stock_unit}` : `single ${p.stock_unit}`;
 }

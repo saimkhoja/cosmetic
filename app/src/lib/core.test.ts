@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fCDF, toCDF, up50 } from './format';
-import { cashNotes, ctnTxt, hotSort, marginPct, overLimit, payment, pcValue, pctOf, stockValue, takeLocal, totals, unitsOf, usdNotes } from './units';
+import { cashNotes, ctnTxt, goodsValue, hotSort, marginPct, overLimit, payment, pcValue, pctOf, stockValue, takeLocal, totals, unitsOf, usdNotes } from './units';
 import { barcodesOf, costThatCounts, custName, findByCode, itemBelowCost, itemProblem, pickList, scanInQty, splitBarcodes } from './items';
 import { crc32, impParse, inum, readCSV } from './xlsx';
 import type { Product } from './types';
@@ -269,6 +269,13 @@ describe('stock at selling price', () => {
   });
   it('counts no value for stock that is zero or sold on order', () => {
     expect(stockValue([{ p: P({}), qty: 0 }, { p: P({}), qty: -3 }], 2850)).toEqual({ usd: 0, cdf: 0, lines: 0, units: 0 });
+  });
+  it('adds up the goods of a return or a transfer, also those sent on order', () => {
+    const byId = new Map([P({ id: 'a', price_usd: 1.5 }), P({ id: 'b', price_usd: 0, dozen_usd: 16 })].map((p) => [p.id, p]));
+    const v = goodsValue([{ product_id: 'a', qty: 10 }, { product_id: 'b', qty: 24 }, { product_id: 'gone', qty: 5 }], byId, 2850);
+    expect(v.cdf).toBe(10 * 4300 + 24 * toCDF(16 / 12, 2850));
+    expect(v.usd).toBeCloseTo(15 + 32);
+    expect(goodsValue([], byId, 2850).cdf).toBe(0);
   });
   it('values a mixed set at the set price', () => {
     expect(stockValue([{ p: P({ is_bundle: true, stock_unit: 'set', price_usd: 12, piece_usd: 3, pieces_per_set: 6 }), qty: 2 }], 2850).cdf).toBe(2 * 34200);
