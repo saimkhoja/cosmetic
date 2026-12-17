@@ -2998,4 +2998,22 @@ select t.fails($$select public.loyalty_cards()$$, 'permission', 'only the Admin 
 reset role;
 select t.ok(t.logged('Loyalty card 123456789012345 created for Mama Rose'), 'a new card is in the activity log');
 
+-- ---------- the Admin makes a card with an opening balance of points; the till adds and uses points from there ----------
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails($$select public.loyalty_new('{"no":"4242","opening_points":100}')$$, 'Only the Admin', 'a card made at the till starts at 0 points');
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.fails($$select public.loyalty_new('{"no":"4242","opening_points":-5}')$$, 'opening points', 'opening points are not negative');
+select t.fails($$select public.loyalty_new('{"no":"4242","opening_points":"1.234"}')$$, 'opening points', 'opening points have at most 2 decimals');
+select t.ok((public.loyalty_new('{"no":"4242","name":"Papa Jean","opening_points":376}')->>'points')::numeric = 376, 'the Admin makes a card with 376 opening points');
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.ok((public.loyalty_card('4242')->>'points')::numeric = 376 and (public.loyalty_card('4242')->>'opening_points')::numeric = 376, 'at the till the card shows its opening balance');
+select t.put('lo1', gen_random_uuid()::text);
+select public.submit_invoice(jsonb_build_object('id', t.get('lo1'), 'no', t.nextno(t.get('dev2')), 'device_id', t.get('dev2'), 'rate', t.get('lrate')::numeric, 'vat_rate', 16, 'customer', 'Papa Jean',
+  'loyalty_no', '4242', 'points_used', 6, 'point_value', 10, 'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', 1, 'price', t.get('lsale')::bigint))));
+reset role;
+select t.ok((select points from loyalty_cards where no = '4242') = 376 - 6 + (select points_earned from invoices where id = t.get('lo1')::uuid), 'a sale uses and adds points from the opening balance');
+select t.ok(exists (select 1 from loyalty_moves m join loyalty_cards c on c.id = m.card_id where c.no = '4242' and m.what = 'Opening balance' and m.points = 376)
+  and t.logged('Loyalty card 4242 created for Papa Jean, opening balance 376.00 points'), 'the opening balance is recorded and in the activity log');
+
 \echo ALL TESTS PASSED

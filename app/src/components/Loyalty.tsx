@@ -5,7 +5,7 @@ import { rpc } from '../lib/supabase';
 import { dt, fCDF } from '../lib/format';
 import { Empty, Modal, Note, useAction } from './ui';
 
-export interface LoyaltyCard { id: string; no: string; name: string; phone: string; points: number; created_at?: string; last_used_at?: string | null; shop_name?: string | null }
+export interface LoyaltyCard { id: string; no: string; name: string; phone: string; points: number; opening_points?: number; created_at?: string; created_by_name?: string | null; last_used_at?: string | null; shop_name?: string | null }
 /** What Rewards adds to a sale: the card, the points used and their value off the total, and the points it earns. */
 export interface RewardsOut { no: string; points_used: number; point_value: number; pts_cdf: number; earned: number; balance: number }
 
@@ -88,19 +88,50 @@ export function Rewards({ total, pointValue, earnCdf, onChange }: { total: numbe
   );
 }
 
-/** The Admin's list of loyalty cards: number, customer, points, where and when it was made. */
+/** The Admin's new card: its number, the customer, and the points the customer already has (opening balance). */
+function NewCardForm({ onDone, onCancel }: { onDone: (c: LoyaltyCard) => void; onCancel: () => void }) {
+  const [f, setF] = useState({ no: '', name: '', phone: '', opening: '' }), a = useAction();
+  const save = () => a.run(async () => {
+    if (!cardNoOk(f.no)) throw new Error('A loyalty card number is 1 to 15 digits');
+    const op = ptsOf(f.opening);
+    if (op === null) throw new Error('Enter the opening points, 0 or more, with at most 2 decimals (e.g. 376 or 376.50)');
+    onDone(await rpc<LoyaltyCard>('loyalty_new', { p: { no: f.no.trim(), name: f.name, phone: f.phone, opening_points: op } }));
+  });
+  return (
+    <div className="rw-newcard" id="lcnew" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+      <b>New loyalty card</b>
+      <div className="frow">
+        <div className="field"><label htmlFor="lcnno">Card number</label><input id="lcnno" className="input" inputMode="numeric" maxLength={15} autoComplete="off" autoFocus placeholder="1 to 15 digits" value={f.no} onChange={(e) => setF({ ...f, no: e.target.value.replace(/\D/g, '') })} /></div>
+        <div className="field"><label htmlFor="lcnop">Opening balance (points)</label><input id="lcnop" className="input" inputMode="decimal" autoComplete="off" placeholder="0" value={f.opening} onChange={(e) => setF({ ...f, opening: e.target.value.replace(/[^\d.,]/g, '') })} />
+          <span className="hint">Points the customer already has. Sales at the till add to them and use them.</span></div>
+      </div>
+      <div className="frow">
+        <div className="field"><label htmlFor="lcnname">Customer name (optional)</label><input id="lcnname" className="input" maxLength={60} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+        <div className="field"><label htmlFor="lcnphone">Contact number (optional)</label><input id="lcnphone" className="input" inputMode="tel" maxLength={20} placeholder="+243 …" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+      </div>
+      <div className="lerr">{a.err}</div>
+      <div className="rw-acts"><button type="button" className="btn" onClick={onCancel}>Cancel</button><button type="button" id="lcnsave" className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Create card</button></div>
+    </div>
+  );
+}
+
+/** The Admin's list of loyalty cards: number, customer, opening and current points, where and when it was made. New card adds one. */
 export function LoyaltyCardsModal({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState(''), [d, setD] = useState<{ cards: LoyaltyCard[]; count: number; points: number } | null>(null), a = useAction();
-  useEffect(() => { const t = setTimeout(() => void a.run(async () => setD(await rpc('loyalty_cards', { p_find: q }))), 250); return () => clearTimeout(t); }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [adding, setAdding] = useState(false), [made, setMade] = useState(''), [n, setN] = useState(0);
+  useEffect(() => { const t = setTimeout(() => void a.run(async () => setD(await rpc('loyalty_cards', { p_find: q }))), 250); return () => clearTimeout(t); }, [q, n]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Modal title="Loyalty cards" icon="gift" wide onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
-      <div className="field"><label htmlFor="lcq">Search</label><input id="lcq" className="input" placeholder="Card number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>
+      {adding ? <NewCardForm onCancel={() => setAdding(false)} onDone={(c) => { setAdding(false); setMade(`Card ${c.no} made${c.name ? ' for ' + c.name : ''}, with ${fPts(c.points)} points.`); setQ(''); setN((x) => x + 1); }} />
+        : <button type="button" id="lcnewbtn" className="btn primary" style={{ marginBottom: 12 }} onClick={() => { setMade(''); setAdding(true); }}><Icon n="plus" /> New card</button>}
+      {made ? <Note i="check">{made}</Note> : null}
+      <div className="field"><label htmlFor="lcq">Search</label><input id="lcq" className="input" placeholder="Card number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} autoFocus={!adding} /></div>
       {d ? <Note i="gift">{d.count} {d.count === 1 ? 'card' : 'cards'}, {fPts(d.points)} points on them in all.</Note> : null}
       <div className="lerr">{a.err}</div>
-      {d?.cards.length ? <div className="tw"><table className="t" id="lclist"><thead><tr><th>Card</th><th>Customer</th><th className="r">Points</th><th>Made</th><th>Last used</th></tr></thead><tbody>
-        {d.cards.map((c) => <tr key={c.id}><td><b>{c.no}</b></td><td>{c.name || '-'}{c.phone ? <div className="code">{c.phone}</div> : null}</td><td className="r nw"><b>{fPts(c.points)}</b></td>
-          <td className="nw">{c.created_at ? dt(c.created_at) : ''}{c.shop_name ? <div className="code">{c.shop_name}</div> : null}</td><td className="nw">{c.last_used_at ? dt(c.last_used_at) : '-'}</td></tr>)}
-      </tbody></table></div> : d ? <Empty i="gift" t={q ? 'No card matches' : 'No loyalty cards yet. They are made at the till, in Rewards.'} /> : null}
+      {d?.cards.length ? <div className="tw"><table className="t" id="lclist"><thead><tr><th>Card</th><th>Customer</th><th className="r">Opening</th><th className="r">Points now</th><th>Made</th><th>Last used</th></tr></thead><tbody>
+        {d.cards.map((c) => <tr key={c.id}><td><b>{c.no}</b></td><td>{c.name || '-'}{c.phone ? <div className="code">{c.phone}</div> : null}</td><td className="r nw">{Number(c.opening_points) ? fPts(Number(c.opening_points)) : '-'}</td><td className="r nw"><b>{fPts(c.points)}</b></td>
+          <td className="nw">{c.created_at ? dt(c.created_at) : ''}<div className="code">{[c.shop_name ?? 'Admin', c.created_by_name].filter(Boolean).join(', ')}</div></td><td className="nw">{c.last_used_at ? dt(c.last_used_at) : '-'}</td></tr>)}
+      </tbody></table></div> : d ? <Empty i="gift" t={q ? 'No card matches' : 'No loyalty cards yet. Make one with New card, or at the till in Rewards.'} /> : null}
     </Modal>
   );
 }
