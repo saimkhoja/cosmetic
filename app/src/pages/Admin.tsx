@@ -321,7 +321,7 @@ export function SettingsPage() {
       <div className="field"><label htmlFor="s-pv">Point value: 1 point is worth (CDF)</label><input id="s-pv" type="number" min="0.01" step="any" className="input" value={v.point_value} onChange={set('point_value')} />
         <span className="hint">Current value: <b id="s-pvnow">1 point = {fCDF(pvNow)}</b>. Points used at the till come off the sale at this value.</span></div>
       <div className="field"><label>Points earned</label><button type="button" id="s-ranges" className="btn" onClick={() => setRanges(true)}><Icon n="tag" /> Reward point ranges</button>
-        <span className="hint">An invoice earns the points of the CDF range its total is in, e.g. 20,000 to 100,000 CDF: 5 points.</span></div></div>
+        <span className="hint">Each CDF range has a reward %: an invoice earns its total × the % ÷ the point value, in whole points. E.g. 53,001 CDF at 5% with 1 point = 90 CDF earns 29 points.</span></div></div>
     <button type="button" id="s-cards" className="btn sm" style={{ marginTop: 8 }} onClick={() => setCards(true)}><Icon n="gift" /> Loyalty cards</button></div>;
   const save = () => a.run(async () => {
     await rpc('save_settings', { p: { rate: Number(v.rate), book_rate: Number(v.book_rate), vat: Number(v.vat), features: { customer_optional: !!v.customer_optional, barcode: !!v.barcode, till_sells: !!v.till_sells, till_passcode: !!v.till_passcode, till_passcode_disc: !!v.till_passcode && !!v.till_passcode_disc, cash_change: !!v.cash_change, usd_pay: !!v.usd_pay, one_copy: !!v.one_copy, no_warehouse: !!v.no_warehouse, vendeurs: !!v.vendeurs, money_exchange: !!v.money_exchange, cash_promo: !!v.cash_promo, stock_only: !!v.stock_only, bill_on_receive: !!v.bill_on_receive, price_on_receive: !!v.price_on_receive, shop_transfers: !!v.shop_transfers, till_stock: !!v.till_stock, till_tickets: !!v.till_tickets, loyalty: !!v.loyalty, credit_edit: !!v.credit_edit }, fx_buy_rate: Number(v.fx_buy_rate) || null, fx_sell_rate: Number(v.fx_sell_rate) || null, lock_minutes: Number(v.lock_minutes), point_value: Number(v.point_value), point_earn_cdf: Number(v.point_earn_cdf), company: { name: v.name, phone: v.phone, address: v.address, email: v.email, rccm: v.rccm, idnat: v.idnat, nif: v.nif, footer: v.footer } } });
@@ -341,7 +341,7 @@ export function SettingsPage() {
           <div className="field"><label>Address</label><input className="input" maxLength={80} value={shop.address} onChange={(e) => setShop({ ...shop, address: e.target.value })} /></div><div className="lerr">{b.err}</div><button className="btn ghost full" disabled={b.busy} onClick={() => void addShop()}><Icon n="plus" /> Add shop</button></div></div>
       {edit ? <ShopEdit shop={edit} onClose={() => setEdit(null)} /> : null}
       {cards ? <LoyaltyCardsModal onClose={() => setCards(false)} /> : null}
-      {ranges ? <LoyaltyRangesModal onClose={() => setRanges(false)} /> : null}
+      {ranges ? <LoyaltyRangesModal pointValue={pvNow} onClose={() => setRanges(false)} /> : null}
       <div className="card" id="tillopts"><h3><Icon n="cart" /> Options</h3>
         {/* the switches in groups that open and close; each group shows how many of its switches are on */}
         {OPTION_GROUPS.map((g) => { const on = g.keys.filter((k) => (k === 'lock_minutes' ? v[k] !== '0' : !!v[k])).length; return (
