@@ -1,0 +1,106 @@
+// Loyalty cards: Rewards in the till's payment window, and the Admin's list of cards.
+import { useEffect, useRef, useState } from 'react';
+import { Icon } from '../lib/icons';
+import { rpc } from '../lib/supabase';
+import { dt, fCDF } from '../lib/format';
+import { Empty, Modal, Note, useAction } from './ui';
+
+export interface LoyaltyCard { id: string; no: string; name: string; phone: string; points: number; created_at?: string; last_used_at?: string | null; shop_name?: string | null }
+/** What Rewards adds to a sale: the card, the points used and their value off the total, and the points it earns. */
+export interface RewardsOut { no: string; points_used: number; point_value: number; pts_cdf: number; earned: number; balance: number }
+
+/** points as shown: 1,376.50 */
+export const fPts = (n: number) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** a card number: 1 to 15 digits */
+export const cardNoOk = (t: string) => /^\d{1,15}$/.test(t.trim());
+/** points as typed: 0 or more with at most 2 decimals, else null */
+export const ptsOf = (t: string) => { const s = t.trim().replace(',', '.'); if (!s) return 0; if (!/^\d{1,12}(\.\d{1,2})?$/.test(s)) return null; return Number(s); };
+/** The points a sale earns, as the server counts them: 1 point for every `earnCdf` paid, cut to 2 decimals. */
+export const earnedOn = (paid: number, earnCdf: number) => (earnCdf > 0 && paid > 0 ? Math.floor((paid * 100) / earnCdf) / 100 : 0);
+
+/** Points used on a sale, checked: the card's balance, and never all of the sale. */
+export function rewardsCheck(card: LoyaltyCard | null, used: string, total: number, pointValue: number, earnCdf: number) {
+  const pu = ptsOf(used);
+  if (pu === null) return { err: 'Type the points used, e.g. 50 or 12.50', ptsCdf: 0, earned: 0, pu: 0 };
+  if (pu > 0 && !card) return { err: 'Find the card first: type its number and press Enter', ptsCdf: 0, earned: 0, pu };
+  if (card && pu > Number(card.points)) return { err: `Only ${fPts(card.points)} points on this card: ${fPts(pu)} cannot be used`, ptsCdf: 0, earned: 0, pu };
+  const ptsCdf = Math.round(pu * pointValue);
+  if (pu > 0 && ptsCdf >= total) return { err: `Points pay part of a sale, not all of it: use less than ${fPts(Math.floor((total / pointValue) * 100) / 100)} points`, ptsCdf: 0, earned: 0, pu };
+  return { err: '', ptsCdf, earned: card ? earnedOn(total - ptsCdf, earnCdf) : 0, pu };
+}
+
+/** Rewards in the payment window: the card by its number (Enter), a new card, the points used and the points earned. */
+export function Rewards({ total, pointValue, earnCdf, onChange }: { total: number; pointValue: number; earnCdf: number; onChange: (r: { out: RewardsOut | null; err: string; ptsCdf: number }) => void }) {
+  const [no, setNo] = useState(''), [card, setCard] = useState<LoyaltyCard | null>(null), [used, setUsed] = useState('0'), [msg, setMsg] = useState('');
+  const [adding, setAdding] = useState<{ no: string; name: string; phone: string } | null>(null);
+  const look = useAction(), mk = useAction(), noIn = useRef<HTMLInputElement>(null);
+  const R = rewardsCheck(card, used, total, pointValue, earnCdf);
+  useEffect(() => { noIn.current?.focus(); }, []);
+  useEffect(() => {
+    onChange({ err: R.err, ptsCdf: R.ptsCdf, out: card && !R.err ? { no: card.no, points_used: R.pu, point_value: pointValue, pts_cdf: R.ptsCdf, earned: R.earned, balance: Math.round((Number(card.points) - R.pu + R.earned) * 100) / 100 } : null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card, used, total, pointValue, earnCdf, R.err, R.ptsCdf, R.earned]);
+  const find = () => look.run(async () => {
+    setMsg(''); const n = no.trim();
+    if (!cardNoOk(n)) throw new Error('A loyalty card number is 1 to 15 digits');
+    if (!navigator.onLine) throw new Error('No internet: the card cannot be looked up now');
+    const c = await rpc<LoyaltyCard | null>('loyalty_card', { p_no: n });
+    setCard(c); setUsed('0');
+    if (!c) setMsg(`No card ${n}. Press New to make it for this customer.`);
+  });
+  const create = () => mk.run(async () => {
+    if (!adding) return;
+    if (!cardNoOk(adding.no)) throw new Error('A loyalty card number is 1 to 15 digits');
+    if (!navigator.onLine) throw new Error('No internet: a new card cannot be made now');
+    const c = await rpc<LoyaltyCard>('loyalty_new', { p: { no: adding.no.trim(), name: adding.name, phone: adding.phone } });
+    setCard(c); setNo(c.no); setUsed('0'); setAdding(null); setMsg(`Card ${c.no} made. This sale earns its first points.`);
+  });
+  return (
+    <div className="rewards" id="rewards">
+      <div className="rw-row">
+        <div className="rw-no">
+          <label htmlFor="rwno">Loyalty card number</label>
+          <div className="rw-find"><input id="rwno" ref={noIn} className="input" inputMode="numeric" autoComplete="off" maxLength={15} placeholder="Type or scan, then Enter" value={no}
+            onChange={(e) => { setNo(e.target.value.replace(/\D/g, '')); if (card) { setCard(null); setUsed('0'); } setMsg(''); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void find(); } }} />
+            <button type="button" id="rwnew" className="btn" onClick={() => setAdding({ no: card ? '' : no, name: '', phone: '' })}><Icon n="plus" /> New</button></div>
+          {card ? <div className="rw-card" id="rwcard"><b>Bal. {fPts(card.points)}</b><span>{card.name || 'No name'}{card.phone ? ` (${card.phone})` : ''}</span></div> : null}
+          {look.err || msg ? <div className={look.err ? 'lerr' : 'hint'}>{look.err || msg}</div> : null}
+        </div>
+        <div className="rw-pts">
+          <div className="field"><label htmlFor="rwused">Points used</label><input id="rwused" className="input" inputMode="decimal" autoComplete="off" disabled={!card} value={used}
+            onFocus={(e) => e.target.select()} onChange={(e) => setUsed(e.target.value.replace(/[^\d.,]/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} /></div>
+          <div className="field"><label>Points earned</label><output id="rwearned" className="input rw-out">{fPts(R.earned)}</output></div>
+        </div>
+      </div>
+      {R.err && card ? <div className="lerr" id="rwerr">{R.err}</div> : R.ptsCdf > 0 ? <div className="hint" id="rwoff">{fPts(R.pu)} points × {fCDF(pointValue)} = <b>{fCDF(R.ptsCdf)}</b> off this sale</div> : null}
+      {adding ? <div className="rw-newcard" id="rwnewcard">
+        <b>New loyalty card</b>
+        <div className="frow">
+          <div className="field"><label htmlFor="rwnno">Card number</label><input id="rwnno" className="input" inputMode="numeric" maxLength={15} autoComplete="off" value={adding.no} autoFocus onChange={(e) => setAdding({ ...adding, no: e.target.value.replace(/\D/g, '') })} placeholder="1 to 15 digits" /></div>
+          <div className="field"><label htmlFor="rwnname">Customer name (optional)</label><input id="rwnname" className="input" maxLength={60} value={adding.name} onChange={(e) => setAdding({ ...adding, name: e.target.value })} /></div>
+          <div className="field"><label htmlFor="rwnphone">Contact number (optional)</label><input id="rwnphone" className="input" inputMode="tel" maxLength={20} value={adding.phone} onChange={(e) => setAdding({ ...adding, phone: e.target.value })} placeholder="+243 …" /></div>
+        </div>
+        <div className="lerr">{mk.err}</div>
+        <div className="rw-acts"><button type="button" className="btn" onClick={() => setAdding(null)}>Cancel</button><button type="button" id="rwnsave" className="btn primary" disabled={mk.busy} onClick={() => void create()}><Icon n="check" /> Create card</button></div>
+      </div> : null}
+    </div>
+  );
+}
+
+/** The Admin's list of loyalty cards: number, customer, points, where and when it was made. */
+export function LoyaltyCardsModal({ onClose }: { onClose: () => void }) {
+  const [q, setQ] = useState(''), [d, setD] = useState<{ cards: LoyaltyCard[]; count: number; points: number } | null>(null), a = useAction();
+  useEffect(() => { const t = setTimeout(() => void a.run(async () => setD(await rpc('loyalty_cards', { p_find: q }))), 250); return () => clearTimeout(t); }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <Modal title="Loyalty cards" icon="gift" wide onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
+      <div className="field"><label htmlFor="lcq">Search</label><input id="lcq" className="input" placeholder="Card number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>
+      {d ? <Note i="gift">{d.count} {d.count === 1 ? 'card' : 'cards'}, {fPts(d.points)} points on them in all.</Note> : null}
+      <div className="lerr">{a.err}</div>
+      {d?.cards.length ? <div className="tw"><table className="t" id="lclist"><thead><tr><th>Card</th><th>Customer</th><th className="r">Points</th><th>Made</th><th>Last used</th></tr></thead><tbody>
+        {d.cards.map((c) => <tr key={c.id}><td><b>{c.no}</b></td><td>{c.name || '-'}{c.phone ? <div className="code">{c.phone}</div> : null}</td><td className="r nw"><b>{fPts(c.points)}</b></td>
+          <td className="nw">{c.created_at ? dt(c.created_at) : ''}{c.shop_name ? <div className="code">{c.shop_name}</div> : null}</td><td className="nw">{c.last_used_at ? dt(c.last_used_at) : '-'}</td></tr>)}
+      </tbody></table></div> : d ? <Empty i="gift" t={q ? 'No card matches' : 'No loyalty cards yet. They are made at the till, in Rewards.'} /> : null}
+    </Modal>
+  );
+}

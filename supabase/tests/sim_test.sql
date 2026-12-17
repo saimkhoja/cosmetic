@@ -571,7 +571,7 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":true,"barcode":true,"other":true}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false,"loyalty":false}'::jsonb, 'the Admin turns both switches on (unknown keys are dropped)');
 -- the screen lock time: 1 hour until the Admin chooses another (or never); an app that does not send it keeps it
 select t.ok((select lock_minutes from settings) = 60, 'the screen locks after 1 hour until the Admin changes it');
 select public.save_settings((select jsonb_build_object('rate', rate, 'book_rate', book_rate, 'vat', vat, 'company', company, 'features', features, 'lock_minutes', 0) from settings));
@@ -600,11 +600,11 @@ reset role;
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings)));
-select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":true,"barcode":true,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false,"loyalty":false}'::jsonb,
   'saving settings without the switches leaves them as they were, so an older app cannot turn one off');
 -- sending a switch as off does turn it off
 select public.save_settings(jsonb_build_object('rate', 2850, 'vat', 16, 'company', (select company from settings), 'features', '{"customer_optional":false,"barcode":false}'::jsonb));
-select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false}'::jsonb,
+select t.ok((select features from settings) = '{"customer_optional":false,"barcode":false,"till_sells":false,"cash_change":false,"usd_pay":false,"one_copy":false,"no_warehouse":false,"vendeurs":false,"money_exchange":false,"cash_promo":false,"till_passcode":false,"till_passcode_disc":false,"bill_on_receive":false,"stock_only":false,"credit_edit":false,"price_on_receive":false,"shop_transfers":false,"till_stock":false,"till_tickets":false,"loyalty":false}'::jsonb,
   'and sending it as off does turn it off');
 reset role;
 
@@ -2919,5 +2919,83 @@ select t.as('00000000-0000-0000-0000-00000000000a');
 select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'features', jsonb_build_object('till_stock', false, 'till_tickets', true)));
 reset role;
 select t.ok((select not (features->>'till_stock')::boolean and (features->>'till_tickets')::boolean from settings), 'and can turn the stock off and price tickets on');
+
+-- ---------- loyalty cards: off until the Admin turns them on; points earned on cash sales, used as a discount ----------
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails($$select public.loyalty_new('{"no":"12345"}')$$, 'not turned on', 'loyalty cards are off until the Admin turns them on');
+select t.as('00000000-0000-0000-0000-00000000000a');
+select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'point_value', 10, 'point_earn_cdf', 1000,
+  'features', jsonb_build_object('loyalty', true)));
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails($$select public.loyalty_new('{"no":"1234567890123456"}')$$, '1 to 15 digits', 'a card number has at most 15 digits');
+select t.fails($$select public.loyalty_new('{"no":"12a"}')$$, '1 to 15 digits', 'a card number is digits only');
+select t.fails($$select public.loyalty_new('{"no":"7","phone":"call me"}')$$, 'phone', 'a phone number is checked');
+select t.ok((public.loyalty_new('{"no":"7"}')->>'no') = '7', 'a card can be 1 digit, with no name or phone');
+select t.put('lcard', public.loyalty_new('{"no":"123456789012345","name":"Mama Rose","phone":"+243 812 345 678"}')::text);
+select t.fails($$select public.loyalty_new('{"no":"7"}')$$, 'already exists', 'a card number is used once');
+select t.ok((public.loyalty_card('123456789012345')->>'name') = 'Mama Rose' and public.loyalty_card('999') is null, 'a card is found by its number; an unknown number finds none');
+-- a sale of 10 000 CDF with the card earns 10 points
+reset role;
+select t.put('lsale', (select app.to_cdf(price_usd, rate)::text from products, settings where products.id = t.get('lotion')::uuid and settings.id = 1)),
+  t.put('lrate', (select rate::text from settings where id = 1));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('li1', gen_random_uuid()::text);
+select t.put('lr1', public.submit_invoice(jsonb_build_object('id', t.get('li1'), 'no', t.nextno(t.get('dev2')), 'device_id', t.get('dev2'), 'rate', t.get('lrate')::numeric, 'vat_rate', 16, 'customer', 'Mama Rose',
+  'loyalty_no', '123456789012345', 'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', 10, 'price', t.get('lsale')::bigint))))::text);
+reset role;
+select t.put('ltot1', (select total::text from invoices where id = t.get('li1')::uuid));
+select t.ok((select points_earned = trunc(total / 1000.0, 2) and points_used = 0 and loyalty_no = '123456789012345' from invoices where id = t.get('li1')::uuid)
+  and (select points from loyalty_cards where no = '123456789012345') = trunc(t.get('ltot1')::numeric / 1000, 2), 'a cash sale with the card earns 1 point for every 1 000 CDF paid');
+-- points used: more than the card has is refused; 5 points take 50 CDF off and the rest earns points
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","loyalty_no":"123456789012345","points_used":100000,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1,"price":%s}]}')$$,
+  gen_random_uuid(), t.nextno(t.get('dev2')), t.get('dev2'), t.get('lrate'), t.get('lotion'), t.get('lsale')), 'has only', 'more points than the card has are refused');
+select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","loyalty_no":"7","points_used":1,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1,"price":%s}]}')$$,
+  gen_random_uuid(), t.nextno(t.get('dev2')), t.get('dev2'), t.get('lrate'), t.get('lotion'), t.get('lsale')), 'has only', 'a new card has no points to use');
+reset role;
+select t.put('lbal1', (select points::text from loyalty_cards where no = '123456789012345'));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('li2', gen_random_uuid()::text);
+select t.put('lr2', public.submit_invoice(jsonb_build_object('id', t.get('li2'), 'no', t.nextno(t.get('dev2')), 'device_id', t.get('dev2'), 'rate', t.get('lrate')::numeric, 'vat_rate', 16, 'customer', 'Mama Rose',
+  'loyalty_no', '123456789012345', 'points_used', 5, 'point_value', 10,
+  'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', 1, 'price', t.get('lsale')::bigint))))::text);
+reset role;
+select t.ok((select total = gross - 50 and points_cdf = 50 and points_used = 5 and points_earned = trunc((gross - 50) / 1000.0, 2)
+    and vat = round(total * 16 / 116.0) and points_balance = t.get('lbal1')::numeric - 5 + trunc((gross - 50) / 1000.0, 2) from invoices where id = t.get('li2')::uuid)
+  and (select points from loyalty_cards where no = '123456789012345') = (select points_balance from invoices where id = t.get('li2')::uuid),
+  '5 points at 10 CDF take 50 CDF off the total; the rest earns points; the card balance follows');
+select t.ok(t.unbalanced() = 0, 'a sale with points keeps the books balanced');
+select t.ok((select count(*) from loyalty_moves m join loyalty_cards c on c.id = m.card_id where c.no = '123456789012345') = 3, 'each point earned or used is recorded on the card');
+-- points never pay all of a sale
+select t.put('lbal2', (select points::text from loyalty_cards where no = '123456789012345'));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","loyalty_no":"123456789012345","points_used":%s,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":0.001,"price":%s}]}')$$,
+  gen_random_uuid(), t.nextno(t.get('dev2')), t.get('dev2'), t.get('lrate'), t.get('lbal2'), t.get('lotion'), t.get('lsale')), 'part of a sale', 'points never pay all of a sale');
+-- the invoice edited: points used stay, points earned follow; deleted: the card is as before the sale
+select public.edit_invoice(t.get('li2')::uuid, jsonb_build_array(jsonb_build_object('line_no', 1, 'qty', '3')), 0, 'took three');
+reset role;
+select t.ok((select total = gross - 50 and points_earned = trunc((gross - 50) / 1000.0, 2) from invoices where id = t.get('li2')::uuid)
+  and (select points from loyalty_cards where no = '123456789012345') = t.get('lbal1')::numeric - 5 + (select points_earned from invoices where id = t.get('li2')::uuid),
+  'an edited invoice keeps its 50 CDF of points off; the points earned follow the new total');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select public.delete_invoice(t.get('li2')::uuid, 'loyalty test');
+reset role;
+select t.ok((select points from loyalty_cards where no = '123456789012345') = t.get('lbal1')::numeric, 'deleting the invoice gives back the points used and takes back the points earned');
+select t.ok(t.unbalanced() = 0, 'the books stay balanced');
+-- credit sales earn no points; the Admin sees the cards
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.ok((public.loyalty_cards('Mama')->'cards'->0->>'no') = '123456789012345' and (public.loyalty_cards()->>'count')::int = 2, 'the Admin lists and searches the cards');
+select t.fails($$select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'point_value', 0))$$, 'value of 1 point', 'a point is worth more than 0');
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails($$select public.loyalty_cards()$$, 'permission', 'only the Admin lists the cards');
+reset role;
+select t.ok(t.logged('Loyalty card 123456789012345 created for Mama Rose'), 'a new card is in the activity log');
 
 \echo ALL TESTS PASSED

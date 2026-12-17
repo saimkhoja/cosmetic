@@ -13,6 +13,7 @@ import { Empty, Modal, Note, Rounded, useAction, useToast } from '../components/
 import { DiscFields, discProblem } from '../components/Discount';
 import { QtyBox } from '../components/QtyBox';
 import { TicketsModal } from '../components/Tickets';
+import { Rewards, type RewardsOut } from '../components/Loyalty';
 import { useDeliveries, useOrders } from '../data/queries';
 import { getDevice, getParked, getSnapshot, nextInvoiceNo, outboxAll, outboxPut, setParked, setSnapshot, type Device, type OutboxEntry, type Parked, type Snapshot } from '../offline/store';
 import { isNetworkError, startSync, syncOutbox } from '../offline/sync';
@@ -37,6 +38,12 @@ const Tile = memo(function Tile({ p, rate, hot, left: lf, onAdd, only = false, h
 const SHORT: Record<string, string> = { 'half dzn': '½ dz', dzn: 'dz', carton: 'ctn', 'half ctn': '½ ctn', 'quarter ctn': '¼ ctn' };
 /** A line of the sale: one item in one unit. */
 const keyOf = (l: { pid: string; ui: number }) => l.pid + ':' + l.ui;
+/** A sale's totals less the loyalty points used (CDF): the VAT follows the new total, as on the server. */
+const withPoints = <T extends { total: number; vat: number; ht: number }>(S: T, pts: number, vatRate: number): T => {
+  if (!pts) return S;
+  const total = S.total - pts, vat = Math.round((total * vatRate) / (100 + vatRate));
+  return { ...S, total, vat, ht: total - vat };
+};
 const r3q = (x: number) => Math.round(x * 1000) / 1000;
 type Priced = ReturnType<typeof cartPriced>[number];
 // a unit by its name: a half carton can be as many pcs as a dozen (lines saved without a name fall back to their pcs)
@@ -109,7 +116,7 @@ export default function Till() {
   const [last, setLast] = useState<Invoice | null>(null), [view, setView] = useState<Invoice | null>(null), [outbox, setOutbox] = useState<OutboxEntry[]>([]), [flash, setFlash] = useState(false);
   // promo items given free with this cash sale (Shop Admin, with the switch on): sent just after the sale, not invoiced
   const [promoLn, setPromoLn] = useState<Record<string, string>>({}), [promoPick, setPromoPick] = useState(false);
-  const [cashFor, setCashFor] = useState<{ total: number; info: string; prints?: boolean; go: (pay: PayIn) => Promise<boolean>; cancel: () => void } | null>(null);
+  const [cashFor, setCashFor] = useState<{ total: number; info: string; prints?: boolean; rewards?: boolean; rwOpen?: boolean; go: (pay: PayIn, rw: RewardsOut | null) => Promise<boolean>; cancel: () => void } | null>(null);
   // the highlighted line (n changes on every scan, so the same line flashes and scrolls into view again)
   const [sel, setSel] = useState<{ k: string; n: number } | null>(null), [parked, setParkedList] = useState<Parked[]>([]), [showParked, setShowParked] = useState(false);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -360,6 +367,8 @@ export default function Till() {
   const oneCopy = !!snap?.settings.features?.one_copy;
   // the Admin's Settings: the Shop Admin gives promo items free with cash sales
   const cashPromoOn = isAdmin && !!snap?.settings.features?.cash_promo;
+  // the Admin's Settings: loyalty cards, with Rewards in the payment window
+  const loyaltyOn = !!snap?.settings.features?.loyalty;
   // a dollar at the till is worth the internal rate, not the sales rate the goods are priced at
   const usdRate = snap ? bookRate(snap.settings) : 0;
   // a till operator's discount goes with the token of their Till passcode entry; no discount, nothing is sent
@@ -391,12 +400,12 @@ export default function Till() {
   // nothing prints unless the shop admin changed it (then the corrected invoice prints with the same number).
   // An order from a till with the old app has no invoice yet: it gets one from this till and prints here.
   // with the cash step on, pay is what the customer handed over (Francs and maybe dollars); otherwise the exact total in Francs
-  const sell = async (lines: CartLine[], disc: Disc, cust: string, order: SaleOrder | null, pay?: PayIn) => {
+  const sell = async (lines: CartLine[], disc: Disc, cust: string, order: SaleOrder | null, pay?: PayIn, rw?: RewardsOut | null) => {
     if (busy.current || !snap || (!cust && !optCust)) return false;
     if (!dev) { toast('Connect to the internet once to register this till', 'bad'); return false; }
     const pr = quotedPrices(cartPriced(lines.filter((l) => byId.has(l.pid)), byId, rate), order);
     if (!pr.length) return false;
-    const S = totals(pr, disc, vat), tillInv = order?.invoice_no && order.device_id ? order : null, revised = !!tillInv && changedFrom(tillInv, pr, S.disc);
+    const S = withPoints(totals(pr, disc, vat), rw?.pts_cdf ?? 0, vat), tillInv = order?.invoice_no && order.device_id ? order : null, revised = !!tillInv && changedFrom(tillInv, pr, S.disc);
     if (overLimit(S)) { toast(discProblem(disc, S.gross), 'warn'); return false; }
     busy.current = true;
     try {
@@ -405,8 +414,9 @@ export default function Till() {
       const no = tillInv ? tillInv.invoice_no! : await nextInvoiceNo(dev), id = tillInv ? tillInv.id : crypto.randomUUID(), t = new Date().toISOString();
       const items = pr.map((l) => ({ product_id: l.pid, name: l.p.name, unit: l.u.piece ? 'piece' : l.u.u, mult: l.u.piece ? 0 : l.u.mult, piece: !!l.u.piece, qty: l.qty, price: l.price, line: lineAmount(l.price, l.qty) }));
       const inv: Invoice = { id, no, shop_id: shopId, cashier_id: profile!.id, cashier_name: profile!.name, t, rate, vat_rate: vat, gross: S.gross, disc_pct: S.pct, disc: S.disc, total: S.total, vat: S.vat, ht: S.ht, tendered: tend, change: tend - S.total, paid_usd: usd?.paid_usd ?? 0, paid_cdf: usd ? usd.paid_cdf : tend, change_usd: usd?.change_usd ?? 0, change_cdf: tend - S.total - Math.round((usd?.change_usd ?? 0) * (usd?.usd_rate ?? rate)), usd_rate: usd ? usd.usd_rate : null, copies: oneCopy ? 1 : 2, printed: oneCopy ? 1 : 2, items, edits: [], synced: false,
-        customer: cust, order_id: order?.id ?? null, prepared_by_name: order?.created_by_name ?? null, revised_from: revised ? tillInv!.total ?? null : null };
-      await outboxPut({ id, t, shop_id: shopId, tries: 0, invoice: inv, payload: { id, no, device_id: tillInv ? tillInv.device_id! : dev.id, cashier_id: profile!.id, t, rate, vat_rate: vat, ...(isAdmin ? (typeof disc === 'number' ? { disc_pct: disc } : { disc: S.disc }) : tillDisc(disc, S.disc)), tendered: tend, ...(usd ? { paid_usd: usd.paid_usd, paid_cdf: usd.paid_cdf, change_usd: usd.change_usd, usd_rate: usd.usd_rate } : {}), customer: cust, order_id: order?.id ?? null, items: items.map(({ product_id, unit, mult, piece, qty, price }) => ({ product_id, unit, mult, piece, qty, price })) } });
+        customer: cust, order_id: order?.id ?? null, prepared_by_name: order?.created_by_name ?? null, revised_from: revised ? tillInv!.total ?? null : null,
+        ...(rw ? { loyalty_no: rw.no, points_used: rw.points_used, points_cdf: rw.pts_cdf, points_earned: rw.earned, points_balance: rw.balance } : {}) };
+      await outboxPut({ id, t, shop_id: shopId, tries: 0, invoice: inv, payload: { id, no, device_id: tillInv ? tillInv.device_id! : dev.id, cashier_id: profile!.id, t, rate, vat_rate: vat, ...(isAdmin ? (typeof disc === 'number' ? { disc_pct: disc } : { disc: S.disc }) : tillDisc(disc, S.disc)), tendered: tend, ...(usd ? { paid_usd: usd.paid_usd, paid_cdf: usd.paid_cdf, change_usd: usd.change_usd, usd_rate: usd.usd_rate } : {}), ...(rw ? { loyalty_no: rw.no, points_used: rw.points_used, point_value: rw.point_value } : {}), customer: cust, order_id: order?.id ?? null, items: items.map(({ product_id, unit, mult, piece, qty, price }) => ({ product_id, unit, mult, piece, qty, price })) } });
       // sold: the sale kept on the device goes at once, so a crash while printing cannot bring it back to sell again
       if (!order) void delOpenSale(shopId, uid).catch(() => undefined);
       const stock = { ...snap.stock };
@@ -431,11 +441,18 @@ export default function Till() {
     } finally { busy.current = false; }
   };
   // with the cash step on, the payment window asks what the customer hands over; otherwise the sale prints at once
-  const pay = () => {
+  // with loyalty cards on, the payment window always opens: Rewards is there. F5 on the till opens it at Rewards
+  const pay = (rwOpen = false) => {
     if (!priced.length || !ready) return;
-    if (!cashStep) { void sell(cart, dp, customer, null).then((ok) => { if (ok) resetSale('done'); }); return; }
-    setCashFor({ total: T.total, info: `${custName(customer)} · ${T.count} ${T.count === 1 ? 'item' : 'items'}`, go: async (t) => { const ok = await sell(cart, dp, customer, null, t); if (ok) resetSale('done'); return ok; }, cancel: () => {} });
+    if (!cashStep && !loyaltyOn) { void sell(cart, dp, customer, null).then((ok) => { if (ok) resetSale('done'); }); return; }
+    setCashFor({ total: T.total, rewards: loyaltyOn, rwOpen, info: `${custName(customer)} · ${T.count} ${T.count === 1 ? 'item' : 'items'}`, go: async (t, rw) => { const ok = await sell(cart, dp, customer, null, t, rw); if (ok) resetSale('done'); return ok; }, cancel: () => {} });
   };
+  const payRef = useRef(pay); payRef.current = pay;
+  useEffect(() => {
+    if (!loyaltyOn || cashFor) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'F5') { e.preventDefault(); payRef.current(true); } };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  }, [loyaltyOn, cashFor]);
   // approving an order: with the switch on, the cash received is asked first
   const sellOrder = async (lines: CartLine[], d: Disc, o: SaleOrder) => {
     if (!cashStep) return sell(lines, d, o.customer, o);
@@ -532,7 +549,7 @@ export default function Till() {
           {<button id="discbtn" className={`btn ${T.disc ? 'primary' : ''}`} onClick={() => (!locked || tok ? setDisc(true) : setAskCode(true))} disabled={!cart.length} title={!locked || tok ? 'Discount on this invoice, as a percentage or an amount' : 'Discount on this invoice: locked, it opens with the Till passcode'} aria-label="Discount on this invoice"><Icon n={!locked || tok ? 'tag' : 'lock'} /><span>{T.disc ? (typeof dp === 'number' ? `${dp}%` : fNum(T.disc)) : 'Discount'}</span></button>}
           <button id="park" className="btn" onClick={park} disabled={!priced.length} title="Put this sale aside and serve the next customer"><Icon n="pause" /><span>Park sale</span></button>
           {sells
-            ? <button id="paybtn" className="paybtn cash" onClick={pay} disabled={!priced.length || !ready}><Icon n="cash" /> {cashStep ? 'Take payment' : 'Take cash and print'}</button>
+            ? <button id="paybtn" className="paybtn cash" onClick={() => pay()} disabled={!priced.length || !ready}><Icon n="cash" /> {cashStep ? 'Take payment' : 'Take cash and print'}</button>
             : <button className="paybtn" onClick={() => void sendOrder()} disabled={!priced.length || !ready}><Icon n="printer" /> Print invoice and send for approval</button>}</div>
         {!sells && (myUnsent.length || myOrders.length) ? <div className="myorders"><div className="code" style={{ margin: '10px 0 4px', fontWeight: 800 }}>My orders today</div>
           {myUnsent.map((e) => <div key={e.id} className="morow"><span>{e.kind === 'order' ? <>{custName(e.payload.customer)}{e.payload.no ? <span className="code"> {e.payload.no}</span> : null}</> : ''}</span><span className="chip warn">{e.error ? 'Not accepted: ' + e.error : 'Not sent yet'}</span></div>)}
@@ -586,7 +603,8 @@ export default function Till() {
       {disc ? <DiscModal v={dp} gross={T.gross} onApply={(v) => { setDp(v); setDisc(false); }} onClose={() => setDisc(false)} /> : null}
       {reject ? <RejectModal o={reject} onClose={() => setReject(null)} onDone={() => { if (editing?.id === reject.id) setEditing(null); setReject(null); void orders.refetch(); }} /> : null}
       {editing ? <OrderEditor o={editing} init={orderLines(editing)} byId={byId} snap={snap} onClose={() => setEditing(null)} onReject={() => { setReject(editing); }} onApprove={async (lines, d) => { if (await sellOrder(lines, d, editing)) setEditing(null); }} /> : null}
-      {cashFor ? <CashModal total={cashFor.total} info={cashFor.info} prints={cashFor.prints !== false} rate={rate} usdRate={usdRate} usdPay={usdPay} onClose={() => { cashFor.cancel(); setCashFor(null); }} onPay={async (p) => { if (await cashFor.go(p)) setCashFor(null); }} /> : null}
+      {cashFor ? <CashModal total={cashFor.total} info={cashFor.info} prints={cashFor.prints !== false} rate={rate} usdRate={usdRate} usdPay={usdPay} cash={cashStep} rwFirst={!!cashFor.rwOpen} loyalty={cashFor.rewards && snap ? { pointValue: Number(snap.settings.point_value ?? 10), earnCdf: Number(snap.settings.point_earn_cdf ?? 1000) } : null}
+        onClose={() => { cashFor.cancel(); setCashFor(null); }} onPay={async (p, rw) => { if (await cashFor.go(p, rw)) setCashFor(null); }} /> : null}
       {promoPick && snap ? <Modal title="Promo items with this sale" icon="gift" wide onClose={() => setPromoPick(false)} foot={<><button className="btn" onClick={() => { setPromoLn({}); setPromoPick(false); }}>Clear</button><button className="btn primary" id="promook" onClick={() => {
           const short = promoLines(promoLn).find((l) => { const p = byId.get(l.product_id); return !p || l.qty > left(p); });
           if (short) { toast(`Not enough ${byId.get(short.product_id)?.name ?? 'stock'} in the shop for the promo`, 'warn'); return; }
@@ -628,20 +646,35 @@ function PriceCheck({ products, stock, rate, onClose }: { products: Product[]; s
   );
 }
 /** The payment window: what the customer hands over (Francs, and dollars when allowed), and the change to give. */
-function CashModal({ total, info, prints, rate, usdRate, usdPay, onClose, onPay }: { total: number; info: string; prints: boolean; rate: number; usdRate: number; usdPay: boolean; onClose: () => void; onPay: (pay: PayIn) => Promise<void> }) {
+/** `cash`: ask what the customer hands over (else the exact total is taken). `loyalty`: Rewards (F5), a loyalty card on the sale. */
+function CashModal({ total: total0, info, prints, rate, usdRate, usdPay, cash = true, rwFirst = false, loyalty, onClose, onPay }: { total: number; info: string; prints: boolean; rate: number; usdRate: number; usdPay: boolean; cash?: boolean; rwFirst?: boolean;
+  loyalty?: { pointValue: number; earnCdf: number } | null; onClose: () => void; onPay: (pay: PayIn, rw: RewardsOut | null) => Promise<void> }) {
   const [v, setV] = useState(''), [u, setU] = useState(''), [back, setBack] = useState(false), [busy, setBusy] = useState(false);
-  const P = payment(total, rate, usdPay ? u : 0, v, back, usdRate), any = !!u || !!v;
+  const [rwOpen, setRwOpen] = useState(rwFirst && !!loyalty), [rw, setRw] = useState<{ out: RewardsOut | null; err: string; ptsCdf: number }>({ out: null, err: '', ptsCdf: 0 });
+  // the points used come off the total to pay
+  const pts = rwOpen ? rw.ptsCdf : 0, total = total0 - pts, rwBad = rwOpen && !!rw.err;
+  // F5 opens Rewards (and never reloads the page while the payment window is open)
+  useEffect(() => {
+    if (!loyalty) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'F5') { e.preventDefault(); setRwOpen(true); setTimeout(() => document.getElementById('rwno')?.focus(), 30); } };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  }, [loyalty]);
+  const P = payment(total, rate, cash && usdPay ? u : 0, cash ? v : String(total), back, usdRate), any = cash && (!!u || !!v);
   // a barcode scanned into the box by mistake is far more digits than any amount; and an amount typed wrong (4500 in
   // USD for 4500 CDF) makes change worth more than a $100 note: both are flagged and the sale waits until corrected
   const odd = v.replace(/\D/g, '').length >= 10 || u.replace(/\D/g, '').length >= 10, big = !odd && P.change > Math.round(100 * P.rate);
   const wrong = odd || big;
-  const go = () => { if (P.short || wrong || busy) return; setBusy(true); void onPay(P.pay).finally(() => setBusy(false)); };
+  const go = () => { if (P.short || wrong || busy || rwBad) return; setBusy(true); void onPay(P.pay, rwOpen ? rw.out : null).finally(() => setBusy(false)); };
   const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
   const rest = P.change - Math.round(P.maxDollars * P.rate);
   return (
-    <Modal title="Payment" icon="cash" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn go" disabled={P.short > 0 || wrong || busy} onClick={go}><Icon n="cash" /> {prints ? 'Take cash and print' : 'Take cash'}</button></>}>
-      <div className="paytotal"><small>{info}</small><b>{fCDF(total)}</b>{usdPay ? <small>Due in USD <span id="usddue" className="due">{fUSD(P.due)}</span> · 1 USD = {fCDF(P.rate)}</small> : null}</div>
-      <div className="cashin">
+    <Modal title="Payment" icon="cash" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn go" id="paygo" disabled={P.short > 0 || wrong || busy || rwBad} onClick={go}><Icon n="cash" /> {prints ? 'Take cash and print' : 'Take cash'}</button></>}>
+      <div className="paytotal"><small>{info}</small><b id="paytotal">{fCDF(total)}</b>{pts > 0 ? <small id="paypts">{fCDF(total0)} less {fCDF(pts)} of loyalty points</small> : null}{usdPay ? <small>Due in USD <span id="usddue" className="due">{fUSD(P.due)}</span> · 1 USD = {fCDF(P.rate)}</small> : null}</div>
+      {loyalty ? <div className="rwbar">
+        <button type="button" id="rwbtn" className={`btn ${rwOpen ? 'primary' : ''}`} onClick={() => { setRwOpen(!rwOpen); if (!rwOpen) setTimeout(() => document.getElementById('rwno')?.focus(), 30); }} aria-expanded={rwOpen}>
+          <Icon n="gift" /> Rewards <kbd>F5</kbd></button>
+        {rwOpen ? <Rewards total={total0} pointValue={loyalty.pointValue} earnCdf={loyalty.earnCdf} onChange={setRw} /> : null}</div> : null}
+      {cash ? <div className="cashin">
         {usdPay ? <div className="frow">
           <div className="field"><label htmlFor="cashusd">USD received</label><input id="cashusd" className="input" type="number" min="0" step="1" inputMode="decimal" autoComplete="off" value={u} autoFocus onChange={(e) => setU(e.target.value)} onKeyDown={enter} placeholder="0" /></div>
           <div className="field"><label htmlFor="cashin">CDF received</label><input id="cashin" className="input" type="number" min="0" step="10" inputMode="numeric" autoComplete="off" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={enter} placeholder="0" /></div>
@@ -657,7 +690,7 @@ function CashModal({ total, info, prints, rate, usdRate, usdPay, onClose, onPay 
         {any && !odd && P.toPay > P.short ? <div id="payround" className="paynote">Exactly {fCDF(P.short)}, rounded up by {fNum(P.toPay - P.short)} FC</div> : null}
         {usdPay && P.maxDollars > 0 && !wrong ? <button id="dollarsback" type="button" className={`btn sm full ${back ? 'primary' : 'ghost'}`} onClick={() => setBack(!back)}>
           {back ? `Giving $${P.maxDollars} + ${fCDF(rest)}: tap for all in CDF` : `Give dollars back: $${P.maxDollars} + ${fCDF(rest)}`}</button> : null}
-      </div>
+      </div> : null}
     </Modal>
   );
 }
