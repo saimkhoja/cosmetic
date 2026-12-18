@@ -57,7 +57,7 @@ export function OpenSalesModal({ from, to, shop, onClose }: { from: string; to: 
       </Modal>
       {closing ? <Modal title="Close a sale left open" icon="x" onClose={() => setClosing(null)} foot={<><button className="btn" onClick={() => setClosing(null)}>Cancel</button><button className="btn primary" id="abandonbtn" disabled={a.busy} onClick={() => void close()}>Close the sale</button></>}>
         <p style={{ marginTop: 0 }}>{closing.status === 'parked' ? 'Parked' : 'On the till'} since {dt(closing.started_at)}, {closing.user_name}: <b>{closing.customer || 'walk-in customer'}</b>, {closing.items} items, <b>{fCDF(closing.total)}</b>. Nothing is sold; it leaves the till's Parked list, and the reason goes in the activity log.</p>
-        <div className="field"><label htmlFor="abwhy">Reason</label><input id="abwhy" className="input" maxLength={200} value={why} onChange={(e) => setWhy(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void close(); }} autoFocus /></div>
+        <div className="field"><label htmlFor="abwhy">Reason</label><input id="abwhy" className="input" maxLength={200} value={why} onChange={(e) => setWhy(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void close(); } }} autoFocus /></div>
         <div className="lerr">{a.err}</div>
       </Modal> : null}
     </>

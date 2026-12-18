@@ -14,7 +14,8 @@ import { deviceFor } from '../offline/device';
 import { qtyOf, unitLabel, unitsOf, type Unit } from '../lib/units';
 import { bookRate, dt, fCDF, fUSD, ld, sum, today } from '../lib/format';
 import { printHTML, promoReportHTML, receiptHTML, saleCopies, vendeurPaymentHTML, vendeurStatementHTML } from '../lib/print';
-import { Dual2, Empty, Head, Kpi, Modal, Note, num, useAction, useToast } from '../components/ui';
+import { Dual2, Empty, goTo, Head, Kpi, Modal, Note, num, useAction, useToast } from '../components/ui';
+import { findByCode } from '../lib/items';
 import { creditWarnings, ddmm, saleLine, saleTotals, vendeurPayment } from '../lib/vendeurs';
 import type { Invoice, Product, PromoData, PromoReport, Shop, Vendeur, VendeurPaid, VendeurState, VendeurStatement } from '../lib/types';
 import { CollectionsModal, DebtorsModal, ExcelBtn } from '../components/AdminReports';
@@ -35,21 +36,29 @@ export function VendeurChips({ v }: { v: VendeurState }) {
 }
 
 /** Promo items picked from the shop's stock: search, then type how many pcs (or sets). Free: only the quantities count,
- *  never an amount (not invoiced, not in the cash collected). */
+ *  never an amount (not invoiced, not in the cash collected). From the keyboard: Down and Up choose among the items
+ *  found, Enter adds it and goes to its quantity; Enter in a quantity goes back to the search for the next one. */
 export function PromoPicker({ products, stockOf, lines, setLines }: { products: Product[]; stockOf: (id: string) => number; rate?: number; lines: Record<string, string>; setLines: (l: Record<string, string>) => void }) {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(''), [hi, setHi] = useState(0);
   const ql = q.trim().toLowerCase();
   const picked = products.filter((p) => (parseInt(lines[p.id]) || 0) > 0);
   const shown = ql ? products.filter((p) => !lines[p.id] && (p.name + ' ' + p.sku + ' ' + p.category).toLowerCase().includes(ql) && stockOf(p.id) > 0).slice(0, 8) : [];
   const pcs = sum(picked, (p) => parseInt(lines[p.id]) || 0);
+  const on = Math.min(hi, Math.max(0, shown.length - 1));
+  const add = (p: Product) => { setLines({ ...lines, [p.id]: lines[p.id] || '1' }); setQ(''); setHi(0); setTimeout(() => goTo(document.getElementById('pp-' + p.id)), 30); };
+  const findKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setHi(Math.max(0, Math.min(shown.length - 1, on + (e.key === 'ArrowDown' ? 1 : -1)))); }
+    else if (e.key === 'Enter') { e.preventDefault(); const p = findByCode(products, q.trim()) ?? shown[on]; if (p && stockOf(p.id) > 0) add(p); }
+  };
+  const back = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); goTo(document.getElementById('promoq')); } };
   return (
     <div className="promopick">
-      <div className="search"><Icon n="search" /><input id="promoq" placeholder="Add a promo item: type its name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search promo items" /></div>
-      {shown.length ? <div className="tw"><table className="t" style={{ fontSize: 13.5 }}><tbody>{shown.map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{stockOf(p.id)} {p.stock_unit} in the shop</div></td>
-        <td className="r"><button className="btn sm" onClick={() => { setLines({ ...lines, [p.id]: '1' }); setQ(''); }}><Icon n="plus" /> Add</button></td></tr>)}</tbody></table></div> : ql ? <div className="hint">No item in the shop's stock matches</div> : null}
+      <div className="search"><Icon n="search" /><input id="promoq" placeholder="Add a promo item: type its name, Down and Up to choose, Enter to add" value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }} onKeyDown={findKey} aria-label="Search promo items" autoComplete="off" autoFocus /></div>
+      {shown.length ? <div className="tw"><table className="t keyl" style={{ fontSize: 13.5 }}><tbody>{shown.map((p, i) => <tr key={p.id} className={i === on ? 'on' : ''} onMouseEnter={() => setHi(i)}><td><b>{p.name}</b><div className="code">{stockOf(p.id)} {p.stock_unit} in the shop</div></td>
+        <td className="r"><button className="btn sm" tabIndex={-1} onClick={() => add(p)}><Icon n="plus" /> Add</button></td></tr>)}</tbody></table></div> : ql ? <div className="hint">No item in the shop's stock matches</div> : null}
       {Object.keys(lines).length ? <div className="tw" style={{ marginTop: 8 }}><table className="t" style={{ fontSize: 13.5 }}><thead><tr><th>Promo item</th><th className="r">Qty</th><th /></tr></thead><tbody>
         {products.filter((p) => p.id in lines).map((p) => { const n = parseInt(lines[p.id]) || 0, over = n > stockOf(p.id); return <tr key={p.id}><td><b>{p.name}</b><div className={`code ${over ? 'bad' : ''}`}>{stockOf(p.id)} {p.stock_unit} in the shop{over ? ', not enough' : ''}</div></td>
-          <td className="r" style={{ width: 110 }}><input className="input" type="number" min="1" step="1" value={lines[p.id]} aria-label={`Promo quantity of ${p.name}`} onChange={(e) => setLines({ ...lines, [p.id]: e.target.value })} style={{ width: 90, textAlign: 'right' }} /><div className="code">{p.stock_unit}</div></td>
+          <td className="r" style={{ width: 110 }}><input id={'pp-' + p.id} className="input" type="number" min="1" step="1" value={lines[p.id]} aria-label={`Promo quantity of ${p.name}`} onChange={(e) => setLines({ ...lines, [p.id]: e.target.value })} onKeyDown={back} style={{ width: 90, textAlign: 'right' }} /><div className="code">{p.stock_unit}</div></td>
           <td style={{ width: 1 }}><button className="iconbtn" title="Remove" aria-label={`Remove ${p.name}`} onClick={() => { const x = { ...lines }; delete x[p.id]; setLines(x); }}><Icon n="x" /></button></td></tr>; })}
         <tr><td><b>Promo items, free</b><div className="code">Not invoiced and not in the cash collected: only the quantities count, in the promo report</div></td><td className="r nw"><b>{pcs} pcs</b></td><td /></tr></tbody></table></div> : null}
     </div>
@@ -381,11 +390,14 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
   const refresh = useRefresh(), toast = useToast(), a = useAction();
   const book = bookRate(settings.data);
   const [sel, setSel] = useState<string | null>(first?.id ?? null), [vq, setVq] = useState(''), [q, setQ] = useState('');
+  // the vendeur and the item (with its unit) Down and Up have chosen in the lists found, for Enter
+  const [vhi, setVhi] = useState(0), [hi, setHi] = useState(0);
   const [rows, setRows] = useState<SaleRow[]>([]), [day, setDay] = useState(today()), [irTyped, setIr] = useState<string | null>(null);
   const [promoOn, setPromoOn] = useState(false), [promo, setPromo] = useState<Record<string, string>>({}), [note, setNote] = useState('');
   const ir = Number(irTyped ?? book) || 0, irOff = !(ir > 0) || ir < book / 2 || ir > book * 2, past = day < today();
   const live = (vend.data ?? []).filter((v) => v.active && (!store || !v.shop_id)), v = live.find((x) => x.id === sel) ?? null;
   const vql = vq.trim().toLowerCase(), vlist = live.filter((x) => !vql || (x.name + ' ' + x.phone).toLowerCase().includes(vql));
+  const von = Math.min(vhi, Math.max(0, vlist.length - 1));
   const byId = useMemo(() => new Map((products.data ?? []).map((p) => [p.id, p])), [products.data]);
   const at = useMemo(() => new Map(store ? (products.data ?? []).map((p) => [p.id, Number(p.wh_qty)] as [string, number]) : (stock.data ?? []).map((r) => [r.product_id, r.qty] as [string, number])), [store, products.data, stock.data]);
   // the units it is sold by: with a selling price; the central store sells whole units only (no pieces of a set)
@@ -396,6 +408,8 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
   const ql = q.trim().toLowerCase();
   const found = ql ? sellable.filter((p) => (p.name + ' ' + p.sku + ' ' + p.category + ' ' + (p.barcodes ?? []).join(' ')).toLowerCase().includes(ql))
     .sort((x, y) => Number(stockOf(y.id) > 0) - Number(stockOf(x.id) > 0) || x.name.localeCompare(y.name)).slice(0, 30) : [];
+  // each unit of each item found is one stop for Down and Up
+  const stops = found.flatMap((p) => sellUnits(p).map((_, ui) => ({ p, ui }))), on = Math.min(hi, Math.max(0, stops.length - 1));
   const lines = rows.map((r) => { const p = byId.get(r.pid), u = p ? sellUnits(p)[r.ui] : undefined; return p && u ? { r, p, u, ...saleLine(p, u, qtyOf(r.qty), ir) } : null; })
     .filter((x): x is NonNullable<typeof x> => !!x);
   const T = saleTotals(lines.filter((l) => l.qty > 0));
@@ -408,7 +422,30 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
     const u = sellUnits(p)[ui];
     if (stockOnly && u && !u.piece && baseOf(p.id) + u.mult > stockOf(p.id)) { toast(stockOf(p.id) > 0 ? `${p.name}: only ${stockOf(p.id)} ${p.stock_unit} left in the ${where}` : `${p.name}: none left in the ${where}`, 'bad'); return; }
     setRows((rs) => { const i = rs.findIndex((r) => r.pid === p.id && r.ui === ui); return i >= 0 ? rs.map((r, k) => (k === i ? { ...r, qty: String(Math.round((qtyOf(r.qty) + 1) * 1000) / 1000) } : r)) : [...rs, { pid: p.id, ui, qty: '1' }]; });
+    // as in goods in: the search is cleared and the cursor goes to the line's quantity; Enter there comes back
+    setQ(''); setHi(0); setTimeout(() => goTo(document.getElementById(`sq-${p.id}-${ui}`)), 30);
   };
+  // the keyboard: in the vendeur search, Down and Up choose, Enter takes the vendeur and goes to the item search; in the
+  // item search, Down and Up go through the items found and their units, Enter adds 1 (a barcode: its first unit)
+  const pickV = (x: Vendeur) => { setSel(x.id); setVq(''); setVhi(0); };
+  const vKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setVhi(Math.max(0, Math.min(vlist.length - 1, von + (e.key === 'ArrowDown' ? 1 : -1)))); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (vlist[von]) pickV(vlist[von]); }
+  };
+  const qKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setHi(Math.max(0, Math.min(stops.length - 1, on + (e.key === 'ArrowDown' ? 1 : -1)))); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      const code = findByCode(sellable, q.trim());
+      if (code) add(code, 0); else if (stops[on]) add(stops[on].p, stops[on].ui);
+    }
+  };
+  const backToSearch = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); goTo(document.getElementById('saleq')); } };
+  // the vendeur chosen: the cursor goes to the item search
+  useEffect(() => { if (sel) setTimeout(() => goTo(document.getElementById('saleq')), 30); }, [sel]);
+  // the item chosen with the keys stays in sight
+  useEffect(() => { document.querySelector('.salefound .ubtn-on')?.scrollIntoView({ block: 'nearest' }); }, [on, q]);
+  useEffect(() => { document.querySelector('#salevlist tr.on')?.scrollIntoView({ block: 'nearest' }); }, [von]);
   const setQty = (k: number, qty: string) => setRows((rs) => rs.map((r, i) => (i === k ? { ...r, qty } : r)));
   const drop = (k: number) => setRows((rs) => rs.filter((_, i) => i !== k));
   const go = () => a.run(async () => {
@@ -453,9 +490,9 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><VendeurChips v={v} /></div><span className="sp" />
           <button type="button" className="linkbtn" onClick={() => setSel(null)}>Change vendeur</button></div>
         : vend.isLoading ? <Empty i="refresh" t="Loading vendeurs" /> : <>
-          <div className="search" style={{ marginBottom: 8, maxWidth: 'none' }}><Icon n="search" /><input id="salevq" placeholder="Find the vendeur" value={vq} onChange={(e) => setVq(e.target.value)} autoFocus aria-label="Find the vendeur" /></div>
-          <div className="tw" style={{ maxHeight: 220, overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12, marginBottom: 12 }}><table className="t" style={{ fontSize: 13.5 }}><tbody>
-            {vlist.map((x) => <tr key={x.id} style={{ cursor: 'pointer' }} onClick={() => setSel(x.id)}>
+          <div className="search" style={{ marginBottom: 8, maxWidth: 'none' }}><Icon n="search" /><input id="salevq" placeholder="Find the vendeur: Down and Up to choose, Enter to take" value={vq} onChange={(e) => { setVq(e.target.value); setVhi(0); }} onKeyDown={vKey} autoFocus autoComplete="off" aria-label="Find the vendeur" /></div>
+          <div className="tw" style={{ maxHeight: 220, overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12, marginBottom: 12 }}><table className="t keyl" id="salevlist" style={{ fontSize: 13.5 }}><tbody>
+            {vlist.map((x, i) => <tr key={x.id} className={i === von ? 'on' : ''} style={{ cursor: 'pointer' }} onClick={() => pickV(x)}>
               <td><b>{x.name}</b><div className="code">owes {fUSD(x.balance)} of {fUSD(x.credit_limit_usd)}</div></td>
               <td className="r"><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}><VendeurChips v={x} /></div></td></tr>)}
             {!vlist.length ? <tr><td>No vendeur matches</td></tr> : null}</tbody></table></div></>}
@@ -470,12 +507,13 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
       {/* 3. the items */}
       <div className="salegrid">
         <div>
-          <div className="search" style={{ maxWidth: 'none', marginBottom: 8 }}><Icon n="search" /><input id="saleq" placeholder="Find an item by name, code or barcode" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find an item" /></div>
+          <div className="search" style={{ maxWidth: 'none', marginBottom: 8 }}><Icon n="search" /><input id="saleq" placeholder="Find an item by name, code or barcode: Down and Up to choose, Enter to add" value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }} onKeyDown={qKey} autoComplete="off" aria-label="Find an item" /></div>
           <div className="salefound">
             {!ql ? <Empty i="search" t="Type to find the items to sell" /> : !found.length ? <Empty i="box" t="No item matches" /> : found.map((p) => (
               <div key={p.id} className="salefi">
                 <div style={{ minWidth: 0 }}><b>{p.name}</b><div className="code">{p.sku} · <span className={stockOf(p.id) > 0 ? '' : 'bad'}>{stockOf(p.id)} {p.stock_unit} in {where}</span></div></div>
-                <div className="saleunits">{sellUnits(p).map((u, i) => <button key={i} type="button" className="btn sm" onClick={() => add(p, i)} aria-label={`Add 1 ${unitLabel(u)} of ${p.name}`}><Icon n="plus" /> {unitLabel(u)} <b>{fUSD(u.usd)}</b></button>)}</div>
+                <div className="saleunits">{sellUnits(p).map((u, i) => { const me = stops[on]?.p.id === p.id && stops[on]?.ui === i;
+                  return <button key={i} type="button" tabIndex={-1} className={`btn sm${me ? ' ubtn-on' : ''}`} onClick={() => add(p, i)} aria-label={`Add 1 ${unitLabel(u)} of ${p.name}`}><Icon n="plus" /> {unitLabel(u)} <b>{fUSD(u.usd)}</b></button>; })}</div>
               </div>))}
           </div>
         </div>
@@ -484,7 +522,7 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
           {!lines.length ? <Empty i="cart" t="Add items from the left" /> : <div className="tw"><table className="t" id="saletable" style={{ fontSize: 13.5 }}><thead><tr><th>Item</th><th style={{ width: 86 }}>Qty</th><th className="r">Price</th><th className="r">Amount</th><th /></tr></thead><tbody>
             {lines.map((l, k) => <tr key={l.r.pid + l.r.ui}>
               <td><b>{l.p.name}</b><div className="code">{unitLabel(l.u)}{stockOf(l.p.id) < l.qty * (l.u.piece ? 0 : l.u.mult) ? <span className="bad"> · {stockOf(l.p.id)} in {where}</span> : null}</div></td>
-              <td><input className="input" type="number" min="0" step="any" inputMode={l.u.piece ? 'numeric' : 'decimal'} value={l.r.qty} style={{ minHeight: 38, padding: '0 8px' }} onChange={(e) => setQty(k, e.target.value)} aria-label={`Quantity of ${l.p.name}`} /></td>
+              <td><input id={`sq-${l.r.pid}-${l.r.ui}`} className="input" type="number" min="0" step="any" inputMode={l.u.piece ? 'numeric' : 'decimal'} value={l.r.qty} style={{ minHeight: 38, padding: '0 8px' }} onChange={(e) => setQty(k, e.target.value)} onKeyDown={backToSearch} aria-label={`Quantity of ${l.p.name}`} /></td>
               <td className="r nw">{fUSD(l.u.usd)}<div className="code">{fCDF(l.priceCdf)}</div></td>
               <td className="r nw"><b>{fUSD(l.usd)}</b></td>
               <td><button type="button" className="btn sm" onClick={() => drop(k)} title="Remove" aria-label={`Remove ${l.p.name}`}><Icon n="x" /></button></td></tr>)}
@@ -528,23 +566,31 @@ function CreditInvoices({ vendeurs, shop: pick, onClose }: { vendeurs: Vendeur[]
     return l;
   } });
   const ql = q.trim().toLowerCase(), list = (inv.data ?? []).filter((i) => !ql || i.no.toLowerCase().includes(ql) || (i.customer ?? '').toLowerCase().includes(ql));
+  // from the search box: Down and Up choose an invoice, Enter opens it (Esc then comes back to the list)
+  const [hi, setHi] = useState(0), on = Math.min(hi, Math.max(0, list.length - 1));
+  const findKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setHi(Math.max(0, Math.min(list.length - 1, on + (e.key === 'ArrowDown' ? 1 : -1)))); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (list[on]) setView(list[on]); }
+  };
+  useEffect(() => { document.querySelector('#creditlist tr.on')?.scrollIntoView({ block: 'nearest' }); }, [on]);
+  const closeView = () => { setView(null); setTimeout(() => document.getElementById('creditq')?.focus(), 30); };
   const usd = (i: Invoice) => (i.credit_usd != null ? Number(i.credit_usd) : i.total / (Number(i.usd_rate || i.rate) || 1));
   const print = (i: Invoice) => { const shop = shopOf(i); if (shop && settings.data) printHTML(receiptHTML(i, settings.data.company, shop, { copy: 'client', dup: true })); };
   return (
     <Modal title="Credit sale invoices" icon="receipt" xl onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
       <div className="toolbar"><div className="seg">{([['7', '7 days'], ['30', '30 days'], ['all', 'All']] as const).map(([k, l]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}</button>)}</div>
         <select className="input" style={{ width: 'auto' }} value={who} onChange={(e) => setWho(e.target.value)} aria-label="Vendeur"><option value="">All vendeurs</option>{vendeurs.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
-        <div className="search"><Icon n="search" /><input placeholder="Invoice number or vendeur" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="search"><Icon n="search" /><input id="creditq" placeholder="Invoice number or vendeur: Down and Up, Enter to open" value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }} onKeyDown={findKey} autoComplete="off" autoFocus aria-label="Find a credit sale invoice" /></div>
         <span className="chip">{list.length} invoices, {fUSD(sum(list, usd))}</span></div>
-      <div className="tw" style={{ maxHeight: '58vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>{list.length ? <table className="t" id="creditlist"><thead><tr><th>Invoice</th><th>Date</th><th>Vendeur</th><th>Items</th><th className="r">Amount</th><th>Due</th><th /></tr></thead><tbody>
-        {list.map((i) => <tr key={i.id}><td><b>{i.no}</b>{i.edits?.length ? <> <span className="chip warn">Edited</span></> : null}</td><td className="nw">{dt(i.t)}</td><td>{i.customer}{ro && !sid ? <div className="code">{shopOf(i)?.name}</div> : null}</td>
+      <div className="tw" style={{ maxHeight: '58vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>{list.length ? <table className="t keyl" id="creditlist"><thead><tr><th>Invoice</th><th>Date</th><th>Vendeur</th><th>Items</th><th className="r">Amount</th><th>Due</th><th /></tr></thead><tbody>
+        {list.map((i, k) => <tr key={i.id} className={k === on ? 'on' : ''}><td><b>{i.no}</b>{i.edits?.length ? <> <span className="chip warn">Edited</span></> : null}</td><td className="nw">{dt(i.t)}</td><td>{i.customer}{ro && !sid ? <div className="code">{shopOf(i)?.name}</div> : null}</td>
           <td className="code">{i.items.map((x) => `${x.qty} ${x.piece ? 'piece' : x.unit} ${x.name}`).join(', ')}</td>
           <td className="r nw"><b>{fUSD(usd(i))}</b><div className="code">{fCDF(i.total)}</div></td><td className="nw">{i.due_date ? ddmm(i.due_date) : '-'}</td>
           <td><div className="act"><button title="View" aria-label={`View ${i.no}`} onClick={() => setView(i)}><Icon n="eye" /></button><button title="Print" aria-label={`Print ${i.no}`} onClick={() => print(i)}><Icon n="printer" /></button>
             {canEdit(i) && i.credit_usd != null && (settings.data?.features?.credit_edit || !i.shop_id) ? <button title="Edit" aria-label={`Edit ${i.no}`} onClick={() => setEdit(i)}><Icon n="edit" /></button> : null}
             {!canEdit(i) ? null : <button title="Delete" aria-label={`Delete ${i.no}`} onClick={() => setDel(i)}><Icon n="trash" /></button>}</div></td></tr>)}
       </tbody></table> : <Empty i="receipt" t={inv.isLoading ? 'Loading' : inv.error ? (inv.error as Error).message : 'No credit sales in these dates'} />}</div>
-      {view && shopOf(view) && settings.data ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<><button className="btn" onClick={() => setView(null)}>Close</button><button className="btn ghost" onClick={() => print(view)}><Icon n="printer" /> Print</button></>}>
+      {view && shopOf(view) && settings.data ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={closeView} foot={<><button className="btn" onClick={closeView}>Close</button><button className="btn primary" autoFocus onClick={() => print(view)}><Icon n="printer" /> Print</button></>}>
         <div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, settings.data.company, shopOf(view)!, { copy: 'client', dup: true }) }} />
         {view.edits?.length ? <Note i="edit" warn>Edited {view.edits.length} time{view.edits.length > 1 ? 's' : ''}. Last change by {view.edits.at(-1)!.by_name} on {dt(view.edits.at(-1)!.at)}: {view.edits.at(-1)!.reason}</Note> : null}
       </Modal> : null}
@@ -572,7 +618,7 @@ function EditCreditSale({ inv, onClose }: { inv: Invoice; onClose: () => void })
       <Note i="shield">{inv.customer}: change quantities or set a line to 0 to remove it. Each line keeps its price in USD. The stock and what the vendeur owes are corrected, and the change is kept on the invoice.</Note>
       <div className="tw"><table className="t"><thead><tr><th>Item</th><th>Unit</th><th className="r">Price</th><th style={{ width: 110 }}>Qty</th><th className="r">Line</th></tr></thead><tbody>
         {inv.items.map((it, k) => <tr key={k}><td><b>{it.name}</b></td><td><span className="uchip">{it.piece ? '1 piece' : it.unit}</span></td><td className="r">{fUSD(Number(it.price_usd ?? 0))}</td>
-          <td><input className="input" data-cq={k} type="number" min="0" step="any" inputMode={inv.items[k].piece ? 'numeric' : 'decimal'} value={qty[k]} style={{ minHeight: 42 }} onChange={(e) => setQty(qty.map((x, j) => (j === k ? e.target.value : x)))} aria-label={`Quantity of ${it.name}`} /></td>
+          <td><input className="input" data-cq={k} autoFocus={k === 0} type="number" min="0" step="any" inputMode={inv.items[k].piece ? 'numeric' : 'decimal'} value={qty[k]} style={{ minHeight: 42 }} onChange={(e) => setQty(qty.map((x, j) => (j === k ? e.target.value : x)))} aria-label={`Quantity of ${it.name}`} /></td>
           <td className="r"><b>{fUSD(lineUsd(k))}</b></td></tr>)}
       </tbody></table></div>
       <div className="field"><label>Reason for the change</label><input id="cereason" className="input" maxLength={80} placeholder="e.g. Vendeur returned 2 cartons" value={reason} onChange={(e) => setReason(e.target.value)} /></div>

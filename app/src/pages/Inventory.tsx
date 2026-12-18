@@ -194,7 +194,7 @@ function SalesRateModal({ rate, onClose }: { rate: number; onClose: () => void }
   });
   return (
     <Modal title="Sales rate (taux de vente)" icon="exchange" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Save rate</button></>}>
-      <div className="field"><label htmlFor="srnew">1 USD in Congolese Francs</label><input id="srnew" className="input" type="number" min="1" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void save(); }} autoFocus /></div>
+      <div className="field"><label htmlFor="srnew">1 USD in Congolese Francs</label><input id="srnew" className="input" type="number" min="1" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} autoFocus /></div>
       <Note i="tag">Every shop price, ticket and till follows this rate from the next sale (tills update when they are online). Past invoices keep the rate of their sale. Suppliers and expenses use the internal rate in Settings.</Note>
       {n > 0 && n !== rate ? <p className="code">Example: an item at $1.00 sells at {fCDF(toCDF(1, n))} instead of {fCDF(toCDF(1, rate))}.</p> : null}
       <div className="lerr">{a.err}</div>
