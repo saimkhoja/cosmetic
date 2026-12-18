@@ -119,13 +119,14 @@ Use an **empty** project (no tables of your own yet). There are two ways; pick o
    97. `supabase/migrations/20270119000001_rls_once_per_query.sql` (the read rules ask who is signed in once per query, not once per row: faster tills; changes no data)
    98. `supabase/migrations/20270120000001_loyalty_import.sql` (loyalty card numbers with letters and digits, e.g. SM00160; the Shop Admin's Loyalty tab; loyalty cards imported from Excel)
    99. `supabase/migrations/20270121000001_loyalty_name_on_invoice.sql` (the loyalty card holder's name printed on the invoice under the card number)
+   100. `supabase/migrations/20270122000001_loyalty_find_by_phone.sql` (Rewards at the till finds a loyalty card by its number or by the customer's phone number)
 
-   **Already running QuickSales?** Run only the files you have not run yet, in order (for example only 18 to 99). Run it **before** the new app goes live. They keep your data:
+   **Already running QuickSales?** Run only the files you have not run yet, in order (for example only 18 to 100). Run it **before** the new app goes live. They keep your data:
    - the categories your items already use are kept, so nothing breaks; edit or add more under **Inventory → Categories**;
    - the stock already in the store and in each shop is booked once, at cost, as the opening stock of the books (voucher OPN-00001). Sales, deliveries and expenses from before are not booked; the books start on the day you run file 6;
    - enter the opening balances (cash in hand, bank, capital, what you owe each supplier) under **Accounts → Ledgers** and **Accounts → Suppliers**.
 
-   **Check what an installation has.** Run `supabase/scripts/check_migrations.sql` in the SQL Editor: it lists files 10 to 99 as done or MISSING and changes nothing. Never skip a file: each one rebuilds some functions from the newest version it knows, and those use what the earlier files added (for example the Reports page fails with "column inv.paid_usd does not exist", and sales fail too, when 14 was skipped). Files 18 to 21 stop with a message naming the file to run first. If one was missed, run it and then every later file again, in order (they are safe to run twice): with 14 to 17 missing, run 14, 15, 16, 17, then 18, 19, 20, 21.
+   **Check what an installation has.** Run `supabase/scripts/check_migrations.sql` in the SQL Editor: it lists files 10 to 100 as done or MISSING and changes nothing. Never skip a file: each one rebuilds some functions from the newest version it knows, and those use what the earlier files added (for example the Reports page fails with "column inv.paid_usd does not exist", and sales fail too, when 14 was skipped). Files 18 to 21 stop with a message naming the file to run first. If one was missed, run it and then every later file again, in order (they are safe to run twice): with 14 to 17 missing, run 14, 15, 16, 17, then 18, 19, 20, 21.
 
    To check, run this in a new query. It should return `35 tables, 55 functions`:
    ```sql

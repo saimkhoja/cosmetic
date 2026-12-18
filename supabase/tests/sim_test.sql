@@ -3128,4 +3128,18 @@ select t.ok(exists (select 1 from loyalty_moves m join loyalty_cards c on c.id =
 select t.ok((select loyalty_name from invoices where id = t.get('lo2')::uuid) = 'Sadam'
   and (select loyalty_name from invoices where id = t.get('lo1')::uuid) = 'Papa Jean', 'an invoice keeps the card holder''s name of the sale, also after the card is renamed');
 
+-- ---------- Rewards finds a card by the customer's phone ----------
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.ok((public.loyalty_card('829902459')->>'no') = 'SMG00142' and (public.loyalty_card('+243 829 902 459')->>'no') = 'SMG00142'
+  and (public.loyalty_card('0829902459')->>'no') = 'SMG00142', 'a card is found by its customer''s phone, with or without 0 or +243');
+select t.ok((public.loyalty_card('SM00160')->>'no') = 'SM00160' and public.loyalty_card('811111111') is null, 'a card number still finds its card; an unknown phone finds none');
+reset role;
+update loyalty_cards set phone = '829902459' where no = '82561';
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.fails($$select public.loyalty_card('829902459')$$, '2 loyalty cards have the phone', 'a phone on two cards asks for the card number');
+select t.fails($$select public.loyalty_card('12-A')$$, 'phone number', 'a number that is neither a card nor a phone is refused');
+reset role;
+
 \echo ALL TESTS PASSED
