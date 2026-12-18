@@ -1,4 +1,4 @@
--- QuickSales: which database updates (migrations 10 to 98) this installation has.
+-- QuickSales: which database updates (migrations 10 to 99) this installation has.
 -- Paste it into the Supabase SQL Editor and click Run. It only reads; it changes nothing.
 -- Each "MISSING" file must be run, in order. A migration re-creates functions from the newest version it knows, so
 -- after running a missing older file, run every later file again too (they are safe to run twice). For example,
@@ -92,5 +92,6 @@ select step, case when ok then 'done' else 'MISSING: run this file' end as statu
   (95, '20270117000001_loyalty_reward_pct.sql',  exists (select 1 from information_schema.columns where table_name = 'loyalty_ranges' and column_name = 'reward_pct')),
   (96, '20270118000001_transfer_on_order.sql',   exists (select 1 from pg_proc where proname = 'create_return' and pg_get_functiondef(oid) like '%On order (beyond the shop stock)%')),
   (97, '20270119000001_rls_once_per_query.sql',  exists (select 1 from pg_policies where tablename = 'shop_stock' and policyname = 'read_shop_stock' and qual like '%SELECT app.my_role()%')),
-  (98, '20270120000001_loyalty_import.sql',      exists (select 1 from pg_proc where proname = 'loyalty_import'))
+  (98, '20270120000001_loyalty_import.sql',      exists (select 1 from pg_proc where proname = 'loyalty_import')),
+  (99, '20270121000001_loyalty_name_on_invoice.sql', exists (select 1 from information_schema.columns where table_name = 'invoices' and column_name = 'loyalty_name'))
 ) as m(n, step, ok) order by n;
