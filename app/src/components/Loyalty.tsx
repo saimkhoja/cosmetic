@@ -56,11 +56,11 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
   }, [card, used, total, pointValue, R.err, R.ptsCdf, R.earned]);
   const find = () => look.run(async () => {
     setMsg(''); const n = cardNoOf(no);
-    if (!cardNoOk(n)) throw new Error(NO_ERR);
+    if (!cardNoOk(n)) throw new Error('Type a loyalty card number (1 to 15 letters or digits) or the customer\'s phone number');
     if (!navigator.onLine) throw new Error('No internet: the card cannot be looked up now');
     const c = await rpc<LoyaltyCard | null>('loyalty_card', { p_no: n });
     setCard(c); setUsed('0');
-    if (!c) setMsg(`No card ${n}. Press New to make it for this customer.`);
+    if (!c) setMsg(`No card has the number or phone ${n}. Press New to make a card for this customer.`);
   });
   const create = () => mk.run(async () => {
     if (!adding) return;
@@ -73,11 +73,11 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
     <div className="rewards" id="rewards">
       <div className="rw-row">
         <div className="rw-no">
-          <label htmlFor="rwno">Loyalty card number</label>
-          <div className="rw-find"><input id="rwno" ref={noIn} className="input" autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={15} placeholder="Type or scan, then Enter" value={no}
+          <label htmlFor="rwno">Loyalty card number or phone</label>
+          <div className="rw-find"><input id="rwno" ref={noIn} className="input" autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={15} placeholder="Card number or phone, then Enter" value={no}
             onChange={(e) => { setNo(cardIn(e.target.value)); if (card) { setCard(null); setUsed('0'); } setMsg(''); }}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void find(); } }} />
-            <button type="button" id="rwnew" className="btn" onClick={() => setAdding({ no: card ? '' : no, name: '', phone: '' })}><Icon n="plus" /> New</button></div>
+            <button type="button" id="rwnew" className="btn" onClick={() => setAdding({ no: card || no.length > 8 && /^\d+$/.test(no) ? '' : no, name: '', phone: !card && no.length > 8 && /^\d+$/.test(no) ? no : '' })}><Icon n="plus" /> New</button></div>
           {card ? <div className="rw-card" id="rwcard"><b>Bal. {fPts(card.points)}</b><span>{card.name || 'No name'}{card.phone ? ` (${card.phone})` : ''}</span></div> : null}
           {look.err || msg ? <div className={look.err ? 'lerr' : 'hint'}>{look.err || msg}</div> : null}
         </div>
