@@ -27,6 +27,56 @@ export function HList({ arr }: { arr: { name: string; val: number; txt: string }
   const max = Math.max(1, ...arr.map((a) => a.val));
   return arr.length ? <>{arr.map((a, k) => <div className="hl" key={k}><span>{a.name}</span><div className="trk"><i style={{ width: `${(a.val / max) * 100}%` }} /></div><b>{a.txt}</b></div>)}</> : <Empty i="chart" t="No sales yet" />;
 }
+/** The boxes a key can move to: typed boxes, lists and ticks (not buttons, radios or files). */
+export const FIELD = 'input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]), select, textarea';
+const usable = (el: HTMLElement) => !(el as HTMLInputElement).disabled && !(el as HTMLInputElement).readOnly && el.tabIndex >= 0 && el.getClientRects().length > 0;
+export const fieldsIn = (root: Element) => [...root.querySelectorAll<HTMLElement>(FIELD)].filter(usable);
+/** The cursor goes to a box, with what is in it selected so typing replaces it. */
+export const goTo = (el: HTMLElement | null | undefined) => {
+  if (!el) return;
+  el.focus();
+  if (el instanceof HTMLInputElement && el.type !== 'checkbox') try { el.select(); } catch { /* a box that cannot select */ }
+};
+/** The keys of every window, for the tills worked from the keyboard. Each window's own keys come first (the item
+ *  pickers, the quantity boxes); what they leave:
+ *  - Enter in a box goes to the next box of the window, and from the last one to its main button (Save), which a tap
+ *    or Enter then presses. A box in a form (sign in) keeps Enter for the form; a text area keeps it for its lines.
+ *  - Up and Down in a box of a table go to the same box on the row above or below (a number box no longer counts up).
+ *  - Ctrl+Enter presses the main button from anywhere in the window. */
+function windowKeys(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (e.defaultPrevented || e.nativeEvent.isComposing || e.altKey) return;
+  const t = e.target as HTMLElement, win = e.currentTarget;
+  // the main button: the window's blue one (only when it can be pressed), else its red one (Reject, Delete)
+  const main = () => {
+    const f = win.querySelector(':scope > footer'); if (!f) return null;
+    const p = f.querySelector<HTMLButtonElement>('.btn.primary');
+    if (p) return p.disabled ? null : p;
+    const d = [...f.querySelectorAll<HTMLButtonElement>('.btn.danger')].at(-1);
+    return d && !d.disabled ? d : null;
+  };
+  if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.ctrlKey || e.metaKey) { const b = main(); if (b) { e.preventDefault(); b.click(); } return; }
+    if (!t.matches(FIELD) || t instanceof HTMLTextAreaElement || t.closest('form')) return;
+    const body = win.querySelector(':scope > .body'), list = body ? fieldsIn(body) : [], i = list.indexOf(t);
+    if (i < 0) return;
+    e.preventDefault();
+    if (list[i + 1]) goTo(list[i + 1]); else main()?.focus();
+    return;
+  }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.ctrlKey && !e.shiftKey && t instanceof HTMLInputElement && t.matches(FIELD) && t.type !== 'checkbox') {
+    const td = t.closest('td'); let tr = td?.parentElement as HTMLTableRowElement | null;
+    if (!td || !tr) return;
+    e.preventDefault();
+    const ci = td.cellIndex, k = Math.max(0, fieldsIn(td).indexOf(t));
+    for (;;) {
+      tr = (e.key === 'ArrowDown' ? tr.nextElementSibling : tr.previousElementSibling) as HTMLTableRowElement | null;
+      if (!tr) return;
+      const c = tr.cells[ci], fs = c ? fieldsIn(c) : [];
+      if (fs.length) { goTo(fs[k] ?? fs[0]); return; }
+    }
+  }
+}
+
 // the windows open, newest last: only the top one answers Esc
 const openModals: number[] = [];
 let modalSeq = 0;
@@ -51,7 +101,7 @@ export function Modal({ title, icon, children, foot, wide, xl, onClose }: { titl
   useEffect(() => { if (ask) no.current?.focus(); else if (back.current instanceof HTMLElement) { back.current.focus(); back.current = null; } }, [ask]);
   return (
     <div className="modal-wrap" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`modal ${xl ? 'xl' : wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
+      <div className={`modal ${xl ? 'xl' : wide ? 'wide' : ''}`} role="dialog" aria-modal="true" onKeyDown={windowKeys}>
         <header><Icon n={icon} /><span>{title}</span><button className="iconbtn dark" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Close"><Icon n="x" /></button></header>
         <div className="body">{children}</div>{foot ? <footer>{foot}</footer> : null}
       </div>

@@ -5,13 +5,14 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon } from '../lib/icons';
 import { useAuth } from '../auth/AuthProvider';
-import { useDeliveries, useProducts, useRanks, useRefresh, useShops, useStock, useStockRequests } from '../data/queries';
+import { useDeliveries, useProducts, useRanks, useRefresh, useSettings, useShops, useStock, useStockRequests } from '../data/queries';
 import { rpc } from '../lib/supabase';
 import { ctnTxt, hotSort } from '../lib/units';
 import { dt, sum, tm } from '../lib/format';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
 import { QtyCell } from './Inventory';
 import { per, useQtyLines, type Line } from './Stores';
+import { StockPicker, type PickCol } from '../components/StockPicker';
 import type { Product, StockRequest } from '../lib/types';
 
 const asLine = (p: Product | undefined, qty: number): Line => (p && per(p) && qty % per(p) === 0 ? { n: String(qty / per(p)), u: 'ctn' } : { n: String(qty), u: 'pcs' });
@@ -70,27 +71,28 @@ function ShopRequests() {
   );
 }
 
+/** A new request: the goods in item picker, worked from the keyboard. Enter on a search goes to the item's quantity,
+ *  Enter in a quantity back to the search for the next item, Down and Up from one item's quantity to the next. The
+ *  note, then Send request (Enter in the note goes to it). */
 function NewRequest({ onClose }: { onClose: () => void }) {
-  const { profile } = useAuth(), products = useProducts(), stock = useStock(profile!.shop_id), ranks = useRanks(profile!.shop_id), refresh = useRefresh(), toast = useToast(), a = useAction();
-  const [note, setNote] = useState(''), [q, setQ] = useState('');
-  const { pcsOf, cell } = useQtyLines();
-  const at = new Map((stock.data ?? []).map((r) => [r.product_id, r.qty]));
-  const all = hotSort((products.data ?? []).filter((p) => p.active), ranks.data), ql = q.trim().toLowerCase();
+  const { profile } = useAuth(), products = useProducts(), stock = useStock(profile!.shop_id), ranks = useRanks(profile!.shop_id), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction();
+  const [note, setNote] = useState('');
+  const qty = useQtyLines(), { pcsOf } = qty;
+  const at = useMemo(() => new Map((stock.data ?? []).map((r) => [r.product_id, r.qty])), [stock.data]);
+  // best sellers first
+  const all = useMemo(() => hotSort((products.data ?? []).filter((p) => p.active), ranks.data), [products.data, ranks.data]);
   const chosen = all.filter((p) => pcsOf(p) > 0);
-  const list = all.filter((p) => pcsOf(p) > 0 || !ql || (p.name + ' ' + p.sku + ' ' + p.category).toLowerCase().includes(ql)).sort((x, y) => Number(pcsOf(y) > 0) - Number(pcsOf(x) > 0)).slice(0, 150);
+  const cols = useMemo<PickCol[]>(() => [{ th: 'In shop', td: (p) => { const v = at.get(p.id) ?? 0; return <QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} />; } }], [at]);
   const save = () => a.run(async () => {
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
     const r = await rpc<{ no: string }>('create_stock_request', { p: { note, lines: chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })) } });
     await refresh('requests', 'audit'); toast(`${r.no} sent to the warehouse`); onClose();
   });
   return (
-    <Modal title="Ask the central store for stock" icon="truck" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="reqsend" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Send request</button></>}>
-      <div className="search" style={{ maxWidth: 'none', marginBottom: 10 }}><Icon n="search" /><input placeholder="Find an item by name, code or category. Best sellers come first" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>
-      <div className="tw" style={{ maxHeight: '46vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>
-        {list.length ? <table className="t"><thead><tr><th>Item</th><th className="r">In shop</th><th style={{ width: 200 }}>Ask for</th></tr></thead><tbody>
-          {list.map((p) => { const v = at.get(p.id) ?? 0; return <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku}{per(p) ? ` · ${per(p)} pcs per carton` : ''}</div></td><td className="r"><QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} /></td><td>{cell(p)}</td></tr>; })}
-        </tbody></table> : <Empty i="search" t="No items match" />}
-      </div>
+    <Modal title="Ask the central store for stock" icon="truck" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="reqsend" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Send request{chosen.length ? ` · ${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${sum(chosen, pcsOf)} units` : ''}</button></>}>
+      {all.length ? <StockPicker all={all} qty={qty} codes={!!settings.data?.features?.barcode} cols={cols} qtyHead="Ask for" aria={(p) => `Quantity ${p.name}`}
+        sideTitle="To ask for" sideNote={note.trim() ? `Note: ${note.trim()}` : 'Best sellers come first'} />
+        : <div className="card"><Empty i="box" t={products.isLoading ? 'Loading' : 'No items yet'} /></div>}
       <div className="field" style={{ marginTop: 12 }}><label>Note for the warehouse (optional)</label><input id="reqnote" className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Needed before Saturday" /></div>
       <Note i="truck">{chosen.length} item{chosen.length === 1 ? '' : 's'}, {sum(chosen, pcsOf)} units. Nothing moves until the warehouse approves and you receive the delivery.</Note>
       <div className="lerr">{a.err}</div>
@@ -145,18 +147,25 @@ function StoreRequests() {
   );
 }
 
+/** Check a request before approving it: the goods in item picker with the request's lines in it. The items asked for
+ *  are listed; a search (Enter) adds another. Enter in a quantity goes back to the search, Down and Up between items. */
 function EditRequest({ r, shop, onClose, onReject }: { r: StockRequest; shop: string; onClose: () => void; onReject: () => void }) {
-  const products = useProducts(), stock = useStock(r.shop_id), refresh = useRefresh(), toast = useToast(), a = useAction(), canSend = useStoreCanSend();
+  const products = useProducts(), stock = useStock(r.shop_id), settings = useSettings(), refresh = useRefresh(), toast = useToast(), a = useAction(), canSend = useStoreCanSend();
   const byId = useMemo(() => new Map((products.data ?? []).map((p) => [p.id, p])), [products.data]);
-  const asked = new Map(r.stock_request_items.map((i) => [i.product_id, i.qty]));
-  const { pcsOf, cell } = useQtyLines(Object.fromEntries(r.stock_request_items.map((i) => [i.product_id, asLine(byId.get(i.product_id), i.qty)])));
-  const [q, setQ] = useState(''), [reason, setReason] = useState('');
-  const at = new Map((stock.data ?? []).map((x) => [x.product_id, x.qty]));
-  const ql = q.trim().toLowerCase(), all = (products.data ?? []).filter((p) => p.active || asked.has(p.id));
-  const list = all.filter((p) => asked.has(p.id) || pcsOf(p) > 0 || (ql && (p.name + ' ' + p.sku + ' ' + p.category).toLowerCase().includes(ql)))
-    .sort((x, y) => Number(asked.has(y.id)) - Number(asked.has(x.id)) || x.name.localeCompare(y.name)).slice(0, 150);
+  const asked = useMemo(() => new Map(r.stock_request_items.map((i) => [i.product_id, i.qty])), [r]);
+  const qty = useQtyLines(Object.fromEntries(r.stock_request_items.map((i) => [i.product_id, asLine(byId.get(i.product_id), i.qty)]))), { pcsOf } = qty;
+  const [reason, setReason] = useState('');
+  const at = useMemo(() => new Map((stock.data ?? []).map((x) => [x.product_id, x.qty])), [stock.data]);
+  // the items asked for first, then the others by name
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active || asked.has(p.id))
+    .sort((x, y) => Number(asked.has(y.id)) - Number(asked.has(x.id)) || x.name.localeCompare(y.name)), [products.data, asked]);
   const chosen = all.filter((p) => pcsOf(p) > 0), short = chosen.filter((p) => canSend(p) < pcsOf(p));
   const changed = all.some((p) => pcsOf(p) !== (asked.get(p.id) ?? 0));
+  const cols: PickCol[] = [
+    { th: 'Asked', td: (p) => { const ask = asked.get(p.id) ?? 0; return ask ? <QtyCell p={p} q={ask} /> : <span className="code">not asked</span>; } },
+    { th: 'Store can send', td: (p) => { const c = canSend(p); return <QtyCell p={p} q={c} cls={c < pcsOf(p) || c <= 0 ? 'bad' : ''} />; } },
+    { th: `${shop} has`, td: (p) => { const v = at.get(p.id) ?? 0; return <QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} />; } },
+  ];
   const save = () => a.run(async () => {
     if (!chosen.length) throw new Error('Nothing to send. Reject the request instead');
     if (short.length) throw new Error('Not enough in the store: ' + short.map((p) => p.name).join(', '));
@@ -165,17 +174,13 @@ function EditRequest({ r, shop, onClose, onReject }: { r: StockRequest; shop: st
     await refresh('requests', 'deliveries', 'products', 'audit'); toast(`${r.no} approved: ${x.delivery_no} is on its way to ${shop}`); onClose();
   });
   return (
-    <Modal title={`Request ${r.no} from ${shop}`} icon="truck" wide onClose={onClose} foot={<><button className="btn danger" onClick={onReject}><Icon n="x" /> Reject</button><span className="sp" /><button className="btn" onClick={onClose}>Close</button><button className="btn primary" id="reqapprove" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> {changed ? 'Approve with changes' : 'Approve'} and send</button></>}>
-      <p>Asked by {r.created_by_name} on {dt(r.created_at)}.{r.note ? <> Note: <b>{r.note}</b>.</> : null} Change what you send, remove a line (0) or add an item, then approve: a delivery is made for {shop}.</p>
-      <div className="tw" style={{ maxHeight: '44vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}><table className="t"><thead><tr><th>Item</th><th className="r">Asked</th><th className="r">Store can send</th><th className="r">{shop} has</th><th style={{ width: 200 }}>Send</th></tr></thead><tbody>
-        {list.map((p) => { const c = canSend(p), v = at.get(p.id) ?? 0, ask = asked.get(p.id) ?? 0; return <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku}{per(p) ? ` · ${per(p)} pcs per carton` : ''}</div></td>
-          <td className="r">{ask ? <QtyCell p={p} q={ask} /> : <span className="code">not asked</span>}</td>
-          <td className="r"><QtyCell p={p} q={c} cls={c < pcsOf(p) ? 'bad' : c <= 0 ? 'bad' : ''} /></td>
-          <td className="r"><QtyCell p={p} q={v} cls={v <= 0 ? 'bad' : v <= 5 ? 'warn' : 'ok'} /></td><td>{cell(p)}</td></tr>; })}
-      </tbody></table></div>
-      <div className="search" style={{ maxWidth: 'none', margin: '10px 0' }}><Icon n="search" /><input placeholder="Add another item" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      {changed ? <div className="field"><label>Reason for the change (the shop admin sees it)</label><input id="reqreason" className="input" maxLength={120} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Only one carton left in the store" /></div> : null}
-      <div className={`note ${short.length ? 'warn' : ''}`}><Icon n={short.length ? 'alert' : 'truck'} /><div>{chosen.length} item{chosen.length === 1 ? '' : 's'}, {sum(chosen, pcsOf)} units to send.{short.length ? <> <b>Not enough in the store:</b> {short.map((p) => p.name).join(', ')}.</> : null}</div></div>
+    <Modal title={`Request ${r.no} from ${shop}`} icon="truck" xl onClose={onClose} foot={<><button className="btn danger" onClick={onReject}><Icon n="x" /> Reject</button><span className="sp" /><button className="btn" onClick={onClose}>Close</button><button className="btn primary" id="reqapprove" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> {changed ? 'Approve with changes' : 'Approve'} and send</button></>}>
+      <p>Asked by {r.created_by_name} on {dt(r.created_at)}.{r.note ? <> Note: <b>{r.note}</b>.</> : null} Change what you send, remove a line (0) or find another item to add, then approve: a delivery is made for {shop}.</p>
+      <StockPicker all={all} base={(p) => asked.has(p.id)} qty={qty} codes={!!settings.data?.features?.barcode} cols={cols} qtyHead="Send" aria={(p) => `Quantity ${p.name}`}
+        badge={(p) => (asked.has(p.id) ? null : <> <span className="chip">added</span></>)} warn={(p) => (canSend(p) < pcsOf(p) ? `More than the store can send (${Math.max(0, canSend(p))})` : null)}
+        sideTitle="To send" sideNote={`To ${shop}`} />
+      {changed ? <div className="field" style={{ marginTop: 12 }}><label>Reason for the change (the shop admin sees it)</label><input id="reqreason" className="input" maxLength={120} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Only one carton left in the store" /></div> : null}
+      <div className={`note ${short.length ? 'warn' : ''}`} style={changed ? undefined : { marginTop: 12 }}><Icon n={short.length ? 'alert' : 'truck'} /><div>{chosen.length} item{chosen.length === 1 ? '' : 's'}, {sum(chosen, pcsOf)} units to send.{short.length ? <> <b>Not enough in the store:</b> {short.map((p) => p.name).join(', ')}.</> : null}</div></div>
       <div className="lerr">{a.err}</div>
     </Modal>
   );

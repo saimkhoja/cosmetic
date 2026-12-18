@@ -158,7 +158,7 @@ export default function Reports() {
         {again ? null : period ? <Note i="clock">The sales made in this period, {op ? `${opName(op)} only` : 'every till together'}, by the time they were made. It only prints: no shift is closed{isToday ? ', the shift goes on' : ''}.</Note>
           : isToday ? <Note i="clock">{op ? `${opName(op)} only, on any till. ` : 'Every till together. '}After printing, a new shift starts for {op ? opName(op) : 'all tills combined'}: the next report has only the sales made after it. Sales today and the sales report keep the whole day.</Note>
           : <Note i="clock">The whole day, {op ? `${opName(op)} only` : 'every till together'}. No shift is closed.</Note>}
-        <div className="field"><label htmlFor="slipcode">Passcode</label><input id="slipcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') void printSlip(); }} autoFocus /></div>
+        <div className="field"><label htmlFor="slipcode">Passcode</label><input id="slipcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void printSlip(); } }} autoFocus /></div>
         <div className="lerr">{pa.err}</div>
         <Note i="shield">It needs the connection.</Note>
       </Modal> : null}

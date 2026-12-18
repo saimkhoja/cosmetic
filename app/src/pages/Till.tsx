@@ -749,7 +749,7 @@ function DiscCodeModal({ onOpen, onClose }: { onOpen: (token: string) => void; o
   });
   return (
     <Modal title="Discount is locked" icon="lock" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" id="dcodebtn" disabled={a.busy} onClick={() => void go()}><Icon n="unlock" /> Open discount</button></>}>
-      <div className="field"><label htmlFor="dcode">Till passcode</label><input id="dcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') void go(); }} autoFocus /></div>
+      <div className="field"><label htmlFor="dcode">Till passcode</label><input id="dcode" className="input" type="password" inputMode="numeric" autoComplete="off" maxLength={15} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void go(); } }} autoFocus /></div>
       <div className="lerr">{a.err}</div>
       <Note i="shield">One passcode entry covers this invoice. It needs the connection.</Note>
     </Modal>

@@ -638,6 +638,10 @@ button.uchip svg{font-size:11px}
 .salefi:last-child{border-bottom:0}
 .saleunits{display:flex;flex-wrap:wrap;gap:6px}
 .saleunits .btn{min-height:34px;padding:0 10px;font-size:13px}
+/* the item, vendeur or invoice chosen with Down and Up, for Enter */
+.saleunits .btn.ubtn-on{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue);background:var(--blue-l)}
+.keyl tr.on td{background:var(--blue-l)}
+.keyl tr.on td:first-child{box-shadow:inset 3px 0 0 var(--blue)}
 .salecart{border:1.5px solid var(--line);border-radius:14px;padding:12px;background:var(--card)}
 .saletotal{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--ok-l)}
 .saletotal span:first-child{font-weight:800}
