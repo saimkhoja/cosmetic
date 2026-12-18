@@ -3125,4 +3125,7 @@ select t.ok(exists (select 1 from loyalty_moves m join loyalty_cards c on c.id =
   and exists (select 1 from loyalty_moves m join loyalty_cards c on c.id = m.card_id where c.no = 'NEG1' and m.what = 'Opening balance changed from 100.00 to 80.00 (import)' and m.points = -20)
   and t.logged('Loyalty cards imported from Customer_Reward_Points.xlsx: 2 new, 2 updated, 29.00 points added'), 'the points imported are recorded on each card and the import is in the activity log');
 
+select t.ok((select loyalty_name from invoices where id = t.get('lo2')::uuid) = 'Sadam'
+  and (select loyalty_name from invoices where id = t.get('lo1')::uuid) = 'Papa Jean', 'an invoice keeps the card holder''s name of the sale, also after the card is renamed');
+
 \echo ALL TESTS PASSED

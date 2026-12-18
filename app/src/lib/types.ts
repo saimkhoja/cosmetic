@@ -72,7 +72,7 @@ export interface Invoice {
   /** the total the till operator printed, when the shop admin changed the order before approving it */
   revised_from?: number | null;
   /** a loyalty card on the sale: its number, the points used and their value off the total, the points earned, the card's balance after */
-  loyalty_no?: string | null; points_used?: number; points_cdf?: number; points_earned?: number; points_balance?: number | null;
+  loyalty_no?: string | null; loyalty_name?: string | null; points_used?: number; points_cdf?: number; points_earned?: number; points_balance?: number | null;
   /** goods on credit: the vendeur who owes the invoice, and when it falls due */
   vendeur_id?: string | null; due_date?: string | null;
   /** a sale to a vendeur from Vendeurs: what the vendeur owes, the selling prices in USD added up */

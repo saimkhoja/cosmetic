@@ -10,7 +10,7 @@ import { Empty, Head, Modal, Note, useAction, useToast } from './ui';
 
 export interface LoyaltyCard { id: string; no: string; name: string; phone: string; points: number; opening_points?: number; created_at?: string; created_by_name?: string | null; last_used_at?: string | null; shop_name?: string | null }
 /** What Rewards adds to a sale: the card, the points used and their value off the total, and the points it earns. */
-export interface RewardsOut { no: string; points_used: number; point_value: number; pts_cdf: number; earned: number; balance: number }
+export interface RewardsOut { no: string; name: string; points_used: number; point_value: number; pts_cdf: number; earned: number; balance: number }
 
 /** points as shown: 1,376.50 */
 export const fPts = (n: number) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -51,7 +51,7 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
   const R = rewardsCheck(card, used, total, pointValue, ranges);
   useEffect(() => { noIn.current?.focus(); if (navigator.onLine) rpc<LoyaltyRange[]>('loyalty_ranges').then(setRanges, () => undefined); }, []);
   useEffect(() => {
-    onChange({ err: R.err, ptsCdf: R.ptsCdf, out: card && !R.err ? { no: card.no, points_used: R.pu, point_value: pointValue, pts_cdf: R.ptsCdf, earned: R.earned, balance: Math.round((Number(card.points) - R.pu + R.earned) * 100) / 100 } : null });
+    onChange({ err: R.err, ptsCdf: R.ptsCdf, out: card && !R.err ? { no: card.no, name: card.name || '', points_used: R.pu, point_value: pointValue, pts_cdf: R.ptsCdf, earned: R.earned, balance: Math.round((Number(card.points) - R.pu + R.earned) * 100) / 100 } : null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card, used, total, pointValue, R.err, R.ptsCdf, R.earned]);
   const find = () => look.run(async () => {
