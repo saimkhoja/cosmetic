@@ -14,6 +14,7 @@ import Accounts from './pages/Accounts';
 import Requests from './pages/Requests';
 import Vendeurs from './pages/Vendeurs';
 import Exchange from './pages/Exchange';
+import { LoyaltyPage } from './components/Loyalty';
 import { Empty } from './components/ui';
 import { startSync } from './offline/sync';
 import { useSettings } from './data/queries';
@@ -32,14 +33,14 @@ export default function App() {
   if (locked) return <Lock />;
   if (profile.must_change_password) return <ChangePassword />;
   // the tabs of this role: without a central store the store-to-shop ones are left out, address and all
-  // while the settings load, the Vendeurs address is kept, so opening or reloading /vendeurs does not jump to the first tab
-  const nav = navFor(profile.role, settings.data ? settings.data.features : { vendeurs: true, money_exchange: true });
+  // while the settings load, the Vendeurs, Exchange and Loyalty addresses are kept, so reloading one does not jump to the first tab
+  const nav = navFor(profile.role, settings.data ? settings.data.features : { vendeurs: true, money_exchange: true, loyalty: true });
   const allowed = new Set(nav.map((n) => n[0]));
   const page: Record<string, JSX.Element> = {
     '/': profile.role === 'admin' ? <AdminHome /> : <ShopHome />, '/inventory': <Inventory />, '/deliveries': <Deliveries />, '/shop-stock': <ShopStockAll />,
     '/upkeep': <Upkeep />, '/reports': <Reports />, '/users': <Users />, '/settings': <SettingsPage />, '/activity': <Activity />,
     '/till': <Till />, '/invoices': <Invoices />, '/stock': <ShopStock />, '/received': <Received />,
-    '/goods-in': <GoodsIn />, '/returns': <Returns />, '/books': <Books />, '/accounts': <Accounts />, '/requests': <Requests />, '/vendeurs': <Vendeurs />, '/exchange': <Exchange />,
+    '/goods-in': <GoodsIn />, '/returns': <Returns />, '/books': <Books />, '/accounts': <Accounts />, '/requests': <Requests />, '/vendeurs': <Vendeurs />, '/exchange': <Exchange />, '/loyalty': <LoyaltyPage />,
   };
   return (
     <Layout>

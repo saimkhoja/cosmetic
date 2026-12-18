@@ -262,7 +262,7 @@ const SWITCHES: Record<string, string> = {
   till_passcode: 'Till passcode for till operators, the one you give each of them under Users (the shield on their row). They can type it or scan it from a barcode; each use is in the activity log',
   till_stock: 'Till operators see the stock: how many of each item the shop has, on the items at the till and in Price check. Off: they see only the item names and prices, nothing about stock. Shop Admins always see it',
   till_tickets: 'Till operators print price tickets for the shelves, with the Tickets button at the till. Off: only Shop Admins print them',
-  loyalty: 'Loyalty cards: in the payment window at the till, Rewards (or the F5 key) finds a customer\'s card by its number (1 to 15 digits) or makes a new one. Cash sales with a card earn points, and points on the card pay part of a sale',
+  loyalty: 'Loyalty cards: in the payment window at the till, Rewards (or the F5 key) finds a customer\'s card by its number (1 to 15 letters or digits, e.g. SM00160) or makes a new one. Cash sales with a card earn points, and points on the card pay part of a sale',
   one_copy: 'Print one copy of each invoice: the customer copy only, at every till. Off: two copies, one for the customer and one for the shop',
   vendeurs: 'Vendeurs (goods on credit): the shop admin keeps vendeurs with a credit period and a credit limit, gives them goods on credit at the till, takes their payments, gives promo items from the stock (not invoiced) and keeps or settles the monthly promo report',
   cash_promo: 'Promo items on cash sales: the shop admin gives items free with a cash sale (not on the invoice, taken from the stock). They add up in the monthly promo report, split between cash and credit sales',

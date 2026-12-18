@@ -38,3 +38,12 @@ describe('vendeurs', () => {
     expect(paths('whop', { vendeurs: true })).not.toContain('/vendeurs');
   });
 });
+
+describe('loyalty', () => {
+  it('the Shop Admin sees the Loyalty tab when loyalty cards are turned on', () => {
+    expect(paths('shopadmin', {})).not.toContain('/loyalty');
+    expect(paths('shopadmin', { loyalty: true })).toContain('/loyalty');
+    expect(paths('till', { loyalty: true })).not.toContain('/loyalty');
+    expect(paths('whop', { loyalty: true })).not.toContain('/loyalty');
+  });
+});

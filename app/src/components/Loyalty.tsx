@@ -1,9 +1,12 @@
-// Loyalty cards: Rewards in the till's payment window, and the Admin's list of cards.
+// Loyalty cards: Rewards in the till's payment window, and the list of cards (the Admin in Settings, the Shop Admin in
+// the Loyalty tab), with new cards and cards imported from Excel.
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { rpc } from '../lib/supabase';
 import { dt, fCDF } from '../lib/format';
-import { Empty, Modal, Note, useAction } from './ui';
+import { readCSV, readXlsx, saveBlob } from '../lib/xlsx';
+import { cardImpParse, cardNoOf, cardNoOk, cardTemplateXlsx, LCOLS, type CardRow } from '../lib/loyaltyimport';
+import { Empty, Head, Modal, Note, useAction, useToast } from './ui';
 
 export interface LoyaltyCard { id: string; no: string; name: string; phone: string; points: number; opening_points?: number; created_at?: string; created_by_name?: string | null; last_used_at?: string | null; shop_name?: string | null }
 /** What Rewards adds to a sale: the card, the points used and their value off the total, and the points it earns. */
@@ -11,8 +14,10 @@ export interface RewardsOut { no: string; points_used: number; point_value: numb
 
 /** points as shown: 1,376.50 */
 export const fPts = (n: number) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-/** a card number: 1 to 15 digits */
-export const cardNoOk = (t: string) => /^\d{1,15}$/.test(t.trim());
+export { cardNoOk };
+/** a card number as it is typed or scanned: letters in capitals, nothing but letters and digits */
+const cardIn = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '');
+const NO_ERR = 'A loyalty card number is 1 to 15 letters or digits';
 /** points as typed: 0 or more with at most 2 decimals, else null */
 export const ptsOf = (t: string) => { const s = t.trim().replace(',', '.'); if (!s) return 0; if (!/^\d{1,12}(\.\d{1,2})?$/.test(s)) return null; return Number(s); };
 /** A range of invoice amounts (CDF, both ends included) and the reward percentage of an invoice in it. The Admin sets them. */
@@ -50,8 +55,8 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card, used, total, pointValue, R.err, R.ptsCdf, R.earned]);
   const find = () => look.run(async () => {
-    setMsg(''); const n = no.trim();
-    if (!cardNoOk(n)) throw new Error('A loyalty card number is 1 to 15 digits');
+    setMsg(''); const n = cardNoOf(no);
+    if (!cardNoOk(n)) throw new Error(NO_ERR);
     if (!navigator.onLine) throw new Error('No internet: the card cannot be looked up now');
     const c = await rpc<LoyaltyCard | null>('loyalty_card', { p_no: n });
     setCard(c); setUsed('0');
@@ -59,9 +64,9 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
   });
   const create = () => mk.run(async () => {
     if (!adding) return;
-    if (!cardNoOk(adding.no)) throw new Error('A loyalty card number is 1 to 15 digits');
+    if (!cardNoOk(adding.no)) throw new Error(NO_ERR);
     if (!navigator.onLine) throw new Error('No internet: a new card cannot be made now');
-    const c = await rpc<LoyaltyCard>('loyalty_new', { p: { no: adding.no.trim(), name: adding.name, phone: adding.phone } });
+    const c = await rpc<LoyaltyCard>('loyalty_new', { p: { no: cardNoOf(adding.no), name: adding.name, phone: adding.phone } });
     setCard(c); setNo(c.no); setUsed('0'); setAdding(null); setMsg(`Card ${c.no} made. This sale earns its first points.`);
   });
   return (
@@ -69,8 +74,8 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
       <div className="rw-row">
         <div className="rw-no">
           <label htmlFor="rwno">Loyalty card number</label>
-          <div className="rw-find"><input id="rwno" ref={noIn} className="input" inputMode="numeric" autoComplete="off" maxLength={15} placeholder="Type or scan, then Enter" value={no}
-            onChange={(e) => { setNo(e.target.value.replace(/\D/g, '')); if (card) { setCard(null); setUsed('0'); } setMsg(''); }}
+          <div className="rw-find"><input id="rwno" ref={noIn} className="input" autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={15} placeholder="Type or scan, then Enter" value={no}
+            onChange={(e) => { setNo(cardIn(e.target.value)); if (card) { setCard(null); setUsed('0'); } setMsg(''); }}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void find(); } }} />
             <button type="button" id="rwnew" className="btn" onClick={() => setAdding({ no: card ? '' : no, name: '', phone: '' })}><Icon n="plus" /> New</button></div>
           {card ? <div className="rw-card" id="rwcard"><b>Bal. {fPts(card.points)}</b><span>{card.name || 'No name'}{card.phone ? ` (${card.phone})` : ''}</span></div> : null}
@@ -86,7 +91,7 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
       {adding ? <div className="rw-newcard" id="rwnewcard">
         <b>New loyalty card</b>
         <div className="frow">
-          <div className="field"><label htmlFor="rwnno">Card number</label><input id="rwnno" className="input" inputMode="numeric" maxLength={15} autoComplete="off" value={adding.no} autoFocus onChange={(e) => setAdding({ ...adding, no: e.target.value.replace(/\D/g, '') })} placeholder="1 to 15 digits" /></div>
+          <div className="field"><label htmlFor="rwnno">Card number</label><input id="rwnno" className="input" maxLength={15} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={adding.no} autoFocus onChange={(e) => setAdding({ ...adding, no: cardIn(e.target.value) })} placeholder="1 to 15 letters or digits" /></div>
           <div className="field"><label htmlFor="rwnname">Customer name (optional)</label><input id="rwnname" className="input" maxLength={60} value={adding.name} onChange={(e) => setAdding({ ...adding, name: e.target.value })} /></div>
           <div className="field"><label htmlFor="rwnphone">Contact number (optional)</label><input id="rwnphone" className="input" inputMode="tel" maxLength={20} value={adding.phone} onChange={(e) => setAdding({ ...adding, phone: e.target.value })} placeholder="+243 …" /></div>
         </div>
@@ -97,20 +102,20 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
   );
 }
 
-/** The Admin's new card: its number, the customer, and the points the customer already has (opening balance). */
+/** A new card by the Admin or a Shop Admin: its number, the customer, and the points the customer already has (opening balance). */
 function NewCardForm({ onDone, onCancel }: { onDone: (c: LoyaltyCard) => void; onCancel: () => void }) {
   const [f, setF] = useState({ no: '', name: '', phone: '', opening: '' }), a = useAction();
   const save = () => a.run(async () => {
-    if (!cardNoOk(f.no)) throw new Error('A loyalty card number is 1 to 15 digits');
+    if (!cardNoOk(f.no)) throw new Error(NO_ERR);
     const op = ptsOf(f.opening);
     if (op === null) throw new Error('Enter the opening points, 0 or more, with at most 2 decimals (e.g. 376 or 376.50)');
-    onDone(await rpc<LoyaltyCard>('loyalty_new', { p: { no: f.no.trim(), name: f.name, phone: f.phone, opening_points: op } }));
+    onDone(await rpc<LoyaltyCard>('loyalty_new', { p: { no: cardNoOf(f.no), name: f.name, phone: f.phone, opening_points: op } }));
   });
   return (
     <div className="rw-newcard" id="lcnew" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
       <b>New loyalty card</b>
       <div className="frow">
-        <div className="field"><label htmlFor="lcnno">Card number</label><input id="lcnno" className="input" inputMode="numeric" maxLength={15} autoComplete="off" autoFocus placeholder="1 to 15 digits" value={f.no} onChange={(e) => setF({ ...f, no: e.target.value.replace(/\D/g, '') })} /></div>
+        <div className="field"><label htmlFor="lcnno">Card number</label><input id="lcnno" className="input" maxLength={15} autoComplete="off" autoCapitalize="characters" spellCheck={false} autoFocus placeholder="1 to 15 letters or digits, e.g. SM00160" value={f.no} onChange={(e) => setF({ ...f, no: cardIn(e.target.value) })} /></div>
         <div className="field"><label htmlFor="lcnop">Opening balance (points)</label><input id="lcnop" className="input" inputMode="decimal" autoComplete="off" placeholder="0" value={f.opening} onChange={(e) => setF({ ...f, opening: e.target.value.replace(/[^\d.,]/g, '') })} />
           <span className="hint">Points the customer already has. Sales at the till add to them and use them.</span></div>
       </div>
@@ -124,23 +129,124 @@ function NewCardForm({ onDone, onCancel }: { onDone: (c: LoyaltyCard) => void; o
   );
 }
 
-/** The Admin's list of loyalty cards: number, customer, opening and current points, where and when it was made. New card adds one. */
-export function LoyaltyCardsModal({ onClose }: { onClose: () => void }) {
-  const [q, setQ] = useState(''), [d, setD] = useState<{ cards: LoyaltyCard[]; count: number; points: number } | null>(null), a = useAction();
-  const [adding, setAdding] = useState(false), [made, setMade] = useState(''), [n, setN] = useState(0);
+type CardList = { cards: LoyaltyCard[]; count: number; found?: number; points: number };
+
+/** The loyalty cards: number, customer, opening and current points, where and when each was made. New card adds one;
+ *  Import from Excel makes and updates many. The Admin (Settings, Loyalty cards) and the Shop Admin (Loyalty tab). */
+export function LoyaltyCards() {
+  const [q, setQ] = useState(''), [d, setD] = useState<CardList | null>(null), a = useAction();
+  const [adding, setAdding] = useState(false), [importing, setImporting] = useState(false), [made, setMade] = useState(''), [n, setN] = useState(0);
   useEffect(() => { const t = setTimeout(() => void a.run(async () => setD(await rpc('loyalty_cards', { p_find: q }))), 250); return () => clearTimeout(t); }, [q, n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const found = d ? d.found ?? (q ? d.cards.length : d.count) : 0;
   return (
-    <Modal title="Loyalty cards" icon="gift" wide onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}>
+    <>
       {adding ? <NewCardForm onCancel={() => setAdding(false)} onDone={(c) => { setAdding(false); setMade(`Card ${c.no} made${c.name ? ' for ' + c.name : ''}, with ${fPts(c.points)} points.`); setQ(''); setN((x) => x + 1); }} />
-        : <button type="button" id="lcnewbtn" className="btn primary" style={{ marginBottom: 12 }} onClick={() => { setMade(''); setAdding(true); }}><Icon n="plus" /> New card</button>}
+        : <div className="lr-bar">
+          <button type="button" id="lcnewbtn" className="btn primary" onClick={() => { setMade(''); setAdding(true); }}><Icon n="plus" /> New card</button>
+          <button type="button" id="lcimpbtn" className="btn" onClick={() => { setMade(''); setImporting(true); }}><Icon n="download" /> Import from Excel</button>
+        </div>}
       {made ? <Note i="check">{made}</Note> : null}
       <div className="field"><label htmlFor="lcq">Search</label><input id="lcq" className="input" placeholder="Card number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} autoFocus={!adding} /></div>
-      {d ? <Note i="gift">{d.count} {d.count === 1 ? 'card' : 'cards'}, {fPts(d.points)} points on them in all.</Note> : null}
+      {d ? <Note i="gift">{d.count} {d.count === 1 ? 'card' : 'cards'}, {fPts(d.points)} points on them in all.{found > d.cards.length ? ` Showing the newest ${d.cards.length} of ${found}${q ? ' found' : ''}: search by card number, name or phone to find the others.` : ''}</Note> : null}
       <div className="lerr">{a.err}</div>
       {d?.cards.length ? <div className="tw"><table className="t" id="lclist"><thead><tr><th>Card</th><th>Customer</th><th className="r">Opening</th><th className="r">Points now</th><th>Made</th><th>Last used</th></tr></thead><tbody>
         {d.cards.map((c) => <tr key={c.id}><td><b>{c.no}</b></td><td>{c.name || '-'}{c.phone ? <div className="code">{c.phone}</div> : null}</td><td className="r nw">{Number(c.opening_points) ? fPts(Number(c.opening_points)) : '-'}</td><td className="r nw"><b>{fPts(c.points)}</b></td>
           <td className="nw">{c.created_at ? dt(c.created_at) : ''}<div className="code">{[c.shop_name ?? 'Admin', c.created_by_name].filter(Boolean).join(', ')}</div></td><td className="nw">{c.last_used_at ? dt(c.last_used_at) : '-'}</td></tr>)}
-      </tbody></table></div> : d ? <Empty i="gift" t={q ? 'No card matches' : 'No loyalty cards yet. Make one with New card, or at the till in Rewards.'} /> : null}
+      </tbody></table></div> : d ? <Empty i="gift" t={q ? 'No card matches' : 'No loyalty cards yet. Make one with New card, import them from Excel, or make one at the till in Rewards.'} /> : null}
+      {importing ? <LoyaltyImportModal onClose={() => setImporting(false)} onDone={(m) => { setImporting(false); setMade(m); setQ(''); setN((x) => x + 1); }} /> : null}
+    </>
+  );
+}
+
+/** The Admin's loyalty cards, from Settings. */
+export function LoyaltyCardsModal({ onClose }: { onClose: () => void }) {
+  return <Modal title="Loyalty cards" icon="gift" wide onClose={onClose} foot={<button className="btn" onClick={onClose}>Close</button>}><LoyaltyCards /></Modal>;
+}
+
+/** The Shop Admin's Loyalty tab. */
+export function LoyaltyPage() {
+  return (
+    <>
+      <Head t="Loyalty cards" s="Every card of the business: find a customer's card, make a new one with the points the customer already has, or import cards from Excel." />
+      <div className="card"><LoyaltyCards /></div>
+    </>
+  );
+}
+
+/** A row of the file, as the server checked it: what importing it does. */
+type Checked = CardRow & { st: 'new' | 'update' | 'same' | 'bad'; msg: string; card?: { name: string; phone: string; opening_points: number; points: number } | null; after?: number | null };
+type ImpRes = { rows: { row: number; status: Checked['st']; msg: string; card: Checked['card']; points_after: number | null }[]; new: number; updated: number; same: number; bad: number; points: number };
+/** the server takes at most 5000 rows at a time; each part is saved whole */
+const PART = 5000;
+const sent = (r: CardRow) => ({ row: r.n, no: r.no, name: r.name, phone: r.phone, opening_points: r.points });
+const SHOW = { all: 'All rows', new: 'New cards', update: 'Cards to update', same: 'No change', bad: 'With problems', warn: 'Phone left out' } as const;
+
+/** Loyalty cards from an Excel file (or CSV): the file is read and checked by the server (nothing changes), each row
+ *  shows what it does, then Import makes the new cards and updates the others. Rows with problems are left out. */
+function LoyaltyImportModal({ onClose, onDone }: { onClose: () => void; onDone: (msg: string) => void }) {
+  const a = useAction(), toast = useToast();
+  const [rows, setRows] = useState<Checked[]>([]), [file, setFile] = useState(''), [reading, setReading] = useState(false), [show, setShow] = useState<keyof typeof SHOW>('all');
+  const go = rows.filter((r) => r.st === 'new' || r.st === 'update');
+  const count = (k: keyof typeof SHOW) => (k === 'all' ? rows.length : k === 'warn' ? rows.filter((r) => r.warn && r.st !== 'bad').length : rows.filter((r) => r.st === k).length);
+  const list = rows.filter((r) => show === 'all' || (show === 'warn' ? r.warn && r.st !== 'bad' : r.st === show));
+  const pick = async (f?: File) => {
+    if (!f) return; setFile(f.name); a.setErr(''); setRows([]); setShow('all'); setReading(true);
+    try {
+      const ext = f.name.toLowerCase().split('.').pop();
+      if (ext === 'numbers') throw new Error('This is an Apple Numbers file. In Numbers choose File, Export To, Excel, save it, then choose that .xlsx file here.');
+      if (ext === 'xls') throw new Error('Old .xls files are not supported. In Excel choose File, Save As, Excel Workbook (.xlsx).');
+      const sheet = ext === 'xlsx' ? await readXlsx(await f.arrayBuffer()) : ext === 'csv' || ext === 'txt' ? readCSV(await f.text()) : null;
+      if (!sheet) throw new Error('Choose an .xlsx or .csv file');
+      const all = cardImpParse(sheet);
+      if (!all.length) throw new Error('No cards in this file: one row per card, under the column names');
+      if (!navigator.onLine) throw new Error('No internet: the cards cannot be checked now');
+      const ok = all.filter((r) => !r.err), res: ImpRes['rows'] = [];
+      for (let i = 0; i < ok.length; i += PART) res.push(...(await rpc<ImpRes>('loyalty_import', { p_rows: ok.slice(i, i + PART).map(sent), p_save: false })).rows);
+      const by = new Map(res.map((x) => [Number(x.row), x]));
+      setRows(all.map((r): Checked => { const x = by.get(r.n); return r.err || !x ? { ...r, st: 'bad', msg: r.err || 'Not checked' } : { ...r, st: x.status, msg: x.msg, card: x.card, after: x.points_after }; }));
+    } catch (e) { a.setErr((e as Error).message); } finally { setReading(false); }
+  };
+  const save = () => a.run(async () => {
+    if (!navigator.onLine) throw new Error('No internet: the cards cannot be imported now');
+    let nw = 0, up = 0;
+    for (let i = 0; i < go.length; i += PART) { const x = await rpc<ImpRes>('loyalty_import', { p_rows: go.slice(i, i + PART).map(sent), p_save: true, p_file: file }); nw += x.new; up += x.updated; }
+    const m = `Imported from ${file}: ${nw} new ${nw === 1 ? 'card' : 'cards'}, ${up} updated.`;
+    toast(m); onDone(m);
+  });
+  const was = (now: string, before: string | undefined) => (before !== undefined && now && now !== before ? <div className="code">was {before || '(empty)'}</div> : null);
+  const pts = (r: Checked) => r.st === 'new' ? fPts(r.points ?? 0) : !r.card ? (r.points === null ? '-' : fPts(r.points))
+    : r.points === null || Number(r.points) === Number(r.card.opening_points) ? <>{fPts(r.card.opening_points)}{r.points === null ? <div className="code">kept</div> : null}</>
+    : <>{fPts(r.points)}<div className="code">was {fPts(r.card.opening_points)}</div></>;
+  const now = (r: Checked) => r.after === null || r.after === undefined ? '-' : !r.card || Number(r.after) === Number(r.card.points) ? fPts(r.after) : <>{fPts(r.after)}<div className="code">was {fPts(r.card.points)}</div></>;
+  return (
+    <Modal title="Import loyalty cards from Excel" icon="download" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button>
+      <button className="btn primary" id="lcimpgo" disabled={!go.length || a.busy || reading} onClick={() => void save()}><Icon n="check" /> Import {go.length} {go.length === 1 ? 'card' : 'cards'}</button></>}>
+      <Note i="doc">One row per card: <b>Card No.</b> (1 to 15 letters or digits, e.g. SM00160 or 82561), <b>Customer Name</b>, <b>Mobile No</b> and <b>Reward Points</b>, the points the customer already has (the card's opening points).
+        A new card number makes a card. <b>A card already in QuickSales is updated</b>: it takes the name and phone of its row, and its opening points; its balance moves by the difference, so the points earned and used at the till stay. A cell left empty keeps what the card has.</Note>
+      <div className="tw" style={{ marginBottom: 12 }}><table className="t nw" style={{ fontSize: 13 }}><thead><tr>{LCOLS.map((c) => <th key={c}>{c}</th>)}</tr></thead><tbody><tr><td>SM00160</td><td>Sadam</td><td>904045284</td><td>27</td></tr></tbody></table></div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+        <button type="button" className="btn ghost" onClick={() => saveBlob(cardTemplateXlsx(), 'QS-loyalty-cards-template.xlsx')}><Icon n="download" /> Download Excel template</button>
+        <label className="btn primary" style={{ cursor: 'pointer' }}><Icon n="plus" /> Choose Excel file<input id="lcimpfile" type="file" accept=".xlsx,.csv,.txt,.numbers" style={{ display: 'none' }} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }} /></label>
+        <span className="hint">{file || '.xlsx or .csv. Made in Apple Numbers? File, Export To, Excel first.'}</span>
+      </div>
+      {reading ? <Empty i="refresh" t={`Reading and checking ${file}`} /> : null}
+      {rows.length ? <>
+        <div className="toolbar" id="lcimpsum"><span className="chip ok"><Icon n="check" /> {count('new')} new</span>{count('update') ? <span className="chip"><Icon n="refresh" /> {count('update')} to update</span> : null}
+          {count('same') ? <span className="chip">{count('same')} no change</span> : null}{count('bad') ? <span className="chip bad"><Icon n="alert" /> {count('bad')} with problems</span> : null}
+          {count('warn') ? <span className="chip warn">{count('warn')} phone left out</span> : null}
+          <select className="input" id="lcimpshow" style={{ width: 'auto', marginLeft: 'auto' }} value={show} onChange={(e) => setShow(e.target.value as keyof typeof SHOW)}>
+            {(Object.keys(SHOW) as (keyof typeof SHOW)[]).filter((k) => k === 'all' || count(k)).map((k) => <option key={k} value={k}>{SHOW[k]} ({count(k)})</option>)}</select></div>
+        <div className="tw" style={{ maxHeight: '46vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}><table className="t" id="lcimplist" style={{ fontSize: 13.5 }}><thead><tr><th>Row</th><th>Card</th><th>Customer</th><th className="r">Opening points</th><th className="r">Points now</th><th>What happens</th></tr></thead><tbody>
+          {list.slice(0, 500).map((r) => <tr key={r.n}><td className="code">{r.n}</td><td className="nw"><b>{r.no || '-'}</b></td>
+            <td>{r.name || (r.card?.name ? <span className="code">{r.card.name} (kept)</span> : '-')}{was(r.name, r.card?.name)}{r.phone || r.card?.phone ? <div className="code">{r.phone || `${r.card?.phone} (kept)`}</div> : null}{was(r.phone, r.card?.phone)}</td>
+            <td className="r nw">{r.st === 'bad' ? (r.points === null ? '-' : fPts(r.points)) : pts(r)}</td><td className="r nw">{r.st === 'bad' ? '' : now(r)}</td>
+            <td>{r.st === 'new' ? <span className="chip ok">New card</span> : r.st === 'update' ? <span className="chip">Update</span> : r.st === 'same' ? <span className="chip">No change</span> : <span className="chip bad" style={{ whiteSpace: 'normal' }}>{r.msg}</span>}
+              {r.warn && r.st !== 'bad' ? <div><span className="chip warn" style={{ whiteSpace: 'normal' }}>{r.warn}</span></div> : null}</td></tr>)}
+        </tbody></table></div>
+        {list.length > 500 ? <div className="hint" style={{ marginTop: 6 }}>Showing the first 500 of {list.length} rows. All {go.length} new and updated cards are imported.</div> : null}
+        {count('bad') ? <Note i="alert" warn style={{ marginTop: 12 }}>Rows with problems are left out; the others are imported. Fix those rows in the file and import it again: cards already in QuickSales are updated, never made twice.</Note> : null}
+      </> : null}
+      <div id="lcimperr" className="lerr">{a.err}</div>
     </Modal>
   );
 }
