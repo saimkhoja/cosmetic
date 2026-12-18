@@ -2936,6 +2936,8 @@ reset role;
 select t.ok((select not (features->>'till_stock')::boolean and (features->>'till_tickets')::boolean from settings), 'and can turn the stock off and price tickets on');
 
 -- ---------- loyalty cards: off until the Admin turns them on; points earned on cash sales, used as a discount ----------
+-- the Gombe till operator, disabled above, works again
+update profiles set active = true where username = 'till.gombe';
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
 select t.fails($$select public.loyalty_new('{"no":"12345"}')$$, 'not turned on', 'loyalty cards are off until the Admin turns them on');
@@ -2972,8 +2974,8 @@ select t.ok(t.logged('Loyalty range added: 10,000 CDF to 49,999 CDF, reward 5.00
   and t.logged('Loyalty range deleted: 1,000,000,000 CDF to 1,000,000,009 CDF, reward 2.00%'), 'ranges added, changed and deleted are in the activity log');
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
-select t.fails($$select public.loyalty_new('{"no":"1234567890123456"}')$$, '1 to 15 digits', 'a card number has at most 15 digits');
-select t.fails($$select public.loyalty_new('{"no":"12a"}')$$, '1 to 15 digits', 'a card number is digits only');
+select t.fails($$select public.loyalty_new('{"no":"1234567890123456"}')$$, '1 to 15 letters or digits', 'a card number has at most 15 characters');
+select t.fails($$select public.loyalty_new('{"no":"12-A"}')$$, '1 to 15 letters or digits', 'a card number is letters and digits only');
 select t.fails($$select public.loyalty_new('{"no":"7","phone":"call me"}')$$, 'phone', 'a phone number is checked');
 select t.ok((public.loyalty_new('{"no":"7"}')->>'no') = '7', 'a card can be 1 digit, with no name or phone');
 select t.put('lcard', public.loyalty_new('{"no":"123456789012345","name":"Mama Rose","phone":"+243 812 345 678"}')::text);
@@ -3037,15 +3039,15 @@ set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
 select t.ok((public.loyalty_cards('Mama')->'cards'->0->>'no') = '123456789012345' and (public.loyalty_cards()->>'count')::int = 2, 'the Admin lists and searches the cards');
 select t.fails($$select public.save_settings(jsonb_build_object('rate', (select rate from settings), 'vat', (select vat from settings), 'point_value', 0))$$, 'value of 1 point', 'a point is worth more than 0');
-select t.as('00000000-0000-0000-0000-00000000000c');
-select t.fails($$select public.loyalty_cards()$$, 'permission', 'only the Admin lists the cards');
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.fails($$select public.loyalty_cards()$$, 'permission', 'a till operator does not list the cards');
 reset role;
 select t.ok(t.logged('Loyalty card 123456789012345 created for Mama Rose'), 'a new card is in the activity log');
 
 -- ---------- the Admin makes a card with an opening balance of points; the till adds and uses points from there ----------
 set role authenticated;
-select t.as('00000000-0000-0000-0000-00000000000c');
-select t.fails($$select public.loyalty_new('{"no":"4242","opening_points":100}')$$, 'Only the Admin', 'a card made at the till starts at 0 points');
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.fails($$select public.loyalty_new('{"no":"4242","opening_points":100}')$$, 'Only the Admin or a Shop Admin', 'a card made by a till operator starts at 0 points');
 select t.as('00000000-0000-0000-0000-00000000000a');
 select t.fails($$select public.loyalty_new('{"no":"4242","opening_points":-5}')$$, 'opening points', 'opening points are not negative');
 select t.fails($$select public.loyalty_new('{"no":"4242","opening_points":"1.234"}')$$, 'opening points', 'opening points have at most 2 decimals');
@@ -3059,5 +3061,68 @@ reset role;
 select t.ok((select points from loyalty_cards where no = '4242') = 376 - 6 + (select points_earned from invoices where id = t.get('lo1')::uuid), 'a sale uses and adds points from the opening balance');
 select t.ok(exists (select 1 from loyalty_moves m join loyalty_cards c on c.id = m.card_id where c.no = '4242' and m.what = 'Opening balance' and m.points = 376)
   and t.logged('Loyalty card 4242 created for Papa Jean, opening balance 376.00 points'), 'the opening balance is recorded and in the activity log');
+
+-- ---------- card numbers with letters; the Shop Admin's cards; cards imported from Excel ----------
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.ok((public.loyalty_new('{"no":" sm00160 ","name":"Sadam","phone":"904045284","opening_points":27}')->>'no') = 'SM00160', 'a card number has letters and digits, kept in capitals; a Shop Admin gives opening points');
+select t.ok((public.loyalty_card('Sm00160')->>'points')::numeric = 27, 'a card is found by its number in any case');
+select t.fails($$select public.loyalty_new('{"no":"SM00160"}')$$, 'already exists', 'sm00160 and SM00160 are the same card');
+select t.ok((public.loyalty_cards('sm001')->'cards'->0->>'no') = 'SM00160' and (public.loyalty_cards('sm001')->>'found')::int = 1
+  and (public.loyalty_cards()->>'found')::int = (public.loyalty_cards()->>'count')::int, 'a Shop Admin lists the cards and searches them by a number in any case');
+select public.loyalty_new('{"no":"NEG1","opening_points":100}');
+select t.put('lo2', gen_random_uuid()::text);
+select public.submit_invoice(jsonb_build_object('id', t.get('lo2'), 'no', t.nextno(t.get('dev2')), 'device_id', t.get('dev2'), 'rate', t.get('lrate')::numeric, 'vat_rate', 16, 'customer', 'Sadam',
+  'loyalty_no', 'SM00160', 'points_used', 0, 'point_value', 10, 'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', 1, 'price', t.get('lsale')::bigint))));
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.fails($$select public.loyalty_import('[{"no":"1"}]')$$, 'permission', 'a till operator does not import cards');
+reset role;
+select t.ok((select loyalty_no from invoices where id = t.get('lo2')::uuid) = 'SM00160', 'a sale takes a card number with letters');
+select t.put('lsm', (select points::text from loyalty_cards where no = 'SM00160'));
+-- NEG1 has used 70 of its 100 opening points
+update loyalty_cards set points = 30 where no = 'NEG1';
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('limp', public.loyalty_import($$[
+  {"row":2,"no":"SM00160","name":"Sadam K","phone":"","opening_points":30},
+  {"row":3,"no":"smg00142","name":"Mme  Eugenie","phone":"829902459","opening_points":46},
+  {"row":4,"no":"82561","name":"nzunzi","phone":"","opening_points":null},
+  {"row":5,"no":"76","name":"chico","opening_points":43},
+  {"row":6,"no":"76","name":"fabrice","opening_points":59},
+  {"row":7,"no":"AB-1","name":"x"},
+  {"row":8,"no":"NEG1","opening_points":50},
+  {"row":9,"no":"7","phone":"call me"},
+  {"row":10,"no":"123456789012345","name":"Mama Rose"},
+  {"row":11,"no":"999","opening_points":"1.234"},
+  {"row":12,"no":"998","opening_points":-1}]$$::jsonb)::text);
+select t.ok(t.get('limp')::jsonb @> '{"new":2,"updated":1,"same":1,"bad":7}'
+  and t.get('limp')::jsonb->'rows'->0 @> '{"row":2,"no":"SM00160","status":"update","card":{"name":"Sadam","phone":"904045284","opening_points":27}}'
+  and t.get('limp')::jsonb->'rows'->1 @> '{"no":"SMG00142","status":"new","points_after":46,"card":null}'
+  and t.get('limp')::jsonb->'rows'->2 @> '{"no":"82561","status":"new","points_after":0}'
+  and t.get('limp')::jsonb->'rows'->8 @> '{"no":"123456789012345","status":"same"}', 'the check says what each row would do: new, update or same');
+select t.ok(t.get('limp')::jsonb->'rows'->3->>'msg' = 'Card 76 is on more than one row (rows 5, 6): keep one' and t.get('limp')::jsonb->'rows'->4->>'status' = 'bad'
+  and t.get('limp')::jsonb->'rows'->5->>'msg' like 'Card number AB-1%' and t.get('limp')::jsonb->'rows'->6->>'msg' like '%would leave card NEG1 at -20.00 points%'
+  and t.get('limp')::jsonb->'rows'->7->>'msg' like 'Check the phone number call me%' and t.get('limp')::jsonb->'rows'->9->>'msg' like '%at most 2 decimals'
+  and t.get('limp')::jsonb->'rows'->10->>'msg' like '%0 or more', 'the check finds a number on two rows, a bad number, phone or points, and a balance that would go below 0');
+select t.ok(public.loyalty_card('SMG00142') is null and (public.loyalty_card('SM00160')->>'opening_points')::numeric = 27, 'the check changes nothing');
+select t.fails($$select public.loyalty_import('[{"row":2,"no":"SMG00142","opening_points":46},{"row":3,"no":"NEG1","opening_points":50}]', true)$$,
+  'Nothing was imported: 1 row with a problem, first row 3: Opening points 100.00 to 50.00', 'the import with a bad row is refused');
+select t.ok(public.loyalty_card('SMG00142') is null, 'a refused import makes no card');
+select t.fails($$select public.loyalty_import((select jsonb_agg(jsonb_build_object('no', g::text)) from generate_series(1, 5001) g))$$, 'At most 5000', 'at most 5000 cards at a time');
+select t.put('limp2', public.loyalty_import($$[
+  {"row":2,"no":"SM00160","name":"Sadam K","phone":"","opening_points":30},
+  {"row":3,"no":"smg00142","name":"Mme  Eugenie","phone":"829902459","opening_points":46},
+  {"row":4,"no":"82561","name":"nzunzi","phone":"","opening_points":null},
+  {"row":8,"no":"NEG1","opening_points":80},
+  {"row":10,"no":"123456789012345","name":"Mama Rose"}]$$::jsonb, true, 'Customer_Reward_Points.xlsx')::text);
+select t.ok(t.get('limp2')::jsonb @> '{"new":2,"updated":2,"same":1,"bad":0,"points":29}', 'the import makes and updates the cards');
+reset role;
+select t.ok((select name = 'Sadam K' and phone = '904045284' and opening_points = 30 and points = t.get('lsm')::numeric + 3 from loyalty_cards where no = 'SM00160'),
+  'an imported card takes the new name and opening points, keeps its phone when the cell is empty, and keeps the points earned at the till');
+select t.ok((select name = 'Mme Eugenie' and phone = '829902459' and points = 46 and opening_points = 46 and shop_id = t.get('gom')::uuid and created_by_name = 'Patrick Kabongo' from loyalty_cards where no = 'SMG00142')
+  and (select points = 0 from loyalty_cards where no = '82561') and (select points = 10 and opening_points = 80 from loyalty_cards where no = 'NEG1'), 'new cards from the file, in capitals, with their opening points');
+select t.ok(exists (select 1 from loyalty_moves m join loyalty_cards c on c.id = m.card_id where c.no = 'SMG00142' and m.what = 'Opening balance (import)' and m.points = 46)
+  and exists (select 1 from loyalty_moves m join loyalty_cards c on c.id = m.card_id where c.no = 'NEG1' and m.what = 'Opening balance changed from 100.00 to 80.00 (import)' and m.points = -20)
+  and t.logged('Loyalty cards imported from Customer_Reward_Points.xlsx: 2 new, 2 updated, 29.00 points added'), 'the points imported are recorded on each card and the import is in the activity log');
 
 \echo ALL TESTS PASSED

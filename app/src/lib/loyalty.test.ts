@@ -11,11 +11,15 @@ const R = [
 const SHOP = [[5000, 9999, 2], [10000, 20000, 2], [20001, 100000, 5], [100001, 200000, 5], [200001, 300000, 7], [300001, 400000, 8.5],
   [400001, 700000, 10], [700001, 999999, 10], [1000000, 2200000, 10]].map(([s, e, p], i) => ({ id: String(i), start_cdf: s, end_cdf: e, reward_pct: p }));
 describe('loyalty points', () => {
-  it('a card number is 1 to 15 digits', () => {
+  it('a card number is 1 to 15 letters or digits, in any mix', () => {
     expect(cardNoOk('7')).toBe(true);
     expect(cardNoOk('123456789012345')).toBe(true);
+    expect(cardNoOk('SM00160')).toBe(true);
+    expect(cardNoOk('smg00142')).toBe(true);
+    expect(cardNoOk('ELI')).toBe(true);
     expect(cardNoOk('1234567890123456')).toBe(false);
-    expect(cardNoOk('12a')).toBe(false);
+    expect(cardNoOk('SM-00160')).toBe(false);
+    expect(cardNoOk('SM 00160')).toBe(false);
     expect(cardNoOk('')).toBe(false);
   });
   it('earns the total x the reward % of its range / the value of a point, rounded to whole points', () => {
