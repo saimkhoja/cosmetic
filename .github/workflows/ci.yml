@@ -15,6 +15,21 @@ jobs:
       - run: npx vitest run
       - run: npx vite build
         env: { VITE_SUPABASE_URL: http://localhost:54321, VITE_SUPABASE_ANON_KEY: ci }
+  assist:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: assist } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: assist/package-lock.json }
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npx vitest run
+      - run: npx vite build
+        env: { VITE_CONTROL_URL: http://localhost:54321, VITE_CONTROL_ANON_KEY: ci }
+      # the help guide is made from README.md, Layout.tsx and Admin.tsx: a change there must regenerate it
+      - run: node scripts/build-guide.mjs --check
+      - run: node --test scripts/live-tags.test.mjs
   database:
     # not ubuntu-latest: its 26.04 image has libgcrypt 1.12.0, whose gpg now and then cannot open a backup with the right
     # passphrase (GnuPG T8094, fixed in libgcrypt 1.12.1). Move back once the image has the fix.

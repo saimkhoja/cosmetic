@@ -94,6 +94,7 @@ supabase/
   tests/              SQL tests for every role and rule (run.sh)
   local/              local Supabase-compatible stack for development and tests
 control/              the control project: which database each client's subdomain uses (README.md)
+assist/               QS Intelligence (Assist): the clients' help chat on their phones, Gujarati or English (README.md)
 ops/                  scripts the GitHub workflows use: client list, database updates (migrate.sh), backups
 deploy/               Dockerfile, Caddyfile, docker-compose.yml, DEPLOY.md
 demo/                 the approved single-file demo

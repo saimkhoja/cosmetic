@@ -16,6 +16,7 @@ The app asks the control project once, keeps the answer on the device, and from 
 | `migrations/` | the `tenants` table, `tenant_config()` and `subdomain_available()` (all the public can call), and the signup functions |
 | `scripts/add_tenant.sql` | add or update a client by hand (new clients normally come through signup) |
 | `supabase/functions/` | the Edge Functions `signup` and `approve` (signups from getquicksales.com) |
+| `supabase/functions/assist`, `assist-live` | QS Intelligence (Assist), the clients' help chat: answers, change requests, "it's live" notifications (`assist/README.md`) |
 | `tests/` | the tests (SQL, Edge Functions); also run in CI |
 
 ## Signups from getquicksales.com

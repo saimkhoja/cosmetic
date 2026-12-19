@@ -1,0 +1,71 @@
+# Tells clients on their phone that the change they asked for in QuickSales Assist is live (assist/README.md).
+#
+# Put the request's tag (e.g. QS-0042, from the control project's assist_requests) in the pull request's title or
+# description. Once it is merged and live, the client who asked gets a notification:
+#   - after Vercel deploys main to production (the site's own changes), or
+#   - after "Update client databases" succeeds, for a pull request that changes supabase/ (the databases' changes).
+# By hand: Actions → "Tell clients their change is live" → Run workflow, with the tags.
+#
+# Secrets: ASSIST_LIVE_SECRET (the same as the control project's), CONTROL_URL (https://<control ref>.supabase.co).
+name: Tell clients their change is live
+on:
+  deployment_status:
+  workflow_run:
+    workflows: ['Update client databases']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: 'Tags, e.g. QS-0042 QS-0043'
+        required: true
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: assist-live
+  cancel-in-progress: false
+jobs:
+  tell:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && startsWith(github.event.deployment.environment, 'Production')) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Find the tags
+        id: tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BY_HAND: ${{ inputs.tags }}
+          DEPLOY_SHA: ${{ github.event.deployment.sha }}
+          MIGRATE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          case "$EVENT" in
+            workflow_dispatch) tags=$(printf '%s' "$BY_HAND" | grep -oiE 'QS-[0-9]{4,}' | tr '\n' ' ') ;;
+            deployment_status) tags=$(node assist/scripts/live-tags.mjs deploy "$DEPLOY_SHA") ;;
+            workflow_run)      tags=$(node assist/scripts/live-tags.mjs migrate "$MIGRATE_SHA") ;;
+          esac
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "Tags: ${tags:-none}"
+      - name: Tell the clients
+        if: steps.tags.outputs.tags != ''
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          ASSIST_LIVE_SECRET: ${{ secrets.ASSIST_LIVE_SECRET }}
+          CONTROL_URL: ${{ secrets.CONTROL_URL }}
+        run: |
+          if [ -z "$ASSIST_LIVE_SECRET" ] || [ -z "$CONTROL_URL" ]; then echo "::warning::ASSIST_LIVE_SECRET or CONTROL_URL is not set: nobody was told"; exit 0; fi
+          body=$(node -e 'console.log(JSON.stringify({ tags: process.env.TAGS.trim().split(/\s+/) }))')
+          out=$(curl -sS --fail-with-body -X POST "${CONTROL_URL%/}/functions/v1/assist-live" \
+            -H "Content-Type: application/json" -H "x-assist-secret: $ASSIST_LIVE_SECRET" -d "$body")
+          echo "$out"
+          node -e '
+            const r = JSON.parse(process.argv[1]);
+            const lines = r.live.map((x) => `- ${x.tag} (${x.subdomain}): live; told on ${x.sent} of ${x.phones} phone(s)`);
+            console.log(["### Changes now live", ...(lines.length ? lines : ["- none new (already told, or unknown tags)"])].join("\n"));
+          ' "$out" >> "$GITHUB_STEP_SUMMARY"
