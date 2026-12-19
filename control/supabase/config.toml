@@ -7,3 +7,11 @@ verify_jwt = false
 
 [functions.approve]
 verify_jwt = false
+
+# QuickSales Assist (assist/README.md). assist checks the caller's login in their OWN client database itself;
+# assist-live is called by GitHub with ASSIST_LIVE_SECRET.
+[functions.assist]
+verify_jwt = false
+
+[functions.assist-live]
+verify_jwt = false

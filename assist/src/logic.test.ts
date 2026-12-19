@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { shopAddress, emailFor } from './api';
+import { afterReply, historyFor, load, HISTORY_TURNS, type ChatState } from './chat';
+import { pickMime, keyBytes } from './device';
+import { STRINGS, errorText, defaultLang } from './i18n';
+
+describe('shop address', () => {
+  it('takes the client part of whatever is typed', () => {
+    expect(shopAddress('sapcongo')).toBe('sapcongo');
+    expect(shopAddress(' SapCongo.getquicksales.com ')).toBe('sapcongo');
+    expect(shopAddress('https://sapcongo.getquicksales.com/till?x=1')).toBe('sapcongo');
+    expect(shopAddress('')).toBeNull();
+    expect(shopAddress('bad--name')).toBeNull();
+    expect(shopAddress('-x')).toBeNull();
+  });
+  it('signs in like the main app', () => expect(emailFor(' Raj ')).toBe('raj@users.sim.local'));
+});
+
+describe('the conversation', () => {
+  const s: ChatState = { messages: [], pending: [] };
+  it('keeps the client\'s words while the AI asks, and forgets them once saved or answered', () => {
+    const asked = afterReply({ ...s, messages: [{ id: '1', role: 'user', text: 'change the report' }] }, { kind: 'clarify', reply: 'Which report?', pending: ['change the report'] }, '2');
+    expect(asked.pending).toEqual(['change the report']);
+    const saved = afterReply(asked, { kind: 'change', reply: 'Thanks', request: { tag: 'QS-0007', used: 2, limit: 15 } }, '3');
+    expect(saved.pending).toEqual([]);
+    expect(saved.messages.at(-1)).toMatchObject({ role: 'assistant', tag: 'QS-0007' });
+  });
+  it('sends the AI only the last turns, without failed ones', () => {
+    const many: ChatState = { pending: [], messages: Array.from({ length: 30 }, (_, i) => ({ id: String(i), role: i % 2 ? 'assistant' : 'user', text: `m${i}`, error: i === 29 })) };
+    const h = historyFor(many);
+    expect(h).toHaveLength(HISTORY_TURNS);
+    expect(h.at(-1)).toEqual({ role: 'user', text: 'm28' });
+  });
+  it('survives a broken saved copy', () => {
+    expect(load('{oops')).toEqual({ messages: [], pending: [] });
+    expect(load(JSON.stringify({ messages: [{ id: 'a', role: 'user', text: 'x' }], pending: ['x', 3] }))).toEqual({ messages: [{ id: 'a', role: 'user', text: 'x' }], pending: ['x'] });
+  });
+});
+
+describe('the phone', () => {
+  it('records in a format this browser has: webm on Android, mp4 on iPhone', () => {
+    expect(pickMime((t) => t.startsWith('audio/webm'))).toBe('audio/webm;codecs=opus');
+    expect(pickMime((t) => t === 'audio/mp4')).toBe('audio/mp4');
+    expect(pickMime(() => false)).toBe('');
+  });
+  it('turns the push key into bytes', () => {
+    expect(Array.from(keyBytes('AQID_-8'))).toEqual([1, 2, 3, 255, 239]);
+  });
+});
+
+describe('words on screen', () => {
+  it('has every English text in Gujarati too', () => {
+    expect(Object.keys(STRINGS.gu).sort()).toEqual(Object.keys(STRINGS.en).sort());
+    expect(Object.keys(STRINGS.gu.err).sort()).toEqual(Object.keys(STRINGS.en.err).sort());
+  });
+  it('says something for an unknown error, and picks Gujarati for a Gujarati phone', () => {
+    expect(errorText(STRINGS.en, 'weird')).toBe(STRINGS.en.err.server);
+    expect(defaultLang('gu-IN')).toBe('gu');
+    expect(defaultLang('en-GB')).toBe('en');
+  });
+});

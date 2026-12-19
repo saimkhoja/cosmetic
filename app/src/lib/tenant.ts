@@ -22,9 +22,9 @@ export type Resolved =
   | { kind: 'unreachable'; subdomain: string }                 // first visit and the control project cannot be reached
   | { kind: 'unconfigured' };                                  // the build has neither a project nor a control project
 
-/** Names that are never a client's address. Keep in step with control/migrations (tenants_subdomain_check). */
+/** Names that are never a client's address. Keep in step with control/migrations (subdomain_problem). 'assist' is the help chat (assist/). */
 export const RESERVED = ['www', 'app', 'api', 'admin', 'control', 'mail', 'email', 'smtp', 'ftp', 'status', 'docs', 'help', 'support',
-  'billing', 'signup', 'login', 'dashboard', 'static', 'assets', 'cdn', 'dev', 'staging', 'test', 'demo'];
+  'billing', 'signup', 'login', 'dashboard', 'static', 'assets', 'cdn', 'dev', 'staging', 'test', 'demo', 'assist'];
 
 /**
  * The client part of the address: "sapcongo" for sapcongo.getquicksales.com.

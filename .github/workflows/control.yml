@@ -1,5 +1,5 @@
 # Keeps the control project (control/README.md) up to date with main: its migrations (control/migrations, through
-# ops/migrate.sh, backed by the same rules as the clients' databases) and its Edge Functions (signup, approve).
+# ops/migrate.sh, backed by the same rules as the clients' databases) and its Edge Functions (signup, approve, assist, assist-live).
 # Runs on a push to main that changes control/, or by hand.
 # Secrets: SUPABASE_ACCESS_TOKEN, CONTROL_PROJECT_REF. The control project's own secrets (APPROVE_SECRET, RESEND_API_KEY…)
 # are set in its dashboard, not here.
@@ -46,9 +46,9 @@ jobs:
         with: { version: 2.122.1 }   # pinned: "latest" asks the GitHub API, which is rate-limited
       - name: Edge Functions
         run: |
-          if [ "$MODE" = plan ]; then echo "- Would deploy the Edge Functions: signup, approve" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          for fn in signup approve; do supabase functions deploy "$fn" --project-ref "$CONTROL_PROJECT_REF" --no-verify-jwt --workdir control; done
-          echo "- Edge Functions deployed: signup, approve" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MODE" = plan ]; then echo "- Would deploy the Edge Functions: signup, approve, assist, assist-live" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          for fn in signup approve assist assist-live; do supabase functions deploy "$fn" --project-ref "$CONTROL_PROJECT_REF" --no-verify-jwt --workdir control; done
+          echo "- Edge Functions deployed: signup, approve, assist, assist-live" >> "$GITHUB_STEP_SUMMARY"
       - name: Clean up
         if: always()
         run: rm -f "$RUNNER_TEMP/db.url"
