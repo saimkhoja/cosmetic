@@ -8,7 +8,7 @@ import { useCategories, useCosts, useGrns, useLedgers, useProducts, useRefresh, 
 /** With no central store, goods from a supplier go straight into a shop. */
 export const useNoStore = () => !!useSettings().data?.features?.no_warehouse;
 import { rpc, supabase } from '../lib/supabase';
-import { ctnTxt, goodsValue } from '../lib/units';
+import { countOf, ctnTxt, goodsValue } from '../lib/units';
 import { dt, fCDF, fUSD, ld, sum, today } from '../lib/format';
 import { printHTML, supplierReturnNoteHTML } from '../lib/print';
 import { Empty, Head, Modal, Note, useAction, useToast } from '../components/ui';
@@ -630,7 +630,7 @@ function NewReturn({ onClose }: { onClose: () => void }) {
   const settings = useSettings(), shops = useShops(), noStore = useNoStore(), transfers = !!settings.data?.features?.shop_transfers;
   const [reason, setReason] = useState('');
   const [step, setStep] = useState<'items' | 'where'>('items'), [dest, setDest] = useState<'back' | 'shop' | ''>(''), [to, setTo] = useState('');
-  const qty = useQtyLines(), { pcsOf } = qty;
+  const qty = useQtyLines({}, true), { pcsOf } = qty;   // decimals: kg of items sold by weight (0.5 kg), pcs counted by weight
   const at = useMemo(() => new Map((stock.data ?? []).map((r) => [r.product_id, r.qty])), [stock.data]);
   // with transfers on, every item can be chosen: what the shop does not have goes to the other shop on order
   const all = useMemo(() => (products.data ?? []).filter((p) => p.active && (transfers || (at.get(p.id) ?? 0) > 0)), [products.data, at, transfers]);
@@ -642,8 +642,10 @@ function NewReturn({ onClose }: { onClose: () => void }) {
   // what the goods are worth at selling price: shown all the time, from the first item to the last Confirm
   const byId = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]), worth = useReturnValue(byId), total = worth?.(chosen.map((p) => ({ product_id: p.id, qty: pcsOf(p) })));
   const amtCols = [{ th: 'Amount', td: (p: Product) => { const q = pcsOf(p); return worth && q > 0 ? <b className="nw">{fCDF(worth([{ product_id: p.id, qty: q }]).cdf)}</b> : <span className="code">-</span>; } }];
-  const units = sum(chosen, pcsOf), what = `${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units${total && chosen.length ? `, ${fCDF(total.cdf)}` : ''}`;
+  const units = q3(sum(chosen, pcsOf)), what = `${chosen.length} item${chosen.length === 1 ? '' : 's'}, ${units} units${total && chosen.length ? `, ${fCDF(total.cdf)}` : ''}`;
+  const ctnBad = all.filter((p) => qty.bad(p));
   const check = () => {
+    if (ctnBad.length) throw new Error(`${ctnBad[0].name}: ${per(ctnBad[0])} pcs to the carton, so the cartons must make whole pcs. Enter pcs instead`);
     if (!chosen.length) throw new Error('Enter a quantity for at least one item');
     if (over.length && !transfers) throw new Error('The shop does not have that many: ' + over.map((p) => p.name).join(', '));
   };
@@ -665,8 +667,8 @@ function NewReturn({ onClose }: { onClose: () => void }) {
   const foot = where
     ? <>{totalBox}<button className="btn" onClick={() => { setStep('items'); a.setErr(''); }}>Back</button><button className="btn primary" id="retgo" disabled={a.busy || !dest || (dest === 'shop' && !target)} onClick={() => void save()}><Icon n="check" /> Confirm</button></>
     : <>{totalBox}<button className="btn" onClick={onClose}>Cancel</button>{transfers
-      ? <button className="btn primary" id="retnext" disabled={a.busy} onClick={() => void next()}><Icon n="check" /> Confirm</button>
-      : <button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Send back</button>}</>;
+      ? <button className="btn primary" id="retnext" disabled={a.busy || ctnBad.length > 0} onClick={() => void next()}><Icon n="check" /> Confirm</button>
+      : <button className="btn primary" disabled={a.busy || ctnBad.length > 0} onClick={() => void save()}><Icon n="check" /> Send back</button>}</>;
   return (
     <Modal title={where ? 'Where do the goods go?' : 'Send goods back'} icon="truck" wide={where} xl={!where} onClose={onClose} foot={foot}>
       {where ? <>
@@ -704,7 +706,7 @@ function ReceiveReturn({ x, byId, onClose }: { x: ShopReturn; byId: Map<string, 
   const refresh = useRefresh(), toast = useToast(), a = useAction();
   const [got, setGot] = useState<Record<string, string>>(Object.fromEntries(x.return_items.map((i) => [i.product_id, String(i.qty)])));
   const [note, setNote] = useState('');
-  const n = (pid: string) => Math.max(0, parseInt(got[pid]) || 0), short = x.return_items.filter((i) => n(i.product_id) < i.qty);
+  const n = (pid: string) => countOf(got[pid]), short = x.return_items.filter((i) => n(i.product_id) < i.qty);
   const save = () => a.run(async () => {
     const r = await rpc<{ sent: number; received: number }>('receive_return', { p_id: x.id, p_lines: x.return_items.map((i) => ({ product_id: i.product_id, qty: n(i.product_id) })), p_note: note });
     await refresh('returns', 'products', 'audit'); toast(`${x.no} received: ${r.received} of ${r.sent} units back in the store`); onClose();
@@ -713,7 +715,7 @@ function ReceiveReturn({ x, byId, onClose }: { x: ShopReturn; byId: Map<string, 
     <Modal title={`Receive return ${x.no}`} icon="truck" wide onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={a.busy} onClick={() => void save()}><Icon n="check" /> Receive into the store</button></>}>
       <Note i="box">Count what arrived; lower a line if goods are missing. What is missing is booked as a loss.</Note>
       <div className="tw"><table className="t"><thead><tr><th>Item</th><th className="r">Sent</th><th style={{ width: 150 }}>Arrived</th></tr></thead><tbody>
-        {x.return_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b></td><td className="r">{i.qty} {p?.stock_unit}</td><td><input className="input" type="number" min="0" max={i.qty} value={got[i.product_id]} style={{ minHeight: 42 }} onChange={(e) => setGot({ ...got, [i.product_id]: e.target.value })} aria-label={`Arrived ${p?.name}`} /></td></tr>; })}
+        {x.return_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b></td><td className="r">{i.qty} {p?.stock_unit}</td><td><input className="input" type="number" min="0" step="any" inputMode="decimal" max={i.qty} value={got[i.product_id]} style={{ minHeight: 42 }} onChange={(e) => setGot({ ...got, [i.product_id]: e.target.value })} aria-label={`Arrived ${p?.name}`} /></td></tr>; })}
       </tbody></table></div>
       <div className="field" style={{ marginTop: 12 }}><label>Note {short.length ? '(required, what happened?)' : '(optional)'}</label><input className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} /></div>
       <div className="lerr">{a.err}</div>
@@ -734,9 +736,9 @@ function DecideReturn({ x, shop, byId, store, onClose }: { x: ShopReturn; shop: 
   const [got, setGot] = useState<Record<string, string>>(Object.fromEntries(x.return_items.map((i) => [i.product_id, String(i.qty)])));
   const [dest, setDest] = useState<Dest | ''>(''), [sup, setSup] = useState(''), [to, setTo] = useState(''), [note, setNote] = useState(''), [print, setPrint] = useState(true);
   const cost = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd) || 0])), [costs.data]);
-  const n = (pid: string) => Math.min(Math.max(0, parseInt(got[pid]) || 0), 9999999);
+  const n = (pid: string) => countOf(got[pid]);
   const over = x.return_items.filter((i) => n(i.product_id) > i.qty), shortItems = x.return_items.filter((i) => n(i.product_id) < i.qty);
-  const back = sum(x.return_items, (i) => Math.min(n(i.product_id), i.qty)), missing = sum(shortItems, (i) => i.qty - n(i.product_id));
+  const back = q3(sum(x.return_items, (i) => Math.min(n(i.product_id), i.qty))), missing = q3(sum(shortItems, (i) => i.qty - n(i.product_id)));
   const vBack = sum(x.return_items, (i) => Math.min(n(i.product_id), i.qty) * (cost.get(i.product_id) ?? 0)), vMissing = sum(shortItems, (i) => (i.qty - n(i.product_id)) * (cost.get(i.product_id) ?? 0));
   // suppliers of these items first
   const mine = new Set(x.return_items.map((i) => i.product_id));
@@ -769,7 +771,7 @@ function DecideReturn({ x, shop, byId, store, onClose }: { x: ShopReturn; shop: 
       <h4 className="step">1. Count what came back</h4>
       <div className="tw"><table className="t"><thead><tr><th>Item</th><th className="r">Sent</th><th style={{ width: 150 }}>Came back</th></tr></thead><tbody>
         {x.return_items.map((i) => { const p = byId.get(i.product_id); return <tr key={i.product_id}><td><b>{p?.name}</b><div className="code">{p?.sku}</div></td><td className="r">{i.qty} {p?.stock_unit}</td>
-          <td><input className={`input${n(i.product_id) > i.qty ? ' bad' : ''}`} type="number" min="0" max={i.qty} inputMode="numeric" value={got[i.product_id]} style={{ minHeight: 42 }} onChange={(e) => setGot({ ...got, [i.product_id]: e.target.value })} aria-label={`Came back ${p?.name}`} /></td></tr>; })}
+          <td><input className={`input${n(i.product_id) > i.qty ? ' bad' : ''}`} type="number" min="0" step="any" max={i.qty} inputMode="decimal" value={got[i.product_id]} style={{ minHeight: 42 }} onChange={(e) => setGot({ ...got, [i.product_id]: e.target.value })} aria-label={`Came back ${p?.name}`} /></td></tr>; })}
       </tbody></table></div>
       {missing > 0 ? <Note i="alert" warn style={{ marginTop: 10 }}>{missing} unit{missing === 1 ? ' is' : 's are'} missing: booked as a loss of {fUSD(vMissing)}. Write what happened in the note.</Note> : null}
       <h4 className="step">2. Where do the goods go?</h4>

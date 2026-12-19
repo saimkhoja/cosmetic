@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asSold, ctnTxt, kgOf, lineAmount, qtyOf, totals, unitsOf } from './units';
+import { asSold, countOf, ctnTxt, kgOf, lineAmount, qtyOf, totals, unitsOf } from './units';
 import type { Product } from './types';
 
 const apple = { id: 'a', sku: 'A', name: 'Apple', category: 'Fruit', stock_unit: 'pcs', is_bundle: false, per_carton: 10, pieces_per_set: 0, price_usd: 3, half_dozen_usd: 0,
@@ -34,5 +34,20 @@ describe('any item sold in decimals', () => {
     expect(qtyOf('0.1234')).toBe(0);
     expect(qtyOf('')).toBe(0);
     expect(lineAmount(5000, qtyOf('0.3'))).toBe(1500);
+  });
+});
+
+describe('returns by weight (QS-0001)', () => {
+  it('a count of what came back keeps its decimals', () => {
+    expect(countOf('0.5')).toBe(0.5);
+    expect(countOf('0,75')).toBe(0.75);
+    expect(countOf('1.2345')).toBe(1.235);
+    expect(countOf('3')).toBe(3);
+  });
+  it('an empty or bad count is 0, never below', () => {
+    expect(countOf('')).toBe(0);
+    expect(countOf(undefined)).toBe(0);
+    expect(countOf('-2')).toBe(0);
+    expect(countOf('abc')).toBe(0);
   });
 });

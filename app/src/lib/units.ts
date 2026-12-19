@@ -55,6 +55,8 @@ export const lineAmount = (price: number, qty: number) => Math.round(price * qty
 export const kgOf = (t: string) => { const s = t.trim().replace(',', '.'); if (!/^\d{1,7}(\.\d{1,3})?$/.test(s)) return null; const n = Number(s); return n > 0 ? Math.round(n * 1000) / 1000 : null; };
 /** A quantity as typed, for any item: 0 or more with at most 3 decimals (0.3, 1,5), else 0. */
 export const qtyOf = (t: string) => kgOf(t) ?? 0;
+/** A count of what came back on a return, as typed: 0 or more, rounded to 3 decimals (0.5 kg; a comma works as the point). */
+export const countOf = (t?: string) => Math.min(Math.max(0, Math.round(parseFloat((t ?? '').replace(',', '.')) * 1000) / 1000 || 0), 9999999);
 /** A discount on an invoice: a percentage, or an amount in CDF whose percentage follows from the total. */
 export type Disc = number | { amount: number };
 export const MAX_DISC = 30;
