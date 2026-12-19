@@ -59,7 +59,7 @@ update assist_requests set status = 'declined' where tag = 'QS-0042';
 ```
 
 **Telling the client it is live:** put the tag in the pull request's title or description (e.g. "Profit per item on
-the daily report (QS-0042)"). Once it is merged and live, the client who asked is told. A change to the site is live
+the daily report (QS-0042)"). Once it is merged and live, the client who asked is told. The notification is always in English ("Your change is live ✅", the tag and the English summary), even for a request made in Gujarati. A change to the site is live
 when Vercel has deployed main. A change to `supabase/` is live when "Update client databases" has finished. The run
 summary lists who was told. To tell by hand: Actions → **Tell clients their change is live** → Run workflow.
 
