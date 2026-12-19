@@ -1,5 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/noto-sans-gujarati';
+import '@fontsource-variable/fraunces/full.css';
 import App from './App';
 import './styles.css';
 

@@ -10,7 +10,7 @@ export function pickMime(isSupported: (t: string) => boolean): string {
   return '';
 }
 
-export interface Recording { stop: () => Promise<Blob | null>; cancel: () => void }
+export interface Recording { stop: () => Promise<Blob | null>; cancel: () => void; /** loudness now, 0 to 1, for the waveform */ level: () => number }
 
 /** Starts recording; stop() gives the audio, or null if it was too short. Stops by itself after MAX_SECONDS. */
 export async function record(onAutoStop: () => void): Promise<Recording> {
@@ -21,7 +21,23 @@ export async function record(onAutoStop: () => void): Promise<Recording> {
   const started = Date.now();
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   const done = new Promise<Blob>((ok) => { rec.onstop = () => ok(new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' })); });
-  const release = () => stream.getTracks().forEach((t) => t.stop());
+  // the loudness, read by the waveform and the orb (never sent anywhere)
+  let ctx: AudioContext | null = null, analyser: AnalyserNode | null = null;
+  try {
+    ctx = new AudioContext();
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+  } catch { /* no level: the waveform rests */ }
+  const buf = new Uint8Array(512);
+  const level = () => {
+    if (!analyser) return 0;
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (const v of buf) sum += ((v - 128) / 128) ** 2;
+    return Math.min(1, Math.sqrt(sum / buf.length) * 4);
+  };
+  const release = () => { stream.getTracks().forEach((t) => t.stop()); void ctx?.close().catch(() => undefined); };
   const timer = setTimeout(onAutoStop, MAX_SECONDS * 1000);
   rec.start();
   return {
@@ -33,6 +49,7 @@ export async function record(onAutoStop: () => void): Promise<Recording> {
       return Date.now() - started < MIN_MS || !blob.size ? null : blob;
     },
     cancel() { clearTimeout(timer); if (rec.state !== 'inactive') rec.stop(); release(); },
+    level,
   };
 }
 

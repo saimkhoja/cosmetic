@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { shopAddress, emailFor } from './api';
-import { afterReply, historyFor, load, HISTORY_TURNS, type ChatState } from './chat';
+import { afterReply, historyFor, load, shape, HISTORY_TURNS, type ChatState } from './chat';
 import { pickMime, keyBytes } from './device';
 import { STRINGS, errorText, defaultLang } from './i18n';
 
@@ -24,6 +24,12 @@ describe('the conversation', () => {
     const saved = afterReply(asked, { kind: 'change', reply: 'Thanks', request: { tag: 'QS-0007', used: 2, limit: 15 } }, '3');
     expect(saved.pending).toEqual([]);
     expect(saved.messages.at(-1)).toMatchObject({ role: 'assistant', tag: 'QS-0007' });
+  });
+  it('shows a saved request\'s note on its card, apart from the AI\'s words', () => {
+    const r = shape({ kind: 'change', reply: 'Thanks!\n\nSaved as QS-0057 (change 15 of 15 this month).\n⚠️ This is your 15th change', request: { tag: 'QS-0057', used: 15, limit: 15 } });
+    expect(r.text).toBe('Thanks!');
+    expect(r.saved).toEqual({ tag: 'QS-0057', used: 15, limit: 15, note: 'Saved as QS-0057 (change 15 of 15 this month).\n⚠️ This is your 15th change' });
+    expect(shape({ kind: 'clarify', reply: 'Which one?' })).toEqual({ text: 'Which one?', ask: true });
   });
   it('sends the AI only the last turns, without failed ones', () => {
     const many: ChatState = { pending: [], messages: Array.from({ length: 30 }, (_, i) => ({ id: String(i), role: i % 2 ? 'assistant' : 'user', text: `m${i}`, error: i === 29 })) };
