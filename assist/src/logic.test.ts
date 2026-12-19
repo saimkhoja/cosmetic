@@ -51,6 +51,8 @@ describe('the phone', () => {
   });
   it('turns the push key into bytes', () => {
     expect(Array.from(keyBytes('AQID_-8'))).toEqual([1, 2, 3, 255, 239]);
+    // a key pasted with quotes, spaces or a line break still reads the same
+    expect(Array.from(keyBytes(' "AQID_-8"\n'))).toEqual([1, 2, 3, 255, 239]);
   });
 });
 

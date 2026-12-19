@@ -63,6 +63,13 @@ the daily report (QS-0042)"). Once it is merged and live, the client who asked i
 when Vercel has deployed main. A change to `supabase/` is live when "Update client databases" has finished. The run
 summary lists who was told. To tell by hand: Actions → **Tell clients their change is live** → Run workflow.
 
+**Checking a phone gets notifications:** in the app, menu (the initials) → **Notifications**. It saves the phone and sends
+a test notification at once; if that fails, the app says why. A phone that allowed notifications is saved again each
+time the app opens. `select subdomain, user_id, lang, created_at from assist_push;` lists the phones saved.
+
+**"Is QS-0042 live?"**: the chat reads the client's own latest requests (tag, summary, status, date it went live) and
+answers from them. It never changes them.
+
 How change requests reach you (email, WhatsApp, a list) is **not decided yet**, so for now they wait in
 `assist_requests`.
 

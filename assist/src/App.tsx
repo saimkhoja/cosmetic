@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { ArrowUp, Bell, Check, ChevronLeft, CircleHelp, Eye, EyeOff, Languages, LoaderCircle, LogOut, Mic, TriangleAlert, X } from 'lucide-react';
 import * as api from './api';
 import { afterReply, historyFor, load, storageKey, type ChatState, type Msg, type Saved } from './chat';
-import { currentPushEndpoint, MAX_SECONDS, pushState, record, turnOnPush, type PushState, type Recording } from './device';
+import { currentPushEndpoint, MAX_SECONDS, PushError, pushState, record, turnOnPush, type PushState, type Recording } from './device';
 import { defaultLang, errorText, STRINGS, type Strings, type UiLang } from './i18n';
 import { Orb, type OrbState } from './Orb';
 
@@ -134,6 +134,7 @@ function Chat(p: { t: Strings; lang: UiLang; onLang: () => void; tenant: api.Ten
   const [state, setState] = useState<ChatState>(() => load(localStorage.getItem(key)));
   const [busy, setBusy] = useState<'' | 'thinking' | 'transcribing'>('');
   const [hint, setHint] = useState('');
+  const [good, setGood] = useState('');   // a good-news line above the composer (notifications are on)
   const [push, setPush] = useState<PushState | null>(null);
   const [pushLater, setPushLater] = useState(() => localStorage.getItem(PUSH_LATER_KEY) === '1');
   const [rec, setRec] = useState<{ level: () => number } | null>(null);
@@ -146,6 +147,15 @@ function Chat(p: { t: Strings; lang: UiLang; onLang: () => void; tenant: api.Ten
   useEffect(() => { localStorage.setItem(key, JSON.stringify(state)); }, [state, key]);
   useEffect(() => { thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: 'smooth' }); }, [state.messages.length, busy]);
   useEffect(() => { pushState().then(setPush, () => setPush('unsupported')); }, []);
+  // A phone that already allowed notifications is saved again on every open: if an earlier save never reached us
+  // (or the push key changed), it heals by itself, without asking anything.
+  useEffect(() => {
+    if (!me.vapid_public_key || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    turnOnPush(me.vapid_public_key, false)
+      .then(async (sub) => { if (sub) { await api.subscribe(tenant, sub, p.lang); setPush('on'); } })
+      .catch((e) => console.warn('notifications: could not save this phone again', e));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me.vapid_public_key]);
 
   const send = async (message: string, voice = false) => {
     const m = message.trim();
@@ -178,14 +188,21 @@ function Chat(p: { t: Strings; lang: UiLang; onLang: () => void; tenant: api.Ten
     }
   };
 
+  /** From a tap: asks for permission, saves the phone, and has the server send a first notification to prove it. */
   const enablePush = async () => {
-    if (!me.vapid_public_key) return;
+    setHint(''); setGood('');
+    if (!me.vapid_public_key) { setHint(t.notifyNotReady); return; }
     try {
       const sub = await turnOnPush(me.vapid_public_key);
-      if (!sub) { setPush('blocked'); return; }
-      await api.subscribe(tenant, sub, p.lang);
+      if (!sub) { setPush('blocked'); setHint(t.notifyBlocked); return; }
+      const r = await api.subscribe(tenant, sub, p.lang, true);
       setPush('on');
-    } catch { setPush(await pushState().catch(() => 'unsupported' as PushState)); }
+      if (r.test === 'ok') setGood(t.notifyTested); else setHint(t.notifyNotArrived);
+    } catch (e) {
+      console.error('notifications:', e);
+      setPush(await pushState().catch(() => 'unsupported' as PushState));
+      setHint(t.notifyFailed(e instanceof PushError ? e.message : errorText(t, codeOf(e))));
+    }
   };
   const later = () => { localStorage.setItem(PUSH_LATER_KEY, '1'); setPushLater(true); };
 
@@ -210,6 +227,11 @@ function Chat(p: { t: Strings; lang: UiLang; onLang: () => void; tenant: api.Ten
               <div className="menu" role="menu">
                 <div className="menu-head"><b>{me.name}</b><small>{me.role === 'admin' ? 'Admin' : 'Shop Admin'}{me.shop ? ` · ${me.shop}` : ''}</small></div>
                 <div className="menu-usage"><Meter used={me.used} limit={me.limit} /><small>{t.usedLong(me.used, me.limit)}</small></div>
+                {push !== 'unsupported' && push !== 'install-first' ? (
+                  <button type="button" role="menuitem" onClick={() => { setMenu(false); void enablePush(); }}>
+                    <Bell size={18} />{t.notifications}<span className={`menu-state${push === 'on' ? ' on' : ''}`}>{push === 'on' ? t.notifyStateOn : t.notifyStateOff}</span>
+                  </button>
+                ) : null}
                 <button type="button" role="menuitem" onClick={() => { p.onLang(); setMenu(false); }}><Languages size={18} />{t.language}</button>
                 <button type="button" role="menuitem" onClick={() => { setMenu(false); p.onSignOut(); }}><LogOut size={18} />{t.signOut}</button>
               </div>
@@ -246,6 +268,7 @@ function Chat(p: { t: Strings; lang: UiLang; onLang: () => void; tenant: api.Ten
           </div>
         ) : null}
         {hint ? <div className="hint" role="status"><TriangleAlert size={15} />{hint}</div> : null}
+        {good && !hint ? <div className="hint good" role="status"><Check size={15} />{good}</div> : null}
         <Composer t={t} disabled={!!busy} onSend={(s) => void send(s)} onVoice={(a) => void onVoice(a)} onHint={setHint} onRecording={setRec} />
       </footer>
     </div>

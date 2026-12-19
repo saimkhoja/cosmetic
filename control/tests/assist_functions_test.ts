@@ -3,7 +3,7 @@
 // The control database is played by psql as service_role (as in functions_test.ts); a client's own Supabase,
 // OpenAI, Sarvam and the push service are played here and every request to them is recorded.
 import { assert, assertEquals, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1';
-import { b64u, encrypt, pushEndpointOk, vapidAuth } from '../supabase/functions/_shared/webpush.ts';
+import { b64u, encrypt, pushEndpointOk, vapidAuth, vapidProblem } from '../supabase/functions/_shared/webpush.ts';
 
 const DB = Deno.env.get('CONTROL_TEST_DB');
 if (!DB) throw new Error('Set CONTROL_TEST_DB');
@@ -298,6 +298,51 @@ Deno.test('assist-live: a phone the push service says is gone is forgotten', asy
   pushStatus = 201;
   assertEquals(out.live[0].sent, 0);
   assertEquals((await psql(`select count(*) from public.assist_push where endpoint = 'https://fcm.googleapis.com/fcm/send/raj-phone'`)).stdout, '0');
+});
+
+Deno.test('turning notifications on sends a first one at once, so the phone shows the whole way works', async () => {
+  pushes.length = 0;
+  const sub = { endpoint: 'https://fcm.googleapis.com/fcm/send/saim-phone', keys: { p256dh: phonePublic, auth: phoneAuth } };
+  const res = await call('tok-admin', { action: 'subscribe', lang: 'en', subscription: sub, test: true });
+  assertEquals(await res.json(), { ok: true, test: 'ok' });
+  assertEquals(pushes.length, 1);
+  assertEquals(await openMessage(pushes[0].body), { title: 'Notifications are on ✅', body: 'We will tell you here when your change is live.', tag: 'assist-welcome' });
+  // opening the app again only re-saves the phone, quietly
+  assertEquals(await (await call('tok-admin', { action: 'subscribe', lang: 'en', subscription: sub })).json(), { ok: true });
+  assertEquals(pushes.length, 1);
+  // a phone the push service no longer knows: the app hears it, and it is not kept
+  pushStatus = 410;
+  assertEquals((await (await call('tok-admin', { action: 'subscribe', lang: 'en', subscription: sub, test: true })).json()).test, 'gone');
+  pushStatus = 201;
+  assertEquals((await psql(`select count(*) from public.assist_push where endpoint = '${sub.endpoint}'`)).stdout, '0');
+});
+
+Deno.test('the push key is cleaned of spaces and quotes; a wrong one is not handed to phones', async () => {
+  Deno.env.set('VAPID_PUBLIC_KEY', ` "${VAPID_PUBLIC}"\n`);
+  assertEquals((await (await call('tok-admin', { action: 'hello' })).json()).vapid_public_key, VAPID_PUBLIC);
+  Deno.env.set('VAPID_PUBLIC_KEY', VAPID_PRIVATE);   // the private half pasted by mistake
+  assertEquals((await (await call('tok-admin', { action: 'hello' })).json()).vapid_public_key, null);
+  assertEquals((await (await call('tok-admin', { action: 'subscribe', lang: 'en', test: true,
+    subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { p256dh: phonePublic, auth: phoneAuth } } })).json()).test, 'failed');
+  Deno.env.set('VAPID_PUBLIC_KEY', VAPID_PUBLIC);
+  assertEquals(vapidProblem(VAPID_PUBLIC, VAPID_PRIVATE), '');
+  assertMatch(vapidProblem(VAPID_PUBLIC, VAPID_PUBLIC), /PRIVATE/);
+});
+
+Deno.test('the chat knows where the client\'s requests stand ("is it live?")', async () => {
+  const live = (await psql(`select tag from public.assist_requests where subdomain = 'as-fn' and status = 'live' order by id limit 1`)).stdout;
+  ai('answer', `Yes, ${live} is live.`);
+  const r = await (await call('tok-admin', { action: 'chat', message: `is ${live} live?` })).json();
+  assertEquals(r.kind, 'answer');
+  const system = aiCalls.at(-1)!.messages[0].content;
+  const mine = JSON.parse(/<your_requests>\n([\s\S]*)\n<\/your_requests>/.exec(system)![1]) as { tag: string; status: string; live_since: string | null; summary: string }[];
+  const it = mine.find((x) => x.tag === live)!;
+  assertEquals(it.status, 'live');
+  assert(it.live_since);
+  assert(mine.every((x) => /^QS-\d{4,}$/.test(x.tag)));
+  assertEquals(mine.length, Number((await psql(`select count(*) from public.assist_requests where subdomain = 'as-fn'`)).stdout));
+  // nothing is saved for a question about a request
+  assertEquals(r.request, undefined);
 });
 
 Deno.test('clean up', async () => {

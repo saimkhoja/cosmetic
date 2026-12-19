@@ -36,6 +36,7 @@ select ta.fails($$select * from public.assist_requests$$, 'permission denied', '
 select ta.fails($$select * from public.assist_monthly$$, 'permission denied', 'the public cannot read the monthly count');
 select ta.fails($$select public.assist_add_request('{}'::jsonb)$$, 'permission denied', 'the public cannot add a request');
 select ta.fails($$select public.assist_mark_live(array['QS-0001'])$$, 'permission denied', 'the public cannot mark one live');
+select ta.fails($$select public.assist_requests_of('as-one')$$, 'permission denied', 'the public cannot list a client''s requests');
 reset role;
 set role authenticated;
 select ta.fails($$select public.assist_save_push('{}'::jsonb)$$, 'permission denied', 'nor can a logged-in user of the control project');
@@ -88,6 +89,13 @@ select ta.ok((select json_array_length(public.assist_mark_live(array[(select tag
 select ta.ok((select json_array_length(public.assist_mark_live(array[lower((select tag from public.assist_requests where summary_en = 'Add a column 2'))])) = 1),
   'a tag in small letters works too');
 
+-- where a client's requests stand, for the chat ("is QS-0001 live?")
+select ta.ok((select j->0->>'summary' = 'Last month' and json_array_length(j) = 17 from (select public.assist_requests_of('as-one') j) x),
+  'a client''s requests, newest first');
+select ta.ok((select r->>'status' = 'live' and r->>'live_since' is not null and r->>'shop' = 'Gombe' and r->>'asked_by' = 'Raj Patel'
+  from json_array_elements(public.assist_requests_of('as-one')) r where r->>'summary' = 'Add a column 1'), 'a live request says since when');
+select ta.ok((select bool_and(r->>'summary' not like '%' || 'as-two' || '%') and count(*) = 3 from json_array_elements(public.assist_requests_of('as-one', 3)) r), 'only that client''s, up to the number asked');
+select ta.ok((select json_array_length(public.assist_requests_of('as-two')) = 1 and json_array_length(public.assist_requests_of('nobody')) = 0), 'another client sees only its own; an unknown one sees none');
 select public.assist_drop_push('https://fcm.googleapis.com/fcm/send/abc', gen_random_uuid());
 select ta.ok((select count(*) = 1 from public.assist_push), 'someone else cannot turn off a phone');
 select public.assist_drop_push('https://fcm.googleapis.com/fcm/send/abc', '11111111-1111-1111-1111-111111111111');
