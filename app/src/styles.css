@@ -211,6 +211,8 @@ button.catrow:hover,button.catrow.on{background:var(--blue-l)}
 /* an item scanned again (Add stock to shops): an entry of its own, highlighted */
 .plist tr.dup td{background:var(--warn-l)}
 .plist tr.dup td:first-child{box-shadow:inset 3px 0 0 #E8A200}
+#saletable tr.dup td{background:var(--warn-l)}
+#saletable tr.dup td:first-child{box-shadow:inset 3px 0 0 #E8A200}
 .plist tr.dup.on td{background:#FFE6B8}
 .plist .psep td{background:var(--bg);font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:6px 12px}
 .pqty{display:flex;gap:6px;align-items:center}
