@@ -1,5 +1,7 @@
 // The phone's parts: the microphone (hold to talk) and push notifications.
 
+import { toWav } from './wav';
+
 /** The longest recording: Sarvam's quick speech to text takes up to 30 seconds. */
 export const MAX_SECONDS = 28;
 export const MIN_MS = 600;
@@ -12,7 +14,7 @@ export function pickMime(isSupported: (t: string) => boolean): string {
 
 export interface Recording { stop: () => Promise<Blob | null>; cancel: () => void; /** loudness now, 0 to 1, for the waveform */ level: () => number }
 
-/** Starts recording; stop() gives the audio, or null if it was too short. Stops by itself after MAX_SECONDS. */
+/** Starts recording; stop() gives the audio as 16 kHz mono WAV, or null if it was too short. Stops by itself after MAX_SECONDS. */
 export async function record(onAutoStop: () => void): Promise<Recording> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   const mime = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported ? pickMime((t) => MediaRecorder.isTypeSupported(t)) : '';
@@ -46,7 +48,9 @@ export async function record(onAutoStop: () => void): Promise<Recording> {
       if (rec.state !== 'inactive') rec.stop();
       const blob = await done;
       release();
-      return Date.now() - started < MIN_MS || !blob.size ? null : blob;
+      if (Date.now() - started < MIN_MS || !blob.size) return null;
+      // Sarvam takes WAV, not the phone's WebM; if this browser cannot convert, the original goes and the server says so
+      try { return await toWav(blob); } catch (e) { console.warn('voice: could not convert to WAV', e); return blob; }
     },
     cancel() { clearTimeout(timer); if (rec.state !== 'inactive') rec.stop(); release(); },
     level,

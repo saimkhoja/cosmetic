@@ -76,7 +76,7 @@ Merging runs **Update control project**: it adds the tables above to the control
    | Secret | Value |
    |---|---|
    | `OPENAI_API_KEY` | platform.openai.com → API keys |
-   | `OPENAI_MODEL` | optional. Default `gpt-4.1-nano`, about $0.10 per million tokens in. Each message sends the guide (about 13,000 tokens), so about $0.0015 a message before OpenAI's discount for repeated input. If Gujarati answers are weak, try `gpt-4.1-mini` (about 4× the price). |
+   | `OPENAI_MODEL` | optional. Default `gpt-4.1-mini` (OpenAI retired `gpt-4.1-nano`). Each message sends the guide (about 13,000 tokens), so roughly $0.005 a message before OpenAI's discount for repeated input. |
    | `SARVAM_API_KEY` | dashboard.sarvam.ai → API keys (speech to text) |
    | `SARVAM_MODEL` | optional. Default `saarika:v2.5` |
    | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | run `npx web-push generate-vapid-keys` once on your computer and paste both. Never change them: every phone would have to turn notifications on again. |
