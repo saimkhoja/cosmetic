@@ -2332,6 +2332,39 @@ select t.as('00000000-0000-0000-0000-00000000000a');
 select t.fails(format($$select public.set_by_weight('%s', false)$$, t.get('apple')), 'decimals', 'an item with stock in decimals stays sold by weight until it is counted');
 reset role;
 
+-- ---------- QS-0001: returns of an item sold by weight, in decimals ----------
+select t.put('kg_shop', (select qty::text from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('apple')::uuid));
+select t.put('kg_wh', (select wh_qty::text from products where id = t.get('apple')::uuid));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.create_return('{"reason":"Gone soft","lines":[{"product_id":"%s","qty":0.5555}]}')$$, t.get('apple')), 'at most 3 decimals', 'a return weight has at most 3 decimals');
+select t.put('kret1', public.create_return(jsonb_build_object('reason', 'Gone soft', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('apple'), 'qty', 0.5))))->>'id');
+select t.put('kret2', public.create_return(jsonb_build_object('reason', 'Bruised', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('apple'), 'qty', '0.75'))))->>'id');
+select t.put('kret3', public.create_return(jsonb_build_object('reason', 'Weighed wrong', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('apple'), 'qty', 0.125))))->>'id');
+reset role;
+select t.ok((select qty from return_items where return_id = t.get('kret1')::uuid) = 0.5 and (select qty from return_items where return_id = t.get('kret2')::uuid) = 0.75,
+  'the Shop Admin sends back 0.5 kg and 0.75 kg of an item sold by weight');
+select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('apple')::uuid) = t.get('kg_shop')::numeric - 1.375, 'the 1.375 kg leave the shop stock');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select public.cancel_return(t.get('kret3')::uuid, 'Kept after all');
+reset role;
+select t.ok((select qty from shop_stock where shop_id = t.get('gom')::uuid and product_id = t.get('apple')::uuid) = t.get('kg_shop')::numeric - 1.25, 'a cancelled return of 0.125 kg puts it back');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000b');
+select t.fails(format($$select public.receive_return('%s', '[{"product_id":"%s","qty":0.4}]', '')$$, t.get('kret1'), t.get('apple')), 'arrived short', 'a short return by weight needs a note');
+select t.fails(format($$select public.receive_return('%s', '[{"product_id":"%s","qty":0.6}]', 'too much')$$, t.get('kret1'), t.get('apple')), 'more than was sent', 'more than was sent is refused');
+select t.ok((public.receive_return(t.get('kret1')::uuid, jsonb_build_array(jsonb_build_object('product_id', t.get('apple'), 'qty', 0.4)), 'Some dried out')->>'received')::numeric = 0.4, 'the store receives 0.4 kg of the 0.5 kg');
+reset role;
+select t.ok((select wh_qty from products where id = t.get('apple')::uuid) = t.get('kg_wh')::numeric + 0.4, 'the central store stock goes up by 0.4 kg');
+select t.ok(t.logged('Return ' || (select no from shop_returns where id = t.get('kret1')::uuid) || ' received: 0.4 of 0.5 units, Some dried out'), 'the activity log shows the weights');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.ok((public.decide_return(jsonb_build_object('id', t.get('kret2'), 'outcome', 'writeoff', 'lines', jsonb_build_array(jsonb_build_object('product_id', t.get('apple'), 'qty', '0.75'))))->>'received')::numeric = 0.75,
+  'the Admin decides on a return of 0.75 kg');
+reset role;
+select t.ok((select received_qty from return_items where return_id = t.get('kret2')::uuid) = 0.75 and t.unbalanced() = 0, 'returns by weight keep the books balanced');
+
 -- ===== admin sees everything; disabled users are shut out =====
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000a');
