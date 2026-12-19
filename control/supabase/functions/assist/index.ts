@@ -1,4 +1,4 @@
-// QuickSales Assist: the clients' help chat (assist/README.md). Runs on the CONTROL project, with Verify JWT off:
+// QS Intelligence (QuickSales Assist): the clients' help chat (assist/README.md). Runs on the CONTROL project, with Verify JWT off:
 // the caller signs in to their OWN client database, and this function checks that login there itself.
 //
 // Every call: Authorization: Bearer <the client's login token>, x-tenant: <their subdomain>. Only an active
@@ -118,7 +118,7 @@ const SCHEMA = {
 };
 
 export function systemPrompt(c: Ctx, shopName: string | null, snapshot: unknown) {
-  return `You are QuickSales Assist, the help chat inside QuickSales, a retail and stock app. You talk to ${c.me.name}, the ${ROLE_LABEL[c.me.role]}${shopName ? ` of the shop "${shopName}"` : ''} at the business "${c.tenant.name}".
+  return `You are QS Intelligence, the help chat inside QuickSales, a retail and stock app. You talk to ${c.me.name}, the ${ROLE_LABEL[c.me.role]}${shopName ? ` of the shop "${shopName}"` : ''} at the business "${c.tenant.name}".
 
 Sort the person's LATEST message into one kind, and write "reply":
 - "answer": a question about how to use QuickSales, or about how their shop is set up. Answer from the GUIDE and SHOP SETTINGS below and nothing else. Name the tabs, windows and buttons in English exactly as the guide writes them (e.g. "Settings → Loyalty"). Use SHOP SETTINGS to say what is on or off for them (e.g. "Loyalty is off: the Admin turns it on in Settings → Loyalty"). Only the Admin has the Settings tab: tell a Shop Admin to ask their Admin. If the guide does not cover it, say you are not sure, and that they can describe what they need as a change request.

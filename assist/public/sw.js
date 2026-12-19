@@ -1,4 +1,4 @@
-// QuickSales Assist service worker: shows "your change is live" notifications, and keeps the app shell so the app
+// QS Intelligence service worker: shows "your change is live" notifications, and keeps the app shell so the app
 // opens quickly. Questions themselves always need the internet.
 const CACHE = 'assist-shell-v1';
 
@@ -22,7 +22,7 @@ self.addEventListener('fetch', (e) => {
 });
 
 self.addEventListener('push', (e) => {
-  let m = { title: 'QuickSales Assist', body: '', tag: 'assist' };
+  let m = { title: 'QS Intelligence', body: '', tag: 'assist' };
   try { m = { ...m, ...e.data.json() }; } catch { /* a plain message */ }
   e.waitUntil(self.registration.showNotification(m.title, { body: m.body, tag: m.tag, icon: '/icon-192.png', badge: '/icon-192.png', data: { url: '/' } }));
 });

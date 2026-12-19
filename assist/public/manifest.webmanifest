@@ -1,6 +1,6 @@
 {
-  "name": "QuickSales Assist",
-  "short_name": "QS Assist",
+  "name": "QS Intelligence",
+  "short_name": "QS Intelligence",
   "description": "Ask how to do something in QuickSales, or ask for a change. Gujarati or English, typed or spoken.",
   "start_url": "/",
   "scope": "/",

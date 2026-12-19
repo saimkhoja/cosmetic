@@ -1,4 +1,6 @@
-# QuickSales Assist
+# QS Intelligence
+
+The app clients see is called **QS Intelligence**. In the code it is "Assist": the `assist/` folder, the `assist` and `assist-live` functions, the `assist_*` tables and the address `assist.getquicksales.com`.
 
 A small app clients add to their phone's Home Screen. One chat screen: they type, or hold the mic and speak, in
 Gujarati or English.

@@ -2,7 +2,7 @@
 export type UiLang = 'en' | 'gu';
 
 const en = {
-  title: 'QuickSales Assist',
+  title: 'QS Intelligence',
   intro: 'Ask how to do something in QuickSales, or tell us what you want changed. Type, or hold the mic and speak, in Gujarati or English.',
   shop: 'Shop address',
   shopHint: 'The first part of your QuickSales address, e.g. sapcongo for sapcongo.getquicksales.com',
@@ -31,7 +31,7 @@ const en = {
     tenant: 'No QuickSales shop has this address.',
     suspended: 'This QuickSales account is switched off.',
     login: 'Wrong username or password.',
-    role: 'Only the Admin and Shop Admins can use Assist.',
+    role: 'Only the Admin and Shop Admins can use QS Intelligence.',
     busy: 'Too many messages today. Please try again tomorrow.',
     ai: 'The assistant could not answer just now. Please try again.',
     stt: 'The voice could not be written down. Please try again or type.',
@@ -41,7 +41,7 @@ const en = {
 };
 
 const gu: typeof en = {
-  title: 'QuickSales Assist',
+  title: 'QS Intelligence',
   intro: 'QuickSales માં કંઈ કેવી રીતે કરવું તે પૂછો, અથવા શું બદલવું છે તે કહો. ગુજરાતી કે અંગ્રેજીમાં લખો, અથવા માઈક દબાવી રાખીને બોલો.',
   shop: 'દુકાનનું સરનામું',
   shopHint: 'તમારા QuickSales સરનામાનો પહેલો ભાગ, દા.ત. sapcongo.getquicksales.com માટે sapcongo',
@@ -70,7 +70,7 @@ const gu: typeof en = {
     tenant: 'આ સરનામાની કોઈ QuickSales દુકાન નથી.',
     suspended: 'આ QuickSales ખાતું બંધ છે.',
     login: 'યુઝરનેમ કે પાસવર્ડ ખોટો છે.',
-    role: 'Assist ફક્ત Admin અને Shop Admin વાપરી શકે છે.',
+    role: 'QS Intelligence ફક્ત Admin અને Shop Admin વાપરી શકે છે.',
     busy: 'આજે ઘણા સંદેશા થઈ ગયા. કાલે ફરી પ્રયત્ન કરો.',
     ai: 'અત્યારે જવાબ મળી શક્યો નહીં. ફરી પ્રયત્ન કરો.',
     stt: 'અવાજ લખી શકાયો નહીં. ફરી પ્રયત્ન કરો અથવા લખો.',
