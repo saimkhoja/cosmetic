@@ -1,6 +1,6 @@
 // QS Intelligence service worker: shows "your change is live" notifications, and keeps the app shell so the app
 // opens quickly. Questions themselves always need the internet.
-const CACHE = 'assist-shell-v2';
+const CACHE = 'assist-shell-v3';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/icon.svg', '/manifest.webmanifest'])).then(() => self.skipWaiting()));

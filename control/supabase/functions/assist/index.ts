@@ -13,7 +13,7 @@
 //
 // Secrets (control project → Edge Functions → Secrets):
 //   OPENAI_API_KEY      the AI that sorts and answers messages
-//   OPENAI_MODEL        optional; default gpt-4.1-nano (the cheapest that follows the answer format)
+//   OPENAI_MODEL        optional; default gpt-4.1-mini (gpt-4.1-nano was retired by OpenAI)
 //   SARVAM_API_KEY      speech to text
 //   SARVAM_MODEL        optional; default saarika:v2.5
 //   VAPID_PUBLIC_KEY    the push key the phones subscribe with (assist-live sends with the private half)
@@ -154,7 +154,7 @@ async function askAI(system: string, history: Turn[], message: string): Promise<
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: env('OPENAI_MODEL', 'gpt-4.1-nano'),
+      model: env('OPENAI_MODEL', 'gpt-4.1-mini'),
       messages: [{ role: 'system', content: system }, ...history.map((t) => ({ role: t.role, content: t.text })), { role: 'user', content: message }],
       response_format: { type: 'json_schema', json_schema: { name: 'assist_reply', strict: true, schema: SCHEMA } },
       max_completion_tokens: 1500,
@@ -232,7 +232,9 @@ async function transcribe(form: FormData) {
   const key = env('SARVAM_API_KEY');
   if (!key) throw new Refused('stt_unconfigured', 503);
   const out = new FormData();
-  out.set('file', file, file.name || 'speech.webm');
+  // the app sends 16 kHz mono WAV; Sarvam refuses a type with parameters such as "audio/webm;codecs=opus"
+  const type = (file.type || 'audio/wav').split(';')[0].trim().toLowerCase();
+  out.set('file', new File([file], file.name || 'speech.wav', { type }));
   out.set('model', env('SARVAM_MODEL', 'saarika:v2.5'));
   out.set('language_code', 'unknown');   // Sarvam finds the language: Gujarati, English or both mixed
   const res = await fetch(env('SARVAM_API_URL', 'https://api.sarvam.ai/speech-to-text'), {   // the URL is overridden only by the tests

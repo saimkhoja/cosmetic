@@ -44,7 +44,7 @@ const clientCalls: { method: string; path: string }[] = [];
 // ---- OpenAI, Sarvam, the push service ------------------------------------------------------------------------------
 const aiAnswers: unknown[] = [];
 const aiCalls: { model: string; messages: { role: string; content: string }[]; response_format: { type: string } }[] = [];
-const sttCalls: { key: string | null; model: string; language: string; size: number }[] = [];
+const sttCalls: { key: string | null; model: string; language: string; size: number; type: string }[] = [];
 const pushes: { endpoint: string; headers: Headers; body: Uint8Array<ArrayBuffer> }[] = [];
 let pushStatus = 201;
 
@@ -81,7 +81,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (url === 'https://api.sarvam.ai/speech-to-text') {
     const f = init!.body as FormData;
-    sttCalls.push({ key: new Headers(init?.headers).get('api-subscription-key'), model: String(f.get('model')), language: String(f.get('language_code')), size: (f.get('file') as File).size });
+    sttCalls.push({ key: new Headers(init?.headers).get('api-subscription-key'), model: String(f.get('model')), language: String(f.get('language_code')), size: (f.get('file') as File).size, type: (f.get('file') as File).type });
     return Response.json({ request_id: 'r1', transcript: 'લોયલ્ટી કાર્ડ કેવી રીતે ચાલુ કરું?', language_code: 'gu-IN' });
   }
   if (url.startsWith('https://fcm.googleapis.com/')) {
@@ -133,7 +133,7 @@ Deno.test('a how-to question is answered from the guide and the shop\'s settings
   assertEquals(res.status, 200);
   assertEquals(await res.json(), { kind: 'answer', lang: 'en', reply: 'Loyalty is off. Ask your Admin to turn it on in Settings → Loyalty.' });
   const sent = aiCalls[0];
-  assertEquals(sent.model, 'gpt-4.1-nano');
+  assertEquals(sent.model, 'gpt-4.1-mini');
   assertEquals(sent.response_format.type, 'json_schema');
   const system = sent.messages[0].content;
   assertStringIncludes(system, 'Raj Patel, the Shop Admin of the shop "Gombe" at the business "Shah Cosmetics"');
@@ -199,11 +199,17 @@ Deno.test('the AI failing is reported, not saved', async () => {
 Deno.test('voice: the recording goes to Sarvam, which finds the language', async () => {
   const form = new FormData();
   form.set('action', 'transcribe');
-  form.set('file', new File([new Uint8Array(2000)], 'speech.webm', { type: 'audio/webm' }));
+  form.set('file', new File([new Uint8Array(2000)], 'speech.wav', { type: 'audio/wav' }));
   const res = await assist.handle(new Request('http://control.test/functions/v1/assist', { method: 'POST', body: form, headers: { Origin: ORIGIN, Authorization: 'Bearer tok-shopadmin', 'x-tenant': 'as-fn' } }));
   assertEquals(res.status, 200);
   assertEquals(await res.json(), { text: 'લોયલ્ટી કાર્ડ કેવી રીતે ચાલુ કરું?', lang: 'gu' });
-  assertEquals(sttCalls.at(-1), { key: 'sv-test', model: 'saarika:v2.5', language: 'unknown', size: 2000 });
+  assertEquals(sttCalls.at(-1), { key: 'sv-test', model: 'saarika:v2.5', language: 'unknown', size: 2000, type: 'audio/wav' });
+  // Sarvam refuses a type with parameters ("audio/webm;codecs=opus"), so only the bare type is passed on
+  const old = new FormData();
+  old.set('action', 'transcribe');
+  old.set('file', new File([new Uint8Array(10)], 'speech.mp4', { type: 'audio/mp4;codecs=mp4a.40.2' }));
+  assertEquals((await assist.handle(new Request('http://x/', { method: 'POST', body: old, headers: { Authorization: 'Bearer tok-shopadmin', 'x-tenant': 'as-fn' } }))).status, 200);
+  assertEquals(sttCalls.at(-1)?.type, 'audio/mp4');
   const big = new FormData();
   big.set('action', 'transcribe');
   big.set('file', new File([new Uint8Array(3_000_001)], 'x.webm'));
