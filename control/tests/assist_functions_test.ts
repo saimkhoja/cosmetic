@@ -272,7 +272,7 @@ Deno.test('a phone subscribes; only real push services are accepted', async () =
 const livePost = (body: unknown, secret = 'live-secret-0123456789abcdefghij') =>
   live.handle(new Request('http://control.test/functions/v1/assist-live', { method: 'POST', body: JSON.stringify(body), headers: { 'x-assist-secret': secret } }));
 
-Deno.test('assist-live: a merged tag tells the person who asked, in their language, once', async () => {
+Deno.test('assist-live: a merged tag tells the person who asked, in English, once', async () => {
   const tag = (await psql(`select tag from public.assist_requests where subdomain = 'as-fn' and username = 'raj' order by id limit 1`)).stdout;
   assertEquals((await livePost({ tags: [tag] }, 'wrong-secret')).status, 403);
   pushes.length = 0;
@@ -283,7 +283,7 @@ Deno.test('assist-live: a merged tag tells the person who asked, in their langua
   assertEquals(pushes[0].endpoint, 'https://fcm.googleapis.com/fcm/send/raj-phone');
   assertEquals(pushes[0].headers.get('Content-Encoding'), 'aes128gcm');
   assertMatch(pushes[0].headers.get('Authorization')!, /^vapid t=.+, k=/);
-  assertEquals(await openMessage(pushes[0].body), { title: 'તમારો ફેરફાર હવે લાઈવ છે ✅', body: `${tag}: દૈનિક રિપોર્ટમાં દરેક વસ્તુનો નફો`, tag });
+  assertEquals(await openMessage(pushes[0].body), { title: 'Your change is live ✅', body: `${tag}: Show the profit per item on the shop's daily sales report.`, tag });
   assertEquals((await psql(`select status from public.assist_requests where tag = '${tag}'`)).stdout, 'live');
   // the next deploy of the same commit tells nobody again
   assertEquals((await (await livePost({ tags: [tag] })).json()).live, []);

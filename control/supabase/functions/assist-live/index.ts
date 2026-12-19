@@ -17,11 +17,10 @@ interface Done {
   push: { endpoint: string; p256dh: string; auth: string; lang: 'gu' | 'en' }[];
 }
 
-export function liveMessage(d: Done, lang: 'gu' | 'en') {
-  const what = (lang === d.lang && d.summary_client) || (lang === 'en' ? d.summary_en : d.summary_client || d.summary_en);
-  return lang === 'gu'
-    ? { title: 'તમારો ફેરફાર હવે લાઈવ છે ✅', body: `${d.tag}: ${what}`, tag: d.tag }
-    : { title: 'Your change is live ✅', body: `${d.tag}: ${what}`, tag: d.tag };
+/** Always in English, whatever language the request was made in or the phone uses (Saim's choice): the English
+ *  summary of the change, the one the developer built from. */
+export function liveMessage(d: Pick<Done, 'tag' | 'summary_en'>) {
+  return { title: 'Your change is live ✅', body: `${d.tag}: ${d.summary_en}`, tag: d.tag };
 }
 
 export async function handle(req: Request): Promise<Response> {
@@ -41,7 +40,7 @@ export async function handle(req: Request): Promise<Response> {
     let sent = 0;
     for (const p of d.push) {
       if (!vapid) break;
-      const r = await sendPush(p, liveMessage(d, p.lang), vapid);
+      const r = await sendPush(p, liveMessage(d), vapid);
       if (r === 'ok') sent++;
       if (r === 'gone') await rpc('assist_drop_push', { p_endpoint: p.endpoint }).catch(() => undefined);
     }
