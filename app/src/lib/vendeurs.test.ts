@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditWarnings, ddmm, saleLine, saleTotals, vendeurPayment } from './vendeurs';
+import { addSaleRow, creditWarnings, ddmm, mergeSaleRows, saleLine, saleTotals, vendeurPayment } from './vendeurs';
 import type { VendeurState } from './types';
 
 const base: VendeurState & { name: string; credit_limit_usd: number } = { name: 'Papa Jean', credit_limit_usd: 100, balance: 20, available: 80, over_limit: false,
@@ -57,5 +57,31 @@ describe('a sale to a vendeur', () => {
     expect(t.usd).toBe(78.86);
     expect(t.units).toBe(8);
     expect(t.cdf).toBe(108486 + 2 * 37280 + 3 * 233);
+  });
+});
+
+describe('QS-0002: the same item added again to a sale to a vendeur', () => {
+  it('adds a new line once the item has a quantity, so the quantities add up', () => {
+    let r = addSaleRow([], 'p1', 0, 'a');
+    expect(r.rows).toEqual([{ key: 'a', pid: 'p1', ui: 0, qty: '1', again: false }]);
+    r = addSaleRow(r.rows.map((x) => ({ ...x, qty: '5' })), 'p1', 0, 'b');
+    expect(r.focus).toBe('b');
+    expect(r.rows.map((x) => [x.key, x.qty, x.again])).toEqual([['a', '5', false], ['b', '1', true]]);
+    // typing 3 in the new line: 8 in all, never 3
+    const typed = r.rows.map((x) => (x.key === 'b' ? { ...x, qty: '3' } : x));
+    expect(mergeSaleRows(typed)).toEqual([{ pid: 'p1', ui: 0, qty: 8 }]);
+  });
+  it('fills a line still without a quantity instead of adding one', () => {
+    const r = addSaleRow([{ key: 'a', pid: 'p1', ui: 0, qty: '' }], 'p1', 0, 'b');
+    expect(r.rows).toEqual([{ key: 'a', pid: 'p1', ui: 0, qty: '1' }]);
+    expect(r.focus).toBe('a');
+  });
+  it('keeps other units and items apart, in the order first added, with decimals', () => {
+    const rows = [
+      { key: 'a', pid: 'p1', ui: 0, qty: '2' }, { key: 'b', pid: 'p2', ui: 0, qty: '0.25' },
+      { key: 'c', pid: 'p1', ui: 1, qty: '1' }, { key: 'd', pid: 'p2', ui: 0, qty: '0,5' }, { key: 'e', pid: 'p1', ui: 0, qty: '' },
+    ];
+    expect(mergeSaleRows(rows)).toEqual([{ pid: 'p1', ui: 0, qty: 2 }, { pid: 'p2', ui: 0, qty: 0.75 }, { pid: 'p1', ui: 1, qty: 1 }]);
+    expect(addSaleRow(rows, 'p3', 0, 'f').rows.at(-1)).toEqual({ key: 'f', pid: 'p3', ui: 0, qty: '1', again: false });
   });
 });

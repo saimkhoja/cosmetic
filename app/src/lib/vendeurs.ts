@@ -52,3 +52,28 @@ export function saleLine(p: Pick<Product, 'id'>, u: Unit, qty: number, ir: numbe
 export function saleTotals(lines: { usd: number; cdf: number; qty: number }[]) {
   return { usd: c2(lines.reduce((a, l) => a + l.usd, 0)), cdf: lines.reduce((a, l) => a + l.cdf, 0), units: lines.reduce((a, l) => a + l.qty, 0) };
 }
+
+/** A line being entered in a sale to a vendeur: an item in one of its units, with the quantity as typed. An item and
+ *  unit can have more lines: `again` marks one added after it already had a quantity. */
+export type SaleRow = { key: string; pid: string; ui: number; qty: string; again?: boolean };
+const rowQty = (q: string) => Math.round(Math.max(0, Number(String(q).replace(',', '.')) || 0) * 1000) / 1000;
+
+/** QS-0002: adding an item (and unit) that is already in the sale, as in goods in. If its line still has no
+ *  quantity, that line gets 1; once it has one, a NEW line of 1 is added, so a quantity typed before is never replaced:
+ *  the vendeur gets both. Returns the rows and the key of the line whose quantity to type next. */
+export function addSaleRow(rows: SaleRow[], pid: string, ui: number, key: string): { rows: SaleRow[]; focus: string } {
+  const same = rows.filter((r) => r.pid === pid && r.ui === ui);
+  const empty = same.find((r) => rowQty(r.qty) === 0);
+  if (empty) return { rows: rows.map((r) => (r === empty ? { ...r, qty: '1' } : r)), focus: empty.key };
+  return { rows: [...rows, { key, pid, ui, qty: '1', again: same.length > 0 }], focus: key };
+}
+
+/** The lines of an item and unit together, in the order first added: what goes on the invoice and is owed. */
+export function mergeSaleRows(rows: SaleRow[]): { pid: string; ui: number; qty: number }[] {
+  const out = new Map<string, { pid: string; ui: number; qty: number }>();
+  for (const r of rows) {
+    const k = `${r.pid}|${r.ui}`, q = rowQty(r.qty), had = out.get(k);
+    out.set(k, { pid: r.pid, ui: r.ui, qty: Math.round(((had?.qty ?? 0) + q) * 1000) / 1000 });
+  }
+  return [...out.values()];
+}

@@ -16,7 +16,7 @@ import { bookRate, dt, fCDF, fUSD, ld, sum, today } from '../lib/format';
 import { printHTML, promoReportHTML, receiptHTML, saleCopies, vendeurPaymentHTML, vendeurStatementHTML } from '../lib/print';
 import { Dual2, Empty, goTo, Head, Kpi, Modal, Note, num, useAction, useToast } from '../components/ui';
 import { findByCode } from '../lib/items';
-import { creditWarnings, ddmm, saleLine, saleTotals, vendeurPayment } from '../lib/vendeurs';
+import { addSaleRow, creditWarnings, ddmm, mergeSaleRows, saleLine, saleTotals, vendeurPayment, type SaleRow } from '../lib/vendeurs';
 import type { Invoice, Product, PromoData, PromoReport, Shop, Vendeur, VendeurPaid, VendeurState, VendeurStatement } from '../lib/types';
 import { CollectionsModal, DebtorsModal, ExcelBtn } from '../components/AdminReports';
 
@@ -376,8 +376,6 @@ export function PromoReportModal({ month: m0, shopName: name0, shop, onClose }: 
 
 /** At the till: give the goods in the sale on credit to a vendeur, with promo items if any. Warns (but allows) when the
  *  vendeur is overdue or the goods take them over the credit limit. */
-/** A line being sold: an item, the unit it is sold by, how many. */
-type SaleRow = { pid: string; ui: number; qty: string };
 const unitKey = (u: Unit) => (u.piece ? 'piece' : u.u);
 
 /** A sale to a vendeur, on credit: the vendeur, the items and quantities. Each line is the item's selling price in USD
@@ -412,7 +410,12 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
   const stops = found.flatMap((p) => sellUnits(p).map((_, ui) => ({ p, ui }))), on = Math.min(hi, Math.max(0, stops.length - 1));
   const lines = rows.map((r) => { const p = byId.get(r.pid), u = p ? sellUnits(p)[r.ui] : undefined; return p && u ? { r, p, u, ...saleLine(p, u, qtyOf(r.qty), ir) } : null; })
     .filter((x): x is NonNullable<typeof x> => !!x);
-  const T = saleTotals(lines.filter((l) => l.qty > 0));
+  // QS-0002: an item added again is a line of its own; on the invoice, in the total and to the server, an item and unit
+  // are one line with all its quantities added up
+  const merged = mergeSaleRows(rows).map((m) => { const p = byId.get(m.pid), u = p ? sellUnits(p)[m.ui] : undefined; return p && u ? { p, u, ui: m.ui, ...saleLine(p, u, m.qty, ir) } : null; })
+    .filter((x): x is NonNullable<typeof x> => !!x && x.qty > 0);
+  const allOf = (r: SaleRow) => merged.find((m) => m.p.id === r.pid && m.ui === r.ui)?.qty ?? 0;
+  const T = saleTotals(merged);
   const warns = v ? creditWarnings(v, T.usd) : [];
   const due = v ? ld(new Date(day + 'T12:00:00').getTime() + v.credit_days * 864e5) : '';
   // "Sell only what is in stock" (Settings): a credit sale stops at what the shop (or the central store) holds
@@ -421,9 +424,12 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
   const add = (p: Product, ui: number) => {
     const u = sellUnits(p)[ui];
     if (stockOnly && u && !u.piece && baseOf(p.id) + u.mult > stockOf(p.id)) { toast(stockOf(p.id) > 0 ? `${p.name}: only ${stockOf(p.id)} ${p.stock_unit} left in the ${where}` : `${p.name}: none left in the ${where}`, 'bad'); return; }
-    setRows((rs) => { const i = rs.findIndex((r) => r.pid === p.id && r.ui === ui); return i >= 0 ? rs.map((r, k) => (k === i ? { ...r, qty: String(Math.round((qtyOf(r.qty) + 1) * 1000) / 1000) } : r)) : [...rs, { pid: p.id, ui, qty: '1' }]; });
-    // as in goods in: the search is cleared and the cursor goes to the line's quantity; Enter there comes back
-    setQ(''); setHi(0); setTimeout(() => goTo(document.getElementById(`sq-${p.id}-${ui}`)), 30);
+    // QS-0002, as in goods in: an item that already has a quantity gets a new line of 1, so what is typed next is added
+    // to it and never replaces it
+    const next = addSaleRow(rows, p.id, ui, `${p.id}#${Math.random().toString(36).slice(2, 8)}`);
+    setRows(next.rows);
+    // the search is cleared and the cursor goes to the line's quantity; Enter there comes back
+    setQ(''); setHi(0); setTimeout(() => goTo(document.getElementById(`sq-${next.focus}`)), 30);
   };
   // the keyboard: in the vendeur search, Down and Up choose, Enter takes the vendeur and goes to the item search; in the
   // item search, Down and Up go through the items found and their units, Enter adds 1 (a barcode: its first unit)
@@ -450,7 +456,7 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
   const drop = (k: number) => setRows((rs) => rs.filter((_, i) => i !== k));
   const go = () => a.run(async () => {
     if (!v) throw new Error('Choose the vendeur');
-    const sold = lines.filter((l) => l.qty > 0);
+    const sold = merged;
     if (!sold.length) throw new Error('Add at least one item with a quantity');
     if (!day || day > today()) throw new Error('Choose the date of the sale: today or a day before');
     if (irOff) throw new Error(`Check the internal rate: ${fCDF(ir)} is far from the internal rate (${fCDF(book)})`);
@@ -520,9 +526,9 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
         <div className="salecart">
           <h4 style={{ margin: '0 0 8px' }}>In this sale</h4>
           {!lines.length ? <Empty i="cart" t="Add items from the left" /> : <div className="tw"><table className="t" id="saletable" style={{ fontSize: 13.5 }}><thead><tr><th>Item</th><th style={{ width: 86 }}>Qty</th><th className="r">Price</th><th className="r">Amount</th><th /></tr></thead><tbody>
-            {lines.map((l, k) => <tr key={l.r.pid + l.r.ui}>
-              <td><b>{l.p.name}</b><div className="code">{unitLabel(l.u)}{stockOf(l.p.id) < l.qty * (l.u.piece ? 0 : l.u.mult) ? <span className="bad"> · {stockOf(l.p.id)} in {where}</span> : null}</div></td>
-              <td><input id={`sq-${l.r.pid}-${l.r.ui}`} className="input" type="number" min="0" step="any" inputMode={l.u.piece ? 'numeric' : 'decimal'} value={l.r.qty} style={{ minHeight: 38, padding: '0 8px' }} onChange={(e) => setQty(k, e.target.value)} onKeyDown={backToSearch} aria-label={`Quantity of ${l.p.name}`} /></td>
+            {lines.map((l, k) => <tr key={l.r.key} className={l.r.again ? 'dup' : ''}>
+              <td><b>{l.p.name}</b><div className="code">{unitLabel(l.u)}{l.r.again ? <> · added again, <b>{allOf(l.r)}</b> in all</> : null}{stockOf(l.p.id) < baseOf(l.p.id) ? <span className="bad"> · {stockOf(l.p.id)} in {where}</span> : null}</div></td>
+              <td><input id={`sq-${l.r.key}`} className="input" type="number" min="0" step="any" inputMode={l.u.piece ? 'numeric' : 'decimal'} value={l.r.qty} style={{ minHeight: 38, padding: '0 8px' }} onChange={(e) => setQty(k, e.target.value)} onKeyDown={backToSearch} aria-label={`Quantity of ${l.p.name}`} /></td>
               <td className="r nw">{fUSD(l.u.usd)}<div className="code">{fCDF(l.priceCdf)}</div></td>
               <td className="r nw"><b>{fUSD(l.usd)}</b></td>
               <td><button type="button" className="btn sm" onClick={() => drop(k)} title="Remove" aria-label={`Remove ${l.p.name}`}><Icon n="x" /></button></td></tr>)}
