@@ -8,7 +8,7 @@
 //   VAPID_SUBJECT       e.g. mailto:you@getquicksales.com (push services contact this if something goes wrong)
 
 import { env, rpc, sameSecret } from '../_shared/control.ts';
-import { sendPush } from '../_shared/webpush.ts';
+import { sendPush, vapidFrom } from '../_shared/webpush.ts';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -35,17 +35,17 @@ export async function handle(req: Request): Promise<Response> {
   if (!tags.length) return json({ ok: true, live: [] });
 
   const done = await rpc<Done[]>('assist_mark_live', { p_tags: tags });
-  const vapid = { publicKey: env('VAPID_PUBLIC_KEY'), privateKey: env('VAPID_PRIVATE_KEY'), subject: env('VAPID_SUBJECT', 'mailto:hello@getquicksales.com') };
+  const vapid = vapidFrom(env);
   const report: { tag: string; subdomain: string; sent: number; phones: number }[] = [];
   for (const d of done) {
     let sent = 0;
     for (const p of d.push) {
-      if (!vapid.publicKey || !vapid.privateKey) break;
+      if (!vapid) break;
       const r = await sendPush(p, liveMessage(d, p.lang), vapid);
       if (r === 'ok') sent++;
       if (r === 'gone') await rpc('assist_drop_push', { p_endpoint: p.endpoint }).catch(() => undefined);
     }
-    if (d.push.length && (!vapid.publicKey || !vapid.privateKey)) console.warn('VAPID keys not set: nobody was told');
+    if (d.push.length && !vapid) console.warn('No usable VAPID keys: nobody was told');
     report.push({ tag: d.tag, subdomain: d.subdomain, sent, phones: d.push.length });
   }
   return json({ ok: true, live: report });

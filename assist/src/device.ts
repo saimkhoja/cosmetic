@@ -68,21 +68,46 @@ export async function pushState(): Promise<PushState> {
   if (isIos() && !isStandalone()) return 'install-first';   // iPhone allows web push only from the Home Screen app
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
   if (Notification.permission === 'denied') return 'blocked';
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await worker();
   return (await reg.pushManager.getSubscription()) && Notification.permission === 'granted' ? 'on' : 'ask';
 }
 
+/** Why turning notifications on failed, for the person and for us: a short code and the browser's own words. */
+export class PushError extends Error { constructor(public code: 'worker' | 'key' | 'subscribe', detail: string) { super(`${code}: ${detail}`); } }
+
+/** The app's service worker, registered if it is not yet; never waits forever (navigator.serviceWorker.ready would). */
+export async function worker(timeoutMs = 10_000): Promise<ServiceWorkerRegistration> {
+  const sw = navigator.serviceWorker;
+  if (!await sw.getRegistration()) await sw.register('/sw.js').catch((e: Error) => { throw new PushError('worker', e.message); });
+  let timer = 0;
+  const late = new Promise<never>((_, no) => { timer = window.setTimeout(() => no(new PushError('worker', 'the service worker did not start')), timeoutMs); });
+  try { return await Promise.race([sw.ready, late]); } finally { clearTimeout(timer); }
+}
+
+const sameBytes = (a: ArrayBuffer | null | undefined, b: Uint8Array) => !!a && a.byteLength === b.length && new Uint8Array(a).every((x, i) => x === b[i]);
+
 export function keyBytes(b64url: string): Uint8Array<ArrayBuffer> {
-  const t = b64url.replace(/-/g, '+').replace(/_/g, '/');
+  const t = b64url.replace(/[^A-Za-z0-9\-_+/]/g, '').replace(/-/g, '+').replace(/_/g, '/');
   const bin = atob(t + '='.repeat((4 - (t.length % 4)) % 4));
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
-/** Asks for permission (from a tap) and subscribes; returns the subscription for the server, or null if refused. */
-export async function turnOnPush(vapidPublicKey: string): Promise<PushSubscriptionJSON | null> {
-  if (await Notification.requestPermission() !== 'granted') return null;
-  const reg = await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(vapidPublicKey) });
+/** Subscribes this phone with our push key; returns the subscription for the server, or null if notifications are not
+ *  allowed. `ask`: ask for permission (only from a tap); otherwise only when it was already given. A subscription made
+ *  with another key (the key was changed) is replaced. Throws a PushError saying what failed. */
+export async function turnOnPush(vapidPublicKey: string, ask = true): Promise<PushSubscriptionJSON | null> {
+  const allowed = ask ? await Notification.requestPermission() : Notification.permission;
+  if (allowed !== 'granted') return null;
+  let key: Uint8Array<ArrayBuffer>;
+  try { key = keyBytes(vapidPublicKey); } catch (e) { throw new PushError('key', (e as Error).message); }
+  if (key.length !== 65 || key[0] !== 4) throw new PushError('key', `the push key is ${key.length} bytes, not 65`);
+  const reg = await worker();
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && !sameBytes(sub.options?.applicationServerKey, key)) { await sub.unsubscribe().catch(() => false); sub = null; }
+  if (!sub) {
+    try { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); }
+    catch (e) { throw new PushError('subscribe', `${(e as Error).name}: ${(e as Error).message}`); }
+  }
   return sub.toJSON();
 }
 

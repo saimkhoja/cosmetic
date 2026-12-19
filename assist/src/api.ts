@@ -78,5 +78,7 @@ export function transcribe(t: Tenant, audio: Blob) {
   f.set('file', new File([audio], `speech.${ext}`, { type: audio.type || 'audio/webm' }));
   return assist<{ text: string; lang: 'gu' | 'en' }>(t, f);
 }
-export const subscribe = (t: Tenant, subscription: PushSubscriptionJSON, lang: string) => assist<{ ok: true }>(t, { action: 'subscribe', subscription, lang });
+/** Saves this phone for "it's live" notifications. `test`: the server sends a first notification at once and says how it went. */
+export const subscribe = (t: Tenant, subscription: PushSubscriptionJSON, lang: string, test = false) =>
+  assist<{ ok: true; test?: 'ok' | 'failed' | 'gone' }>(t, { action: 'subscribe', subscription, lang, test });
 export const unsubscribe = (t: Tenant, endpoint: string) => assist<{ ok: true }>(t, { action: 'unsubscribe', endpoint });

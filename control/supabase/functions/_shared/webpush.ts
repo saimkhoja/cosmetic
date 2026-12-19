@@ -45,6 +45,31 @@ export function pushEndpointOk(endpoint: string): boolean {
 export interface Subscription { endpoint: string; p256dh: string; auth: string }
 export interface Vapid { publicKey: string; privateKey: string; subject: string }
 
+/** A key as pasted into the secrets: spaces, line breaks and quotes around it are dropped. */
+export const cleanKey = (s: string | undefined) => (s ?? '').replace(/["'\s]/g, '');
+
+/** What is wrong with a VAPID key pair ('' when nothing): the public key is 65 bytes starting 0x04, the private 32. */
+export function vapidProblem(publicKey: string, privateKey?: string): string {
+  try {
+    const pub = b64u.decode(publicKey);
+    if (pub.length !== 65 || pub[0] !== 4) return 'VAPID_PUBLIC_KEY is not a public key (paste the "Public Key" line of npx web-push generate-vapid-keys)';
+  } catch { return 'VAPID_PUBLIC_KEY is not base64url text'; }
+  if (privateKey === undefined) return '';
+  try {
+    if (b64u.decode(privateKey).length !== 32) return 'VAPID_PRIVATE_KEY is not a private key (paste the "Private Key" line)';
+  } catch { return 'VAPID_PRIVATE_KEY is not base64url text'; }
+  return '';
+}
+
+/** The push key pair from the secrets, cleaned; null (with the reason in the logs) when it is missing or wrong. */
+export function vapidFrom(get: (name: string) => string | undefined): Vapid | null {
+  const v = { publicKey: cleanKey(get('VAPID_PUBLIC_KEY')), privateKey: cleanKey(get('VAPID_PRIVATE_KEY')), subject: (get('VAPID_SUBJECT') ?? '').trim() || 'mailto:hello@getquicksales.com' };
+  if (!v.publicKey || !v.privateKey) { console.warn('VAPID keys not set: no notifications'); return null; }
+  const problem = vapidProblem(v.publicKey, v.privateKey);
+  if (problem) { console.error(problem); return null; }
+  return v;
+}
+
 /** Encrypts a payload for one subscription: the request body, as RFC 8291 says. `salt` and `local` only for tests. */
 export async function encrypt(sub: Subscription, payload: Uint8Array, opts: { salt?: Bytes; local?: CryptoKeyPair } = {}) {
   const uaPublic = b64u.decode(sub.p256dh), authSecret = b64u.decode(sub.auth);
