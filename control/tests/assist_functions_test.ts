@@ -75,6 +75,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     // the shop's own data, for QS Intelligence's look-ups
     if (path.startsWith('/rest/v1/invoices?')) return Response.json(INVOICES);
     if (path.startsWith('/rest/v1/rpc/item_sales?')) return Response.json({ items: [{ name: 'Lipstick Red', qty: 40, total: 456000, cost_usd: 2.1, profit_usd: 120 }] });
+    if (path.startsWith('/rest/v1/rpc/item_insights')) return Response.json({ weeks: 8, columns: ['name', 'weekly'], rows: Array.from({ length: 900 }, (_, i) => [`Item ${i}`, [1, 2, 3, 4, 5, 6, 7, 8]]) });
     if (path.startsWith('/rest/v1/rpc/sales_report')) return Response.json({ message: 'Choose the dates' }, { status: 400 });
     if (path.startsWith('/rest/v1/stock_arrivals?')) return Response.json({ message: 'JWT expired' }, { status: 401 });
     return new Response('not found', { status: 404 });
@@ -385,7 +386,7 @@ Deno.test('data: a bill is looked up with the Shop Admin\'s own login, read only
   const reports = aiCalls[0].tools!.find((t) => t.function.name === 'run_report')!.function.parameters.properties.report.enum!;
   assert(tables.includes('invoices') && tables.includes('stock_arrivals') && tables.includes('shop_stock'));
   for (const t of ['product_costs', 'vouchers', 'accounts', 'audit_log', 'shop_passcodes', 'open_sales', 'shift_closes']) assert(!tables.includes(t), t);
-  assert(reports.includes('sales_report') && reports.includes('vendeur_list'));
+  assert(reports.includes('item_insights') && reports.includes('sales_report') && reports.includes('vendeur_list'));
   for (const r of ['item_sales', 'item_ranks', 'stock_report', 'vendeur_collections', 'profit_loss', 'balance_sheet', 'setup_needed']) assert(!reports.includes(r), r);
   const system = aiCalls[0].messages[0].content;
   assertStringIncludes(system, '<your_data>');
@@ -473,6 +474,24 @@ Deno.test('a fix that still fails is not repeated: the chat offers to pass the f
   const saved = JSON.parse((await psql(`select json_build_object('summary', summary_en, 'original', original) from public.assist_requests where tag = '${r2.request.tag}'`)).stdout);
   assertStringIncludes(saved.summary, 'New return refuses 0.5 kg');
   assertEquals(saved.original, ['It is already ticked and I typed 0.5, still "Enter a quantity for at least one item"', 'yes']);
+});
+
+Deno.test('insights: restock and dead stock advice starts from item_insights, with room for a long list', async () => {
+  aiCalls.length = 0; clientCalls.length = 0;
+  lookFor(['run_report', { report: 'item_insights', args: [{ name: 'p_weeks', value: '8' }] }]);
+  ai('answer', 'Restock Item 1.');
+  await call('tok-shopadmin', { action: 'chat', message: 'what should I restock for next month, and what is dead stock?' });
+  assertEquals(clientCalls.filter((x) => x.path.startsWith('/rest/v1/rpc/')), [{ method: 'GET', path: '/rest/v1/rpc/item_insights?p_weeks=8' }]);
+  const [out] = toolOut(1);
+  assertEquals(out.result.rows.length, 900);                 // ~40 000 characters: more than other look-ups may return
+  const shopSystem = aiCalls[0].messages[0].content;
+  assertStringIncludes(shopSystem, 'INSIGHTS AND DECISIONS');
+  assertStringIncludes(shopSystem, 'Supplier bills and credit are kept by the Admin');
+  assert(!shopSystem.includes('payables gives'), 'no supplier credit for a Shop Admin');
+  aiCalls.length = 0;
+  ai('answer', 'ok');
+  await call('tok-admin', { action: 'chat', message: 'a supplier bill is due, should I reorder?' });
+  assertStringIncludes(aiCalls[0].messages[0].content, 'payables gives each supplier\'s unpaid bills');
 });
 
 Deno.test('data: the shop\'s clock and the schema the AI is told', () => {

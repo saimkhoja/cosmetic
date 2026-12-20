@@ -24,7 +24,7 @@ const SHOPADMIN_TABLES = new Set([
 // (not item_sales, stock_report or vendeur_collections: QuickSales keeps them for the Admin; not item_ranks: it counts
 // every sale of the shop, also those above the Shop Admin's sales limit)
 const SHOPADMIN_REPORTS = new Set([
-  'sales_report', 'invoice_totals', 'exchange_list', 'open_sales_list',
+  'item_insights', 'sales_report', 'invoice_totals', 'exchange_list', 'open_sales_list',
   'vendeur_list', 'vendeur_statement', 'promo_report', 'promo_report_range',
   'loyalty_card', 'loyalty_cards', 'loyalty_ranges', 'shop_tills', 'shop_operators',
 ]);
@@ -105,6 +105,8 @@ export function toolsFor(role: Role) {
 export class LoginGone extends Error {}
 
 const RESULT_MAX = 40_000;
+/** item_insights lists every item that sold, came in or is in stock: room for a few hundred items. */
+const RESULT_MAX_OF: Record<string, number> = { item_insights: 150_000 };
 
 /** Takes out what a Shop Admin may not see, at any depth. */
 export function hideFor(role: Role, v: unknown): unknown {
@@ -172,6 +174,7 @@ export async function lookUp(r: Reader, role: Role, name: string, args: Record<s
   try { data = hideFor(role, JSON.parse(text)); } catch { return JSON.stringify({ error: 'unreadable answer' }); }
   const rows = Array.isArray(data) ? data.length : null;
   let out = JSON.stringify(rows === null ? { result: data } : { rows, more_may_exist: rows === p.limit, data });
-  if (out.length > RESULT_MAX) out = out.slice(0, RESULT_MAX) + ' …[cut: too long; ask for fewer columns or rows, or use a report]';
+  const max = RESULT_MAX_OF[String(args.report ?? '')] ?? RESULT_MAX;
+  if (out.length > max) out = out.slice(0, max) + ' …[cut: too long; ask for fewer columns or rows, narrow the report (e.g. p_find), or use another report]';
   return out;
 }

@@ -65,6 +65,7 @@ export const REPORTS: Record<string, string> = {
   exchange_list: "p_from date, p_to date, p_shop uuid DEFAULT NULL::uuid",
   grn_detail: "p_id uuid",
   invoice_totals: "p_shop uuid, p_from timestamp with time zone DEFAULT NULL::timestamp with time zone, p_to timestamp with time zone DEFAULT NULL::timestamp with time zone, p_find text DEFAULT ''::text",
+  item_insights: "p_shop uuid DEFAULT NULL::uuid, p_weeks integer DEFAULT 8, p_find text DEFAULT ''::text",
   item_ranks: "p_shop uuid DEFAULT NULL::uuid",
   item_sales: "p_from date, p_to date, p_shop uuid DEFAULT NULL::uuid, p_credit boolean DEFAULT false",
   ledger_list: "",

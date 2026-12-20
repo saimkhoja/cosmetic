@@ -12,6 +12,11 @@ Gujarati or English.
   live in their QuickSales and answers with the figures and the calculation step by step. It sees exactly what that
   person sees in QuickSales: a Shop Admin their own shop, the sales up to the limit, never costs or profit; the Admin
   everything, the books included.
+- **Insights and decisions:** forecasts for next month (an item or the whole business), what is selling well and
+  should be restocked (with a quantity), dead or slow stock not to reorder, what moved much more or less than usual
+  this week or month, and for the Admin, with a supplier bill due soon, whether to reorder, return the goods or ask
+  for more time. It starts from the client report `item_insights` (migration 102: each item's weekly sales, this
+  month against the same days of last month, stock, days of stock, last sold, last came in), and shows the numbers.
 - **Something that does not work:** Assist gives the right steps once. If the person says they did that and it still
   fails, it does not repeat itself: it checks their settings and data against how QuickSales should work, says it looks
   like a fault in QuickSales, and offers to send it to the team as a change request; "yes" saves it.
