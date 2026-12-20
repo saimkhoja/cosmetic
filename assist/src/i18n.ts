@@ -3,8 +3,8 @@ export type UiLang = 'en' | 'gu';
 
 const en = {
   title: 'QS Intelligence',
-  tagline: 'Your shop’s assistant. Ask how to do anything in QuickSales, or tell us what you’d like changed.',
-  intro: 'Ask how to do something in QuickSales, or tell us what you want changed. Type, or hold the mic and speak, in Gujarati or English.',
+  tagline: 'Your shop’s assistant. Ask about your sales, stock and bills, how to do anything in QuickSales, or tell us what you’d like changed.',
+  intro: 'Ask about your sales, stock and bills, how to do something in QuickSales, or tell us what you want changed. Type, or hold the mic and speak, in Gujarati or English.',
   shop: 'Shop address',
   shopHint: 'The first part of your QuickSales address',
   domain: '.getquicksales.com',
@@ -18,7 +18,7 @@ const en = {
   language: 'ગુજરાતી',
   greeting: (hour: number, name: string) => `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, ${name}`,
   askAnything: 'How can I help with your shop today?',
-  suggestions: ['How do I turn on loyalty points?', 'How do I export sales to Excel?', 'I’d like a change to an invoice'],
+  suggestions: ['How do I turn on loyalty points?', 'What sold most this month?', 'I’d like a change to an invoice'],
   typeHere: 'Ask anything, in Gujarati or English',
   send: 'Send',
   holdToTalk: 'Hold to talk',
@@ -65,8 +65,8 @@ const en = {
 
 const gu: typeof en = {
   title: 'QS Intelligence',
-  tagline: 'તમારી દુકાનનો સહાયક. QuickSales માં કંઈ પણ કેવી રીતે કરવું તે પૂછો, અથવા શું બદલવું છે તે કહો.',
-  intro: 'QuickSales માં કંઈ કેવી રીતે કરવું તે પૂછો, અથવા શું બદલવું છે તે કહો. ગુજરાતી કે અંગ્રેજીમાં લખો, અથવા માઈક દબાવી રાખીને બોલો.',
+  tagline: 'તમારી દુકાનનો સહાયક. તમારા વેચાણ, સ્ટોક અને બિલ વિશે પૂછો, QuickSales માં કંઈ પણ કેવી રીતે કરવું તે પૂછો, અથવા શું બદલવું છે તે કહો.',
+  intro: 'તમારા વેચાણ, સ્ટોક અને બિલ વિશે પૂછો, QuickSales માં કંઈ કેવી રીતે કરવું તે પૂછો, અથવા શું બદલવું છે તે કહો. ગુજરાતી કે અંગ્રેજીમાં લખો, અથવા માઈક દબાવી રાખીને બોલો.',
   shop: 'દુકાનનું સરનામું',
   shopHint: 'તમારા QuickSales સરનામાનો પહેલો ભાગ',
   domain: '.getquicksales.com',
@@ -80,7 +80,7 @@ const gu: typeof en = {
   language: 'English',
   greeting: (hour: number, name: string) => `${hour < 12 ? 'સુપ્રભાત' : hour < 17 ? 'નમસ્તે' : 'શુભ સાંજ'}, ${name}`,
   askAnything: 'આજે તમારી દુકાન માટે શું મદદ કરું?',
-  suggestions: ['લોયલ્ટી પોઈન્ટ કેવી રીતે ચાલુ કરું?', 'વેચાણ Excel માં કેવી રીતે કાઢું?', 'મારે ઇન્વોઇસમાં એક ફેરફાર જોઈએ છે'],
+  suggestions: ['લોયલ્ટી પોઈન્ટ કેવી રીતે ચાલુ કરું?', 'આ મહિને સૌથી વધુ શું વેચાયું?', 'મારે ઇન્વોઇસમાં એક ફેરફાર જોઈએ છે'],
   typeHere: 'ગુજરાતી કે અંગ્રેજીમાં કંઈ પણ પૂછો',
   send: 'મોકલો',
   holdToTalk: 'બોલવા માટે દબાવી રાખો',

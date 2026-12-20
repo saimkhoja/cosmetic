@@ -3175,4 +3175,29 @@ select t.fails($$select public.loyalty_card('829902459')$$, '2 loyalty cards hav
 select t.fails($$select public.loyalty_card('12-A')$$, 'phone number', 'a number that is neither a card nor a phone is refused');
 reset role;
 
+-- ---------- item insights for QS Intelligence (what to restock, dead stock) ----------
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000a');
+select t.put('iia', public.item_insights()::text);
+select t.ok((t.get('iia')::jsonb->>'weeks')::int = 8 and jsonb_array_length(t.get('iia')::jsonb->'week_ends') = 8
+  and (t.get('iia')::jsonb->>'shop') = 'all shops and the central store'
+  and (select bool_and(jsonb_array_length(r->7) = 8) from jsonb_array_elements(t.get('iia')::jsonb->'rows') r), 'item insights: 8 weeks for each item, all shops and the central store for the Admin');
+select t.ok((select (r->>5) is not null from jsonb_array_elements(t.get('iia')::jsonb->'rows') r where r->>0 = 'Test lotion'), 'the Admin sees the central store''s stock');
+select t.ok(jsonb_array_length(public.item_insights(null, 4)->'rows'->0->7) = 4 and (public.item_insights(null, 99)->>'weeks')::int = 26, '4 to 26 weeks');
+select t.ok((select bool_and(r->>0 ilike '%lotion%' or r->>1 ilike '%lotion%' or r->>2 ilike '%lotion%') and count(*) > 0 from jsonb_array_elements(public.item_insights(null, 8, 'lotion')->'rows') r), 'insights for the items found by name, code or category');
+select t.ok((select bool_and(coalesce((r->>14)::numeric, 0) >= 0) from jsonb_array_elements(t.get('iia')::jsonb->'rows') r), 'days of stock never below 0');
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.put('iis', public.item_insights()::text);
+select t.ok((t.get('iis')::jsonb->>'shop') = (select name from shops where id = (select shop_id from profiles where id = '00000000-0000-0000-0000-00000000000c'))
+  and (select bool_and(r->5 = 'null'::jsonb) from jsonb_array_elements(t.get('iis')::jsonb->'rows') r), 'a Shop Admin gets their own shop, without the central store');
+-- a Shop Admin's figures are the sales they can see: the same as the lines of the invoices row level security shows them
+select t.ok((select (r->>8)::numeric from jsonb_array_elements(t.get('iis')::jsonb->'rows') r where r->>0 = 'Test lotion')
+  = (select coalesce(sum(case when ii.piece then ii.qty / greatest(p.pieces_per_set, 1) else ii.qty * greatest(ii.mult, 1) end), 0)
+     from invoices i join invoice_items ii on ii.invoice_id = i.id join products p on p.id = ii.product_id
+     where p.name = 'Test lotion' and (i.t at time zone 'Africa/Kinshasa')::date > (now() at time zone 'Africa/Kinshasa')::date - 28), 'a Shop Admin''s insights count only the sales they can see');
+select t.ok(public.item_insights('00000000-0000-0000-0000-0000000000ff') = public.item_insights(), 'a Shop Admin cannot ask for another shop');
+select t.as('00000000-0000-0000-0000-00000000000d');
+select t.fails($$select public.item_insights()$$, 'permission', 'a till operator gets no insights');
+reset role;
+
 \echo ALL TESTS PASSED

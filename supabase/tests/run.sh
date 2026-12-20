@@ -21,6 +21,8 @@ psql -h 127.0.0.1 -p $PORT -U postgres -v ON_ERROR_STOP=1 -q -f supabase/tests/s
 rc=${PIPESTATUS[0]}
 set -e
 [ "$rc" = 0 ] || exit "$rc"
+# QS Intelligence is told the tables and reports of a migrated database: its copy must match
+assist/scripts/build-schema.sh "$(cat "$URL_FILE")" --check
 # a database set up by hand (no record of what ran) is recognised as complete, and nothing runs again
 psql -h 127.0.0.1 -p $PORT -U postgres -qc 'drop schema supabase_migrations cascade' 2>/dev/null
 out=$(ops/migrate.sh "$URL_FILE" plan)

@@ -40,10 +40,12 @@ const SETTINGS = { id: 1, rate: 2850, vat: 16, tz: 'Africa/Kinshasa', lock_minut
   features: { loyalty: false, barcode: true, vendeurs: true }, company: { name: 'Shah Cosmetics', phone: '+243 81', nif: '' } };
 const SHOPS = [{ id: '33333333-3333-3333-3333-333333333333', name: 'Gombe', code: 'GOM', active: true }, { id: '66666666-6666-6666-6666-666666666666', name: 'Limete', code: 'LIM', active: true }];
 const clientCalls: { method: string; path: string }[] = [];
+const INVOICES = [{ no: 'GOM-000123', t: '2026-12-18T09:15:00+00:00', rate: 2850, vat_rate: 16, gross: 57000, disc_pct: 10, disc: 5700, points_cdf: 0, total: 51300, vat: 7076, ht: 44224,
+  items: [{ name: 'Lipstick Red', qty: 5, price: 11400, line: 57000, cost_usd: 2.1 }], edits: [{ from_total: 57000, to_total: 51300, reason: 'discount added' }] }];
 
 // ---- OpenAI, Sarvam, the push service ------------------------------------------------------------------------------
 const aiAnswers: unknown[] = [];
-const aiCalls: { model: string; messages: { role: string; content: string }[]; response_format: { type: string } }[] = [];
+const aiCalls: { model: string; messages: { role: string; content: string; tool_call_id?: string }[]; response_format: { type: string }; tools?: { function: { name: string; parameters: { properties: Record<string, { enum?: string[] }> } } }[]; tool_choice?: string }[] = [];
 const sttCalls: { key: string | null; model: string; language: string; size: number; type: string }[] = [];
 const pushes: { endpoint: string; headers: Headers; body: Uint8Array<ArrayBuffer> }[] = [];
 let pushStatus = 201;
@@ -70,13 +72,20 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (path.startsWith('/rest/v1/settings?')) return Response.json([SETTINGS]);
     if (path.startsWith('/rest/v1/shops?id=eq.')) return Response.json(SHOPS.filter((s) => path.includes(s.id)));
     if (path.startsWith('/rest/v1/shops?')) return Response.json(SHOPS);
+    // the shop's own data, for QS Intelligence's look-ups
+    if (path.startsWith('/rest/v1/invoices?')) return Response.json(INVOICES);
+    if (path.startsWith('/rest/v1/rpc/item_sales?')) return Response.json({ items: [{ name: 'Lipstick Red', qty: 40, total: 456000, cost_usd: 2.1, profit_usd: 120 }] });
+    if (path.startsWith('/rest/v1/rpc/item_insights')) return Response.json({ weeks: 8, columns: ['name', 'weekly'], rows: Array.from({ length: 900 }, (_, i) => [`Item ${i}`, [1, 2, 3, 4, 5, 6, 7, 8]]) });
+    if (path.startsWith('/rest/v1/rpc/sales_report')) return Response.json({ message: 'Choose the dates' }, { status: 400 });
+    if (path.startsWith('/rest/v1/stock_arrivals?')) return Response.json({ message: 'JWT expired' }, { status: 401 });
     return new Response('not found', { status: 404 });
   }
   if (url === 'https://api.openai.com/v1/chat/completions') {
     assertEquals(new Headers(init?.headers).get('Authorization'), 'Bearer sk-test');
     aiCalls.push(JSON.parse(String(init!.body)));
-    const next = aiAnswers.shift();
+    const next = aiAnswers.shift() as Record<string, unknown> | undefined;
     if (!next) return Response.json({ error: { message: 'no answer scripted' } }, { status: 500 });
+    if (next.tool_calls) return Response.json({ choices: [{ message: { content: null, tool_calls: next.tool_calls } }] });
     return Response.json({ choices: [{ message: { content: JSON.stringify(next) } }] });
   }
   if (url === 'https://api.sarvam.ai/speech-to-text') {
@@ -95,6 +104,7 @@ const serve = Deno.serve;
 (Deno as unknown as { serve: unknown }).serve = () => ({}) as unknown;
 const assist = await import('../supabase/functions/assist/index.ts');
 const live = await import('../supabase/functions/assist-live/index.ts');
+const data = await import('../supabase/functions/assist/data.ts');
 (Deno as unknown as { serve: unknown }).serve = serve;
 
 const ORIGIN = 'https://assist.getquicksales.com';
@@ -343,6 +353,151 @@ Deno.test('the chat knows where the client\'s requests stand ("is it live?")', a
   assertEquals(mine.length, Number((await psql(`select count(*) from public.assist_requests where subdomain = 'as-fn'`)).stdout));
   // nothing is saved for a question about a request
   assertEquals(r.request, undefined);
+});
+
+// ---- questions about the shop's own data ----------------------------------------------------------------------------
+
+let callNo = 0;
+const lookFor = (...calls: [string, Record<string, unknown>][]) =>
+  aiAnswers.push({ tool_calls: calls.map(([name, args]) => ({ id: `call_${++callNo}`, type: 'function', function: { name, arguments: JSON.stringify(args) } })) });
+const toolOut = (n: number) => aiCalls.at(-1)!.messages.filter((m) => m.role === 'tool').slice(-n).map((m) => JSON.parse(m.content));
+
+Deno.test('data: a bill is looked up with the Shop Admin\'s own login, read only, without costs', async () => {
+  clientCalls.length = 0; aiCalls.length = 0;
+  lookFor(['read_table', { table: 'invoices', select: 'no,t,rate,vat_rate,gross,disc_pct,disc,points_cdf,total,vat,ht,items:invoice_items(*),edits:invoice_edits(*)', filters: [{ column: 'no', op: 'eq', value: 'GOM-000123' }], order: null, limit: null }]);
+  ai('answer', 'Gross 57 000 − discount 5 700 = 51 300 CDF.');
+  const r = await (await call('tok-shopadmin', { action: 'chat', message: 'Why is bill GOM-000123 51 300 and not 57 000?' })).json();
+  assertEquals(r, { kind: 'answer', lang: 'en', reply: 'Gross 57 000 − discount 5 700 = 51 300 CDF.' });
+  assertEquals(aiCalls.length, 2);
+  // the look-up: a GET with the person's login, as PostgREST reads it
+  const looked = clientCalls.filter((x) => x.path.startsWith('/rest/v1/invoices?'));
+  assertEquals(looked.map((x) => x.method), ['GET']);
+  assertEquals(decodeURIComponent(looked[0].path), '/rest/v1/invoices?select=no,t,rate,vat_rate,gross,disc_pct,disc,points_cdf,total,vat,ht,items:invoice_items(*),edits:invoice_edits(*)&no=eq.GOM-000123&limit=200');
+  assert(clientCalls.every((x) => x.method === 'GET'), 'nothing but GETs to the client\'s database');
+  // what the AI read back: the bill, without the cost of its lines
+  const [out] = toolOut(1);
+  assertEquals(out.rows, 1);
+  assertEquals(out.data[0].total, 51300);
+  assertEquals(out.data[0].items[0], { name: 'Lipstick Red', qty: 5, price: 11400, line: 57000 });
+  // the second call carries the look-up, answered under its id
+  assertEquals(aiCalls[1].messages.at(-1)!.tool_call_id, `call_${callNo}`);
+  // the Shop Admin is offered their shop's tables and reports, not the books or costs
+  const tables = aiCalls[0].tools!.find((t) => t.function.name === 'read_table')!.function.parameters.properties.table.enum!;
+  const reports = aiCalls[0].tools!.find((t) => t.function.name === 'run_report')!.function.parameters.properties.report.enum!;
+  assert(tables.includes('invoices') && tables.includes('stock_arrivals') && tables.includes('shop_stock'));
+  for (const t of ['product_costs', 'vouchers', 'accounts', 'audit_log', 'shop_passcodes', 'open_sales', 'shift_closes']) assert(!tables.includes(t), t);
+  assert(reports.includes('item_insights') && reports.includes('sales_report') && reports.includes('vendeur_list'));
+  for (const r of ['item_sales', 'item_ranks', 'stock_report', 'vendeur_collections', 'profit_loss', 'balance_sheet', 'setup_needed']) assert(!reports.includes(r), r);
+  const system = aiCalls[0].messages[0].content;
+  assertStringIncludes(system, '<your_data>');
+  assertStringIncludes(system, 'invoice_items: invoice_id uuid, line_no integer');
+  assert(!/cost_usd/.test(/<your_data>([\s\S]*)<\/your_data>/.exec(system)![1]), 'no cost columns for a Shop Admin');
+  assertStringIncludes(system, 'never costs or profit');
+  assertStringIncludes(system, 'in the shop\'s time zone Africa/Kinshasa (UTC+01:00)');
+});
+
+Deno.test('data: the Admin runs a report; costs show for the Admin only', async () => {
+  clientCalls.length = 0; aiCalls.length = 0;
+  lookFor(['run_report', { report: 'item_sales', args: [{ name: 'p_from', value: '2026-12-01' }, { name: 'p_to', value: '2026-12-19' }, { name: 'p_shop', value: 'null' }] }]);
+  ai('answer', 'Lipstick Red sold most: 40.');
+  assertEquals((await (await call('tok-admin', { action: 'chat', message: 'what sells most this month?' })).json()).reply, 'Lipstick Red sold most: 40.');
+  const looked = clientCalls.filter((x) => x.path.startsWith('/rest/v1/rpc/'));
+  assertEquals(looked, [{ method: 'GET', path: '/rest/v1/rpc/item_sales?p_from=2026-12-01&p_to=2026-12-19' }]);
+  assertEquals(toolOut(1)[0].result.items[0].profit_usd, 120);
+  const reports = aiCalls[0].tools!.find((t) => t.function.name === 'run_report')!.function.parameters.properties.report.enum!;
+  assert(reports.includes('profit_loss') && !reports.includes('setup_needed'));
+  assertStringIncludes(/<your_data>([\s\S]*)<\/your_data>/.exec(aiCalls[0].messages[0].content)![1], 'cost_usd');
+  // a Shop Admin: QuickSales keeps that report for the Admin, and nothing of cost or profit shows, at any depth
+  lookFor(['run_report', { report: 'item_sales', args: [{ name: 'p_from', value: '2026-12-01' }, { name: 'p_to', value: '2026-12-19' }] }]);
+  ai('answer', 'ok');
+  await call('tok-shopadmin', { action: 'chat', message: 'what sells most?' });
+  assertEquals(toolOut(1)[0].error, 'No report "item_sales"');
+  assertEquals(data.hideFor('shopadmin', { items: [{ name: 'A', cost_usd: 1, lines: [{ unit_cost: 2, qty: 3 }] }], profit_usd: 9, n: 1 }), { items: [{ name: 'A', lines: [{ qty: 3 }] }], n: 1 });
+  assertEquals(data.hideFor('admin', { profit_usd: 9 }), { profit_usd: 9 });
+});
+
+Deno.test('data: a look-up that is not allowed or goes wrong is told to the AI, never sent', async () => {
+  clientCalls.length = 0; aiCalls.length = 0;
+  lookFor(
+    ['read_table', { table: 'product_costs', select: '*', filters: [], order: null, limit: null }],
+    ['read_table', { table: 'invoices', select: 'no,items:invoice_items(cost_usd)', filters: [], order: null, limit: null }],
+    ['read_table', { table: 'invoices', select: '*', filters: [{ column: 'select', op: 'eq', value: 'x' }], order: null, limit: null }],
+    ['run_report', { report: 'vendeur_list', args: [{ name: 'p_evil', value: '1' }] }],
+    ['run_report', { report: 'sales_report', args: [] }],
+    ['delete_everything', {}],
+  );
+  ai('answer', 'I could not look that up.');
+  await call('tok-shopadmin', { action: 'chat', message: 'show me costs' });
+  assertEquals(toolOut(6).map((o) => o.error), [
+    'No table "product_costs" to read', 'Costs and profit are shown to the Admin only', 'Bad column "select"',
+    'vendeur_list takes p_shop, not "p_evil"', 'Choose the dates', 'No tool "delete_everything"',
+  ]);
+  // only the report that was allowed reached the client, and as a GET
+  assertEquals(clientCalls.filter((x) => x.path.startsWith('/rest/v1/rpc/') || x.path.startsWith('/rest/v1/product_costs')), [{ method: 'GET', path: '/rest/v1/rpc/sales_report' }]);
+});
+
+Deno.test('data: the look-ups stop after a few rounds and the AI must answer', async () => {
+  aiCalls.length = 0;
+  for (let i = 0; i < assist.LOOKUPS.rounds; i++) lookFor(['read_table', { table: 'invoices', select: 'no', filters: [], order: 't.desc', limit: 5 }]);
+  ai('answer', 'Here is what I found.');
+  assertEquals((await (await call('tok-admin', { action: 'chat', message: 'dig deep' })).json()).reply, 'Here is what I found.');
+  assertEquals(aiCalls.length, assist.LOOKUPS.rounds + 1);
+  assertEquals(aiCalls.slice(0, -1).map((x) => x.tool_choice), Array(assist.LOOKUPS.rounds).fill('auto'));
+  assertEquals(aiCalls.at(-1)!.tool_choice, 'none');
+});
+
+Deno.test('data: a login that ran out during a look-up asks to sign in again', async () => {
+  lookFor(['read_table', { table: 'stock_arrivals', select: '*', filters: [], order: null, limit: null }]);
+  const res = await call('tok-shopadmin', { action: 'chat', message: 'how many arrivals?' });
+  assertEquals(res.status, 401);
+  assertEquals((await res.json()).error, 'login');
+  aiAnswers.length = 0;
+});
+
+Deno.test('a fix that still fails is not repeated: the chat offers to pass the fault on, and "yes" saves it', async () => {
+  aiCalls.length = 0;
+  const history = [
+    { role: 'user', text: 'Shop return does not accept 0.5 kg of tomatoes' },
+    { role: 'assistant', text: 'Tick "Sold by weight" on the item, then type 0.5 in New return.' },
+  ];
+  const offer = 'I checked: the item is sold by weight, and New return should take 0.5 kg. This looks like a fault in QuickSales. Shall I send this to the QuickSales team as a change request so they fix it?';
+  ai('clarify', offer);
+  const r1 = await (await call('tok-shopadmin', { action: 'chat', message: 'It is already ticked and I typed 0.5, still "Enter a quantity for at least one item"', history })).json();
+  assertEquals(r1, { kind: 'clarify', lang: 'en', reply: offer, pending: ['It is already ticked and I typed 0.5, still "Enter a quantity for at least one item"'] });
+  const system = aiCalls[0].messages[0].content;
+  assertStringIncludes(system, 'do NOT give the same steps again');
+  assertStringIncludes(system, 'Do not wait for them to ask for it');
+  assertStringIncludes(system, 'If your previous message offered to pass a problem on and they agree');
+  ai('change', 'Thanks, passed on.', { summary_en: 'Shop Admin → Returns → New return refuses 0.5 kg of an item sold by weight ("Enter a quantity for at least one item"). Accept decimal kg quantities.', summary_client: 'Returns: accept 0.5 kg' });
+  const r2 = await (await call('tok-shopadmin', { action: 'chat', message: 'yes', pending: r1.pending, history: [...history, { role: 'user', text: r1.pending[0] }, { role: 'assistant', text: offer }] })).json();
+  assertEquals(r2.kind, 'change');
+  const saved = JSON.parse((await psql(`select json_build_object('summary', summary_en, 'original', original) from public.assist_requests where tag = '${r2.request.tag}'`)).stdout);
+  assertStringIncludes(saved.summary, 'New return refuses 0.5 kg');
+  assertEquals(saved.original, ['It is already ticked and I typed 0.5, still "Enter a quantity for at least one item"', 'yes']);
+});
+
+Deno.test('insights: restock and dead stock advice starts from item_insights, with room for a long list', async () => {
+  aiCalls.length = 0; clientCalls.length = 0;
+  lookFor(['run_report', { report: 'item_insights', args: [{ name: 'p_weeks', value: '8' }] }]);
+  ai('answer', 'Restock Item 1.');
+  await call('tok-shopadmin', { action: 'chat', message: 'what should I restock for next month, and what is dead stock?' });
+  assertEquals(clientCalls.filter((x) => x.path.startsWith('/rest/v1/rpc/')), [{ method: 'GET', path: '/rest/v1/rpc/item_insights?p_weeks=8' }]);
+  const [out] = toolOut(1);
+  assertEquals(out.result.rows.length, 900);                 // ~40 000 characters: more than other look-ups may return
+  const shopSystem = aiCalls[0].messages[0].content;
+  assertStringIncludes(shopSystem, 'INSIGHTS AND DECISIONS');
+  assertStringIncludes(shopSystem, 'Supplier bills and credit are kept by the Admin');
+  assert(!shopSystem.includes('payables gives'), 'no supplier credit for a Shop Admin');
+  aiCalls.length = 0;
+  ai('answer', 'ok');
+  await call('tok-admin', { action: 'chat', message: 'a supplier bill is due, should I reorder?' });
+  assertStringIncludes(aiCalls[0].messages[0].content, 'payables gives each supplier\'s unpaid bills');
+});
+
+Deno.test('data: the shop\'s clock and the schema the AI is told', () => {
+  assertEquals(assist.shopClock('Africa/Kinshasa', new Date('2026-12-31T23:30:00Z')), { zone: 'Africa/Kinshasa', day: '2027-01-01', offset: '+01:00' });
+  assertEquals(assist.shopClock('Asia/Kolkata', new Date('2026-12-20T00:00:00Z')).offset, '+05:30');
+  assertEquals(assist.shopClock('Not/AZone', new Date('2026-12-20T12:00:00Z')), { zone: 'UTC', day: '2026-12-20', offset: '+00:00' });
 });
 
 Deno.test('clean up', async () => {

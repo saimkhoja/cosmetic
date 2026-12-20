@@ -7,6 +7,19 @@ Gujarati or English.
 
 - **A how-to question** is answered at once, in their language, from the QuickSales help guide and their shop's own
   settings ("Loyalty is off: the Admin turns it on in Settings → Loyalty"). Assist only *reads* the settings.
+- **A question about their own business** ("how many times did Argan shampoo come into the shop this month?", "what
+  sells most that I should restock?", "why is bill GOM-000123 51 300 when my books say 57 000?"): Assist looks it up
+  live in their QuickSales and answers with the figures and the calculation step by step. It sees exactly what that
+  person sees in QuickSales: a Shop Admin their own shop, the sales up to the limit, never costs or profit; the Admin
+  everything, the books included.
+- **Insights and decisions:** forecasts for next month (an item or the whole business), what is selling well and
+  should be restocked (with a quantity), dead or slow stock not to reorder, what moved much more or less than usual
+  this week or month, and for the Admin, with a supplier bill due soon, whether to reorder, return the goods or ask
+  for more time. It starts from the client report `item_insights` (migration 102: each item's weekly sales, this
+  month against the same days of last month, stock, days of stock, last sold, last came in), and shows the numbers.
+- **Something that does not work:** Assist gives the right steps once. If the person says they did that and it still
+  fails, it does not repeat itself: it checks their settings and data against how QuickSales should work, says it looks
+  like a fault in QuickSales, and offers to send it to the team as a change request; "yes" saves it.
 - **A change request** ("put the profit on the daily report"): if it is unclear, Assist asks one follow-up question;
   then it saves the request as **QS-0042** with a clean English summary, the shop, who asked and their own words.
 - **When that change is live**, the client who asked gets a notification on their phone.
@@ -20,7 +33,8 @@ phone (assist.getquicksales.com)                     control project (Supabase) 
  sign in ──────────────────────────────────────────────────────────────────────────────────────────►  their own login
  message / voice ──► assist function ──► checks the login there, reads settings + shops (GET only) ──►  settings, shops, profiles
                          ├─► Sarvam AI: voice → text (Gujarati, English, mixed)
-                         ├─► OpenAI: sorts the message, writes the answer
+                         ├─► OpenAI: sorts the message, writes the answer; for a data question it asks for
+                         │     look-ups, which the function makes (GET only, their login) ────────────────────────►  tables, reports
                          └─► assist_requests (QS-0042), counted per client per month
 merged PR "… QS-0042" ──► Vercel deploys main ──► assist-live.yml ──► assist-live function ──► push to the phone
 ```
@@ -32,14 +46,28 @@ merged PR "… QS-0042" ──► Vercel deploys main ──► assist-live.yml 
 | The app (React, Vite, installable) | `assist/src`, `assist/public` (service worker `sw.js` shows the notifications) |
 | The chat function: login check, settings, AI, voice, push sign-up | `control/supabase/functions/assist` |
 | The help guide the AI answers from | `control/supabase/functions/assist/guide.ts`, **generated** by `assist/scripts/build-guide.mjs` from `README.md` (Roles, What it does, Currency), the tabs in `app/src/components/Layout.tsx` and the Settings switches in `app/src/pages/Admin.tsx`. CI fails if it is out of date: run `node assist/scripts/build-guide.mjs` and commit. |
+| Look-ups in a shop's own data: the tables and reports offered, per role | `control/supabase/functions/assist/data.ts` |
+| The client database's tables and reports, as the AI is told them | `control/supabase/functions/assist/schema.ts`, **generated** by `assist/scripts/build-schema.sh <url of a migrated database>`. CI (`supabase/tests/run.sh`) fails if a migration changed them: run it on a database with every migration and commit. |
 | "It's live" notifications | `control/supabase/functions/assist-live`, `.github/workflows/assist-live.yml` |
 | Requests, the monthly count, phones | `control/migrations/20261219000001_assist.sql` (control project only) |
 | Tests | `assist/src/*.test.ts`, `assist/scripts/live-tags.test.mjs`, `control/tests/assist_test.sql`, `control/tests/assist_functions_test.ts` |
 
-**No client database changes.** Everything Assist keeps is in the control project. It reads a client's `settings`,
-`shops` and the person's own `profiles` row with **that person's own login**, and the function makes no request to a
-client's database but those GETs (`clientGet()` in the function; a test checks it). The AI has no way to change
-anything, and is told never to say it did.
+**No client database changes.** Everything Assist keeps is in the control project. It reads a client's database
+only with GET requests and **that person's own login**: `settings`, `shops` and their `profiles` row for every
+message, and, for a question about their data, the look-ups the AI asks for (`data.ts`). That makes it read-only
+three times over:
+- PostgREST runs every GET in a read-only transaction: a GET to a function that writes is refused ("cannot execute
+  INSERT in a read-only transaction").
+- The client database's row level security answers each look-up as it answers the person's QuickSales: a Shop Admin
+  reads their own shop and the sales up to the limit, and the Admin's reports stay the Admin's.
+- The AI only chooses from a list: the tables and reports of `data.ts` for that role (never passcodes or the tills'
+  live state; for a Shop Admin no costs, profit, books, `item_ranks` or shift slips, which count every sale), and a
+  Shop Admin's answers have every cost, profit and margin taken out.
+The AI is told never to say it changed anything. Tests check that only GETs reach the client.
+
+**Cost of a data question:** the AI may look things up a few times before answering (at most 6 rounds of up to 6
+look-ups). Each round sends the prompt again, mostly from OpenAI's cache: roughly 1 to 3 US cents a question on
+gpt-4.1-mini.
 
 ## Using it day to day
 

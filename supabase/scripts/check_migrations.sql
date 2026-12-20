@@ -95,5 +95,6 @@ select step, case when ok then 'done' else 'MISSING: run this file' end as statu
   (98, '20270120000001_loyalty_import.sql',      exists (select 1 from pg_proc where proname = 'loyalty_import')),
   (99, '20270121000001_loyalty_name_on_invoice.sql', exists (select 1 from information_schema.columns where table_name = 'invoices' and column_name = 'loyalty_name')),
   (100, '20270122000001_loyalty_find_by_phone.sql', exists (select 1 from pg_proc where proname = 'loyalty_card' and pg_get_functiondef(oid) like '%type the card number%')),
-  (101, '20270123000001_decimal_returns.sql',    exists (select 1 from information_schema.columns where table_name = 'return_items' and column_name = 'qty' and data_type = 'numeric'))
+  (101, '20270123000001_decimal_returns.sql',    exists (select 1 from information_schema.columns where table_name = 'return_items' and column_name = 'qty' and data_type = 'numeric')),
+  (102, '20270124000001_item_insights.sql',     exists (select 1 from pg_proc where proname = 'item_insights'))
 ) as m(n, step, ok) order by n;
