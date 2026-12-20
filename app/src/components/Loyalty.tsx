@@ -31,15 +31,36 @@ export const earnedOn = (paid: number, ranges: LoyaltyRange[], pointValue: numbe
   return r ? Math.round((paid * Math.round(Number(r.reward_pct) * 100)) / (10000 * pointValue)) : 0;
 };
 
-/** Points used on a sale, checked: the card's balance, and never all of the sale. */
+/**
+ * The most points a card can use on a sale (QS-0003): its balance plus the points this sale earns, as the server
+ * counts them. What a sale earns is on the total paid, after the points used, so using more can earn less: this is
+ * the most that still leaves the card at zero or above. Points never pay all of a sale.
+ */
+export function maxPointsFor(card: LoyaltyCard, total: number, pointValue: number, ranges: LoyaltyRange[]) {
+  const bal = Math.max(0, Number(card.points) || 0);
+  if (!(pointValue > 0) || total <= 1) return 0;
+  const cap = Math.floor(((total - 1) * 100) / pointValue + 1e-9) / 100;   // points that still leave 1 CDF to pay
+  const capOk = (pu: number) => Math.round(pu * pointValue) < total ? pu : Math.round((pu - 0.01) * 100) / 100;
+  let best = Math.min(bal, capOk(cap));
+  for (let e = earnedOn(total, ranges, pointValue); e > 0; e--) {   // the points earned can only be a whole number
+    const pu = capOk(Math.min(Math.round((bal + e) * 100) / 100, cap));
+    if (pu > best && bal - pu + earnedOn(total - Math.round(pu * pointValue), ranges, pointValue) >= 0) best = pu;
+  }
+  return Math.max(0, best);
+}
+
+/** Points used on a sale, checked: no more than the card's balance plus what this sale earns, and never all of the sale. */
 export function rewardsCheck(card: LoyaltyCard | null, used: string, total: number, pointValue: number, ranges: LoyaltyRange[]) {
   const pu = ptsOf(used);
   if (pu === null) return { err: 'Type the points used, e.g. 50 or 12.50', ptsCdf: 0, earned: 0, pu: 0 };
   if (pu > 0 && !card) return { err: 'Find the card first: type its number and press Enter', ptsCdf: 0, earned: 0, pu };
-  if (card && pu > Number(card.points)) return { err: `Only ${fPts(card.points)} points on this card: ${fPts(pu)} cannot be used`, ptsCdf: 0, earned: 0, pu };
   const ptsCdf = Math.round(pu * pointValue);
   if (pu > 0 && ptsCdf >= total) return { err: `Points pay part of a sale, not all of it: use less than ${fPts(Math.floor((total / pointValue) * 100) / 100)} points`, ptsCdf: 0, earned: 0, pu };
-  return { err: '', ptsCdf, earned: card ? earnedOn(total - ptsCdf, ranges, pointValue) : 0, pu };
+  const earned = card ? earnedOn(total - ptsCdf, ranges, pointValue) : 0;
+  if (card && pu > Number(card.points) + earned) {
+    return { err: `Only ${fPts(card.points)} points on this card${earned > 0 ? ` and ${fPts(earned)} earned on this sale` : ''}: ${fPts(pu)} cannot be used. Use up to ${fPts(maxPointsFor(card, total, pointValue, ranges))}`, ptsCdf: 0, earned: 0, pu };
+  }
+  return { err: '', ptsCdf, earned, pu };
 }
 
 /** Rewards in the payment window: the card by its number (Enter), a new card, the points used and the points earned. */
@@ -49,6 +70,7 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
   const [ranges, setRanges] = useState<LoyaltyRange[]>([]);
   const look = useAction(), mk = useAction(), noIn = useRef<HTMLInputElement>(null);
   const R = rewardsCheck(card, used, total, pointValue, ranges);
+  const most = card ? maxPointsFor(card, total, pointValue, ranges) : 0;
   useEffect(() => { noIn.current?.focus(); if (navigator.onLine) rpc<LoyaltyRange[]>('loyalty_ranges').then(setRanges, () => undefined); }, []);
   useEffect(() => {
     onChange({ err: R.err, ptsCdf: R.ptsCdf, out: card && !R.err ? { no: card.no, name: card.name || '', points_used: R.pu, point_value: pointValue, pts_cdf: R.ptsCdf, earned: R.earned, balance: Math.round((Number(card.points) - R.pu + R.earned) * 100) / 100 } : null });
@@ -82,7 +104,7 @@ export function Rewards({ total, pointValue, onChange }: { total: number; pointV
           {look.err || msg ? <div className={look.err ? 'lerr' : 'hint'}>{look.err || msg}</div> : null}
         </div>
         <div className="rw-pts">
-          <div className="field"><label htmlFor="rwused">Points used</label><input id="rwused" className="input" inputMode="decimal" autoComplete="off" disabled={!card} value={used}
+          <div className="field"><label htmlFor="rwused">Points used{card && most > 0 ? <button type="button" id="rwall" className="linkbtn" style={{ marginLeft: 8 }} onClick={() => setUsed(String(most))} title="The card's balance and the points this sale earns">Use all {fPts(most)}</button> : null}</label><input id="rwused" className="input" inputMode="decimal" autoComplete="off" disabled={!card} value={used}
             onFocus={(e) => e.target.select()} onChange={(e) => setUsed(e.target.value.replace(/[^\d.,]/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} /></div>
           <div className="field"><label>Points earned</label><output id="rwearned" className="input rw-out">{fPts(R.earned)}</output></div>
         </div>

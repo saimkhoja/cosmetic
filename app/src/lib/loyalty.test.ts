@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardNoOk, earnedOn, ptsOf, rewardsCheck } from '../components/Loyalty';
+import { cardNoOk, earnedOn, maxPointsFor, ptsOf, rewardsCheck } from '../components/Loyalty';
 
 const card = { id: 'c', no: '123', name: 'Rose', phone: '', points: 376 };
 const R = [
@@ -45,8 +45,46 @@ describe('loyalty points', () => {
     expect(r.earned).toBe(14);
   });
   it('refuses more points than the card has, and points paying all of a sale', () => {
-    expect(rewardsCheck(card, '377', 100000, 10, R).err).toMatch(/Only 376.00 points/);
+    expect(rewardsCheck(card, '377', 100000, 10, []).err).toMatch(/Only 376.00 points/);   // a sale that earns nothing
     expect(rewardsCheck(card, '300', 3000, 10, R).err).toMatch(/part of a sale/);
     expect(rewardsCheck(null, '0', 3000, 10, R)).toMatchObject({ err: '', earned: 0 });
+  });
+});
+
+// QS-0003: the points a sale earns can be used on that same sale, with the card's balance
+describe('using the points of the sale itself', () => {
+  it('allows the balance plus the points this sale earns, leaving the card at zero', () => {
+    const c = { ...card, points: 10 };
+    // 25,000 CDF at 5% / 10 CDF a point earns 125; 20 points (200 CDF) off leaves 24,800, which earns 124
+    const r = rewardsCheck(c, '20', 25000, 10, R);
+    expect(r.err).toBe('');
+    expect(r.earned).toBe(124);
+    const most = maxPointsFor(c, 25000, 10, R);
+    const all = rewardsCheck(c, String(most), 25000, 10, R);
+    expect(all.err).toBe('');
+    expect(Math.round((c.points - all.pu + all.earned) * 100) / 100).toBe(0);   // all used: the balance is zero
+    expect(rewardsCheck(c, String(most + 0.01), 25000, 10, R).err).toMatch(/cannot be used\. Use up to/);
+  });
+  it('lets a card with no points yet use the points of its first sale', () => {
+    const c = { ...card, points: 0 };
+    const most = maxPointsFor(c, 25000, 10, R);
+    expect(most).toBeGreaterThan(0);
+    expect(rewardsCheck(c, String(most), 25000, 10, R).err).toBe('');
+  });
+  it('still never lets points pay all of a sale, and a sale in no range adds nothing', () => {
+    expect(maxPointsFor({ ...card, points: 1000 }, 3000, 10, R)).toBe(299.9);
+    expect(rewardsCheck({ ...card, points: 1000 }, '300', 3000, 10, R).err).toMatch(/part of a sale/);
+    expect(maxPointsFor({ ...card, points: 5 }, 25000, 10, [])).toBe(5);
+    expect(rewardsCheck({ ...card, points: 5 }, '5.01', 25000, 10, []).err).toMatch(/Only 5.00 points on this card: 5.01/);
+  });
+  it('with the shop\'s own ranges, using everything ends at zero', () => {
+    for (const [bal, total] of [[0, 53001], [12.5, 530011], [300, 150000], [3, 10000]]) {
+      const c = { ...card, points: bal };
+      const most = maxPointsFor(c, total, 90, SHOP);
+      const r = rewardsCheck(c, String(most), total, 90, SHOP);
+      expect(r.err).toBe('');
+      expect(bal - r.pu + r.earned).toBeGreaterThanOrEqual(0);
+      expect(bal - r.pu + r.earned).toBeLessThan(1);   // nothing usable is left behind (less than a point)
+    }
   });
 });
