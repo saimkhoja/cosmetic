@@ -12,6 +12,9 @@ Gujarati or English.
   live in their QuickSales and answers with the figures and the calculation step by step. It sees exactly what that
   person sees in QuickSales: a Shop Admin their own shop, the sales up to the limit, never costs or profit; the Admin
   everything, the books included.
+- **Something that does not work:** Assist gives the right steps once. If the person says they did that and it still
+  fails, it does not repeat itself: it checks their settings and data against how QuickSales should work, says it looks
+  like a fault in QuickSales, and offers to send it to the team as a change request; "yes" saves it.
 - **A change request** ("put the profit on the daily report"): if it is unclear, Assist asks one follow-up question;
   then it saves the request as **QS-0042** with a clean English summary, the shop, who asked and their own words.
 - **When that change is live**, the client who asked gets a notification on their phone.

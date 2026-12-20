@@ -453,6 +453,28 @@ Deno.test('data: a login that ran out during a look-up asks to sign in again', a
   aiAnswers.length = 0;
 });
 
+Deno.test('a fix that still fails is not repeated: the chat offers to pass the fault on, and "yes" saves it', async () => {
+  aiCalls.length = 0;
+  const history = [
+    { role: 'user', text: 'Shop return does not accept 0.5 kg of tomatoes' },
+    { role: 'assistant', text: 'Tick "Sold by weight" on the item, then type 0.5 in New return.' },
+  ];
+  const offer = 'I checked: the item is sold by weight, and New return should take 0.5 kg. This looks like a fault in QuickSales. Shall I send this to the QuickSales team as a change request so they fix it?';
+  ai('clarify', offer);
+  const r1 = await (await call('tok-shopadmin', { action: 'chat', message: 'It is already ticked and I typed 0.5, still "Enter a quantity for at least one item"', history })).json();
+  assertEquals(r1, { kind: 'clarify', lang: 'en', reply: offer, pending: ['It is already ticked and I typed 0.5, still "Enter a quantity for at least one item"'] });
+  const system = aiCalls[0].messages[0].content;
+  assertStringIncludes(system, 'do NOT give the same steps again');
+  assertStringIncludes(system, 'Do not wait for them to ask for it');
+  assertStringIncludes(system, 'If your previous message offered to pass a problem on and they agree');
+  ai('change', 'Thanks, passed on.', { summary_en: 'Shop Admin → Returns → New return refuses 0.5 kg of an item sold by weight ("Enter a quantity for at least one item"). Accept decimal kg quantities.', summary_client: 'Returns: accept 0.5 kg' });
+  const r2 = await (await call('tok-shopadmin', { action: 'chat', message: 'yes', pending: r1.pending, history: [...history, { role: 'user', text: r1.pending[0] }, { role: 'assistant', text: offer }] })).json();
+  assertEquals(r2.kind, 'change');
+  const saved = JSON.parse((await psql(`select json_build_object('summary', summary_en, 'original', original) from public.assist_requests where tag = '${r2.request.tag}'`)).stdout);
+  assertStringIncludes(saved.summary, 'New return refuses 0.5 kg');
+  assertEquals(saved.original, ['It is already ticked and I typed 0.5, still "Enter a quantity for at least one item"', 'yes']);
+});
+
 Deno.test('data: the shop\'s clock and the schema the AI is told', () => {
   assertEquals(assist.shopClock('Africa/Kinshasa', new Date('2026-12-31T23:30:00Z')), { zone: 'Africa/Kinshasa', day: '2027-01-01', offset: '+01:00' });
   assertEquals(assist.shopClock('Asia/Kolkata', new Date('2026-12-20T00:00:00Z')).offset, '+05:30');
