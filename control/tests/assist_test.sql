@@ -101,6 +101,13 @@ select ta.ok((select count(*) = 1 from public.assist_push), 'someone else cannot
 select public.assist_drop_push('https://fcm.googleapis.com/fcm/send/abc', '11111111-1111-1111-1111-111111111111');
 select ta.ok((select count(*) = 0 from public.assist_push), 'its own user can');
 
+-- spoken answers: counted per client per month, up to the limit; a failed one is given back
+select ta.ok((select (public.assist_speak_use('as-two', 'Africa/Kinshasa', 2)->>'ok')::boolean and (public.assist_speak_use('as-two', 'Africa/Kinshasa', 2)->>'used')::int = 2), 'two spoken answers within a limit of 2');
+select ta.ok((select public.assist_speak_use('as-two', 'Africa/Kinshasa', 2)::jsonb = '{"ok": false, "used": 2, "limit": 2}'::jsonb), 'the third is refused, and not counted');
+select public.assist_speak_undo('as-two', 'Africa/Kinshasa');
+select ta.ok((select (public.assist_speak_use('as-two', 'Africa/Kinshasa', 2)->>'ok')::boolean), 'one that failed is given back');
+select ta.ok((select (public.assist_speak_use('as-one', 'Africa/Kinshasa', 2)->>'used')::int = 1), 'each client has its own count');
+
 -- the daily allowance of messages
 select ta.ok(public.assist_use('as-two', 2) and public.assist_use('as-two', 2) and not public.assist_use('as-two', 2), 'the third message of a day over a limit of 2 is refused');
 reset role;

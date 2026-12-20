@@ -49,6 +49,8 @@ const aiCalls: { model: string; messages: { role: string; content: string; tool_
 const sttCalls: { key: string | null; model: string; language: string; size: number; type: string }[] = [];
 const pushes: { endpoint: string; headers: Headers; body: Uint8Array<ArrayBuffer> }[] = [];
 let pushStatus = 201;
+const ttsCalls: Record<string, unknown>[] = [];
+const ttsStatus: number[] = [];
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -87,6 +89,12 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!next) return Response.json({ error: { message: 'no answer scripted' } }, { status: 500 });
     if (next.tool_calls) return Response.json({ choices: [{ message: { content: null, tool_calls: next.tool_calls } }] });
     return Response.json({ choices: [{ message: { content: JSON.stringify(next) } }] });
+  }
+  if (url === 'https://api.sarvam.ai/text-to-speech') {
+    const b = JSON.parse(String(init!.body));
+    ttsCalls.push({ key: new Headers(init?.headers).get('api-subscription-key'), ...b });
+    if (ttsStatus.length) { const st = ttsStatus.shift()!; return Response.json({ error: { message: 'refused' } }, { status: st }); }
+    return Response.json({ request_id: 't1', audios: ['UklGRiQAAABXQVZF'] });
   }
   if (url === 'https://api.sarvam.ai/speech-to-text') {
     const f = init!.body as FormData;
@@ -492,6 +500,43 @@ Deno.test('insights: restock and dead stock advice starts from item_insights, wi
   ai('answer', 'ok');
   await call('tok-admin', { action: 'chat', message: 'a supplier bill is due, should I reorder?' });
   assertStringIncludes(aiCalls[0].messages[0].content, 'payables gives each supplier\'s unpaid bills');
+});
+
+Deno.test('speech: the answer carries a short spoken summary', async () => {
+  aiAnswers.push({ kind: 'answer', reply: 'Rice: 42 bags sold this month.\n- week 1: 10\n- week 2: 32', lang: 'en', spoken: 'Rice sold most this month, 42 bags. The details are on the screen.', summary_en: '', summary_client: '' });
+  aiCalls.length = 0;
+  const r = await (await call('tok-admin', { action: 'chat', message: 'what sold most?' })).json();
+  assertEquals(r.spoken, 'Rice sold most this month, 42 bags. The details are on the screen.');
+  assertStringIncludes(aiCalls[0].messages[0].content, 'Always write "spoken"');
+  assertEquals((aiCalls[0].response_format as unknown as { json_schema: { schema: { required: string[] } } }).json_schema.schema.required.includes('spoken'), true);
+});
+
+Deno.test('speech: read aloud by Sarvam, counted per client per month, text only past the limit', async () => {
+  await psql(`delete from public.assist_speech where subdomain = 'as-fn'`);
+  Deno.env.set('ASSIST_SPEECH_MONTHLY', '2');
+  ttsCalls.length = 0;
+  const res = await call('tok-shopadmin', { action: 'speak', text: 'Rice sold most this month, 42 bags.', lang: 'en' });
+  assertEquals(await res.json(), { audio: 'UklGRiQAAABXQVZF', type: 'audio/wav', used: 1, limit: 2 });
+  assertEquals(ttsCalls[0], { key: 'sv-test', text: 'Rice sold most this month, 42 bags.', target_language_code: 'en-IN', model: 'bulbul:v4-flash', speech_sample_rate: 22050 });
+  // Gujarati words are read in Gujarati; a model Sarvam does not know falls back to bulbul:v3
+  ttsStatus.push(400);
+  const gu = await (await call('tok-shopadmin', { action: 'speak', text: 'ચોખા સૌથી વધુ વેચાયા.', lang: 'en' })).json();
+  assertEquals(gu.used, 2);
+  assertEquals(ttsCalls.slice(1).map((x) => [x.model, x.target_language_code]), [['bulbul:v4-flash', 'gu-IN'], ['bulbul:v3', 'gu-IN']]);
+  // the month's limit: text only, and Sarvam is not called
+  const over = await call('tok-shopadmin', { action: 'speak', text: 'One more.' });
+  assertEquals(over.status, 429);
+  assertEquals(await over.json(), { error: 'speech_limit', used: 2, limit: 2 });
+  assertEquals(ttsCalls.length, 3);
+  // Sarvam failing (e.g. no credits) is not counted
+  Deno.env.set('ASSIST_SPEECH_MONTHLY', '3');
+  ttsStatus.push(402);
+  const failed = await call('tok-shopadmin', { action: 'speak', text: 'Again.' });
+  assertEquals(failed.status, 502);
+  assertEquals((await failed.json()).error, 'tts');
+  assertEquals((await psql(`select spoken from public.assist_speech where subdomain = 'as-fn'`)).stdout, '2');
+  assertEquals((await call('tok-shopadmin', { action: 'speak', text: '  ' })).status, 400);
+  Deno.env.delete('ASSIST_SPEECH_MONTHLY');
 });
 
 Deno.test('data: the shop\'s clock and the schema the AI is told', () => {

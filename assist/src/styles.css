@@ -128,6 +128,9 @@ input, textarea { font: inherit; color: inherit; }
 .shimmer { font-size: 15px; background: linear-gradient(90deg, var(--muted) 0%, var(--ink) 50%, var(--muted) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.6s linear infinite; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .tag-line { font-size: 13px; font-weight: 600; color: var(--green); }
+.listen { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 600; }
+.listen:hover { color: var(--ink); }
+.listen.on { color: var(--blue); border-color: rgba(51, 89, 255, .35); background: rgba(51, 89, 255, .07); }
 
 .req { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; display: grid; gap: 8px; box-shadow: var(--shadow-1); animation: rise .5s .25s var(--ease) both; }
 .req-head { display: flex; align-items: center; gap: 10px; }

@@ -32,7 +32,7 @@ Only the **Admin** and **Shop Admins** can use it, with their usual QuickSales u
 phone (assist.getquicksales.com)                     control project (Supabase)                      the client's database
  sign in ──────────────────────────────────────────────────────────────────────────────────────────►  their own login
  message / voice ──► assist function ──► checks the login there, reads settings + shops (GET only) ──►  settings, shops, profiles
-                         ├─► Sarvam AI: voice → text (Gujarati, English, mixed)
+                         ├─► Sarvam AI: voice → text (Gujarati, English, mixed), and a short answer read aloud
                          ├─► OpenAI: sorts the message, writes the answer; for a data question it asks for
                          │     look-ups, which the function makes (GET only, their login) ────────────────────────►  tables, reports
                          └─► assist_requests (QS-0042), counted per client per month
@@ -98,6 +98,12 @@ time the app opens. `select subdomain, user_id, lang, created_at from assist_pus
 **"Is QS-0042 live?"**: the chat reads the client's own latest requests (tag, summary, status, date it went live) and
 answers from them. It never changes them.
 
+**Spoken answers:** a question asked by voice is answered aloud as well: one or two sentences with the gist (the full
+answer stays on the screen). A typed question gets a **Listen** button under the answer. The sound is kept on the phone,
+so playing it again costs nothing. Each client has 200 spoken answers a month (`ASSIST_SPEECH_MONTHLY`); after that the
+app says so and answers are text only until the next month. `select * from assist_speech order by month desc;` shows how
+many each client used. If Sarvam has no credits, the answer still appears and the app says it could not be read aloud.
+
 How change requests reach you (email, WhatsApp, a list) is **not decided yet**, so for now they wait in
 `assist_requests`.
 
@@ -114,6 +120,9 @@ Merging runs **Update control project**: it adds the tables above to the control
    | `OPENAI_MODEL` | optional. Default `gpt-4.1-mini` (OpenAI retired `gpt-4.1-nano`). Each message sends the guide (about 13,000 tokens), so roughly $0.005 a message before OpenAI's discount for repeated input. |
    | `SARVAM_API_KEY` | dashboard.sarvam.ai → API keys (speech to text) |
    | `SARVAM_MODEL` | optional. Default `saarika:v2.5` |
+   | `SARVAM_TTS_MODEL` | optional. Voice for spoken answers, default `bulbul:v4-flash` (falls back to `bulbul:v3` if Sarvam does not know it). Uses the same `SARVAM_API_KEY`, which needs credits |
+   | `SARVAM_TTS_SPEAKER` | optional. A Bulbul speaker name; Sarvam's default voice if not set |
+   | `ASSIST_SPEECH_MONTHLY` | optional. Spoken answers per client per month, default 200 |
    | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | run `npx web-push generate-vapid-keys` once on your computer and paste both. Never change them: every phone would have to turn notifications on again. |
    | `VAPID_SUBJECT` | `mailto:` and your email (push services contact this if something is wrong) |
    | `ASSIST_LIVE_SECRET` | long random text (e.g. `openssl rand -hex 24`) |
