@@ -63,27 +63,35 @@ export const MAX_BARCODES = 60;
 export const barcodesOf = (p: { barcode?: string | null; barcodes?: string[] | null }) => (p.barcodes?.length ? p.barcodes : p.barcode ? [p.barcode] : []);
 /** Barcodes as typed or imported: separated by , ; or | (or new lines), spaces removed, repeats dropped. */
 export const splitBarcodes = (v: string) => [...new Set(v.split(/[,;|\n\r]+/).map((x) => x.replace(/\s+/g, '')).filter(Boolean))];
-/** A scanned or typed code: the item with that barcode (any of its barcodes), else the item with that QS code. */
+/** A scanned or typed code: the item with that barcode (any of its barcodes), else the item with that QS code.
+ *  Upper and lower case find the same barcode (QS-0003): the exact spelling wins if two barcodes differ only in case. */
 export const findByCode = <T extends { sku: string; barcode?: string | null; barcodes?: string[] | null }>(products: T[], code: string): T | undefined => {
   const c = code.replace(/\s+/g, ''); if (!c) return undefined;
-  const x = codeIndex(products);
-  return x.code.get(c) ?? x.sku.get(c.toLowerCase());
+  const x = codeIndex(products), lc = c.toLowerCase();
+  return x.code.get(c) ?? x.codeCi.get(lc) ?? x.sku.get(lc);
+};
+/** Whether an item has this barcode, in upper or lower case. */
+export const hasBarcode = (p: { barcode?: string | null; barcodes?: string[] | null }, code: string) => {
+  const lc = code.toLowerCase(); return barcodesOf(p).some((b) => b.toLowerCase() === lc);
 };
 // Lookups by barcode and code, built once per list of items (the same list object is reused while it does not change), so
 // a scan finds its item at once however big the catalogue: the first item in the list wins, as a search from the top would.
-type Indexed = { code: Map<string, unknown>; sku: Map<string, unknown> };
+type Indexed = { code: Map<string, unknown>; codeCi: Map<string, unknown>; sku: Map<string, unknown> };
 const codeCache = new WeakMap<object, Indexed>();
-function codeIndex<T extends { sku?: string; barcode?: string | null; barcodes?: string[] | null }>(products: T[]): { code: Map<string, T>; sku: Map<string, T> } {
+function codeIndex<T extends { sku?: string; barcode?: string | null; barcodes?: string[] | null }>(products: T[]): { code: Map<string, T>; codeCi: Map<string, T>; sku: Map<string, T> } {
   let x = codeCache.get(products);
   if (!x) {
-    x = { code: new Map(), sku: new Map() };
+    x = { code: new Map(), codeCi: new Map(), sku: new Map() };
     for (const p of products) {
-      for (const b of barcodesOf(p)) if (!x.code.has(b)) x.code.set(b, p);
+      for (const b of barcodesOf(p)) {
+        if (!x.code.has(b)) x.code.set(b, p);
+        const l = b.toLowerCase(); if (!x.codeCi.has(l)) x.codeCi.set(l, p);
+      }
       const k = p.sku?.toLowerCase(); if (k && !x.sku.has(k)) x.sku.set(k, p);
     }
     codeCache.set(products, x);
   }
-  return x as { code: Map<string, T>; sku: Map<string, T> };
+  return x as { code: Map<string, T>; codeCi: Map<string, T>; sku: Map<string, T> };
 }
 /** The lowercase text each item is searched by (name, code, category, barcodes), built once per list of items. */
 const textCache = new WeakMap<object, string[]>();
@@ -97,8 +105,8 @@ export const custName = (c?: string | null) => c || 'Walk-in';
 /** A barcode scanned into a quantity box by mistake: the item it names and the digits typed before it, or null. */
 export const scanInQty = <T extends { barcode?: string | null; barcodes?: string[] | null }>(products: T[], v: string): { qty: string; p: T } | null => {
   const s = v.replace(/\s+/g, '');
-  const x = codeIndex(products).code;
-  for (let i = 0; i + 6 <= s.length && /^\d*$/.test(s.slice(0, i)); i++) { const p = x.get(s.slice(i)); if (p) return { qty: s.slice(0, i), p }; }
+  const x = codeIndex(products);
+  for (let i = 0; i + 6 <= s.length && /^\d*$/.test(s.slice(0, i)); i++) { const c = s.slice(i), p = x.code.get(c) ?? x.codeCi.get(c.toLowerCase()); if (p) return { qty: s.slice(0, i), p }; }
   return null;
 };
 /** Rows of a goods in, delivery or return list in a fixed order that never changes when a quantity is typed.

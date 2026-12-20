@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fCDF, toCDF, up50 } from './format';
 import { cashNotes, ctnTxt, goodsValue, hotSort, marginPct, overLimit, payment, pcValue, pctOf, stockValue, takeLocal, totals, unitsOf, usdNotes } from './units';
-import { barcodesOf, costThatCounts, custName, findByCode, itemBelowCost, itemProblem, pickList, scanInQty, splitBarcodes } from './items';
+import { barcodesOf, costThatCounts, custName, findByCode, hasBarcode, itemBelowCost, itemProblem, pickList, scanInQty, splitBarcodes } from './items';
 import { crc32, impParse, inum, readCSV } from './xlsx';
 import type { Product } from './types';
 
@@ -312,5 +312,29 @@ describe('several barcodes', () => {
     const r = impParse(rows, [], [], ['222222']);
     expect(r.map((x) => x.status)).toEqual(['ok', 'bad', 'update']);
     expect(r[0].barcode).toBe('444444;555555');
+  });
+});
+
+// QS-0003: a barcode typed or scanned in upper or lower case finds the same item
+describe('barcodes in any case', () => {
+  const items = [
+    { id: '1', sku: 'QS0001', barcodes: ['ABC123x'] },
+    { id: '2', sku: 'QS0002', barcode: 'sm00160' },
+    { id: '3', sku: 'QS0003', barcodes: ['Ab9999', 'aB9999'] },
+  ];
+  it('finds the item whatever the case', () => {
+    expect(findByCode(items, 'abc123X')?.id).toBe('1');
+    expect(findByCode(items, 'ABC123X')?.id).toBe('1');
+    expect(findByCode(items, 'SM00160')?.id).toBe('2');
+    expect(findByCode(items, 'qs0002')?.id).toBe('2');
+  });
+  it('prefers the exact spelling when two barcodes differ only in case', () => {
+    expect(findByCode(items, 'aB9999')?.id).toBe('3');
+    expect(findByCode([{ id: 'a', sku: 'A', barcodes: ['XY1234'] }, { id: 'b', sku: 'B', barcodes: ['xy1234'] }], 'xy1234')?.id).toBe('b');
+  });
+  it('reads a scan into a quantity box in any case', () => {
+    expect(scanInQty(items, '3abc123x')).toMatchObject({ qty: '3', p: { id: '1' } });
+    expect(hasBarcode(items[1], 'SM00160')).toBe(true);
+    expect(hasBarcode(items[1], 'SM00161')).toBe(false);
   });
 });
