@@ -122,8 +122,9 @@ Use an **empty** project (no tables of your own yet). There are two ways; pick o
    100. `supabase/migrations/20270122000001_loyalty_find_by_phone.sql` (Rewards at the till finds a loyalty card by its number or by the customer's phone number)
    101. `supabase/migrations/20270123000001_decimal_returns.sql` (returns and transfers from the shops take decimals: 0.5 kg of an item sold by weight)
    102. `supabase/migrations/20270124000001_item_insights.sql` (a read-only report of each item's weekly sales, stock and days of stock, for QS Intelligence's restock and dead stock advice)
+   103. `supabase/migrations/20270125000001_loyalty_use_earned.sql` (a loyalty card can use the points a sale earns on that same sale, with its balance; using all of them leaves zero; changes no data)
 
-   **Already running QuickSales?** Run only the files you have not run yet, in order (for example only 18 to 102). Run it **before** the new app goes live. They keep your data:
+   **Already running QuickSales?** Run only the files you have not run yet, in order (for example only 18 to 103). Run it **before** the new app goes live. They keep your data:
    - the categories your items already use are kept, so nothing breaks; edit or add more under **Inventory → Categories**;
    - the stock already in the store and in each shop is booked once, at cost, as the opening stock of the books (voucher OPN-00001). Sales, deliveries and expenses from before are not booked; the books start on the day you run file 6;
    - enter the opening balances (cash in hand, bank, capital, what you owe each supplier) under **Accounts → Ledgers** and **Accounts → Suppliers**.

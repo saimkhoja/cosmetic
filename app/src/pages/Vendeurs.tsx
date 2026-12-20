@@ -431,20 +431,31 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
     // the search is cleared and the cursor goes to the line's quantity; Enter there comes back
     setQ(''); setHi(0); setTimeout(() => goTo(document.getElementById(`sq-${next.focus}`)), 30);
   };
-  // the keyboard: in the vendeur search, Down and Up choose, Enter takes the vendeur and goes to the item search; in the
-  // item search, Down and Up go through the items found and their units, Enter adds 1 (a barcode: its first unit)
+  // the keyboard: in the vendeur search, Down and Up choose, Enter takes the vendeur and goes to the item search. In the
+  // item search, Down and Up go through the items found and their units; Enter (or a scan, which ends with Enter) puts
+  // the cursor on the item found (a barcode: its first unit), and nowhere else. Enter there adds 1 and goes to its
+  // quantity; Enter in the quantity comes back to the search (QS-0003).
   const pickV = (x: Vendeur) => { setSel(x.id); setVq(''); setVhi(0); };
   const vKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setVhi(Math.max(0, Math.min(vlist.length - 1, von + (e.key === 'ArrowDown' ? 1 : -1)))); }
     else if (e.key === 'Enter') { e.preventDefault(); if (vlist[von]) pickV(vlist[von]); }
   };
+  const stopId = (k: number) => (stops[k] ? `salefu-${stops[k].p.id}-${stops[k].ui}` : '');
+  const toStop = (k: number) => { setHi(k); setTimeout(() => goTo(document.getElementById(stopId(k))), 30); };
   const qKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setHi(Math.max(0, Math.min(stops.length - 1, on + (e.key === 'ArrowDown' ? 1 : -1)))); }
     else if (e.key === 'Enter') {
       e.preventDefault();
-      const code = findByCode(sellable, q.trim());
-      if (code) add(code, 0); else if (stops[on]) add(stops[on].p, stops[on].ui);
+      const code = findByCode(sellable, q.trim()), k = code ? stops.findIndex((x) => x.p.id === code.id) : on;
+      if (k >= 0 && stops[k]) toStop(k);
+      else if (code) add(code, 0);   // a barcode whose item is not among those shown
     }
+  };
+  // on an item found: Enter adds it (the button's own click), Down and Up move, Esc goes back, typing searches again
+  const stopKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); toStop(Math.max(0, Math.min(stops.length - 1, on + (e.key === 'ArrowDown' ? 1 : -1)))); }
+    else if (e.key === 'Escape') { e.preventDefault(); goTo(document.getElementById('saleq')); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) goTo(document.getElementById('saleq'));
   };
   const backToSearch = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); goTo(document.getElementById('saleq')); } };
   // the vendeur chosen: the cursor goes to the item search
@@ -519,7 +530,7 @@ function SaleModal({ first, onClose }: { first: Vendeur | null; onClose: () => v
               <div key={p.id} className="salefi">
                 <div style={{ minWidth: 0 }}><b>{p.name}</b><div className="code">{p.sku} · <span className={stockOf(p.id) > 0 ? '' : 'bad'}>{stockOf(p.id)} {p.stock_unit} in {where}</span></div></div>
                 <div className="saleunits">{sellUnits(p).map((u, i) => { const me = stops[on]?.p.id === p.id && stops[on]?.ui === i;
-                  return <button key={i} type="button" tabIndex={-1} className={`btn sm${me ? ' ubtn-on' : ''}`} onClick={() => add(p, i)} aria-label={`Add 1 ${unitLabel(u)} of ${p.name}`}><Icon n="plus" /> {unitLabel(u)} <b>{fUSD(u.usd)}</b></button>; })}</div>
+                  return <button key={i} id={`salefu-${p.id}-${i}`} type="button" tabIndex={-1} className={`btn sm${me ? ' ubtn-on' : ''}`} onClick={() => add(p, i)} onKeyDown={stopKey} aria-label={`Add 1 ${unitLabel(u)} of ${p.name}`}><Icon n="plus" /> {unitLabel(u)} <b>{fUSD(u.usd)}</b></button>; })}</div>
               </div>))}
           </div>
         </div>

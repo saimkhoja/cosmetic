@@ -16,7 +16,7 @@ import { DiscFields, discProblem } from '../components/Discount';
 import { outboxAll } from '../offline/store';
 import { MIN_QUERY, serverTerm } from '../lib/search';
 import type { Invoice, Product } from '../lib/types';
-import { barcodesOf, findByCode, searchTexts } from '../lib/items';
+import { findByCode, hasBarcode, searchTexts } from '../lib/items';
 
 export function ShopHome() {
   const { profile } = useAuth(), nav = useNavigate();
@@ -59,7 +59,7 @@ export function ShopStock() {
   const rate = settings.data?.rate ?? 0, at = new Map((stock.data ?? []).map((r) => [r.product_id, r])), hot = hotSet(ranks.data);
   const live = hotSort((products.data ?? []).filter((p) => p.active), ranks.data), ql = q0.trim().toLowerCase();
   // a scanned (or typed) barcode shows that item alone; otherwise the name, code, category or part of a barcode
-  const code = q0.replace(/\s+/g, ''), hit = code ? findByCode(live, code) : undefined, byCode = hit && barcodesOf(hit).includes(code) ? hit : undefined;
+  const code = q0.replace(/\s+/g, ''), hit = code ? findByCode(live, code) : undefined, byCode = hit && hasBarcode(hit, code) ? hit : undefined;
   const tx = ql && !byCode ? searchTexts(live) : [];
   const list = byCode ? [byCode] : live.filter((_, i) => !ql || tx[i].includes(ql));
   const countSheet = () => stockCountHTML(settings.data?.company ?? {}, shops.data?.find((x) => x.id === sid)?.name ?? 'Shop', profile!.name, [...live].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)).map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })));

@@ -3030,10 +3030,38 @@ select t.ok((select points_earned = round(total * (case when total between 1 and
 -- points used: more than the card has is refused; 5 points take 50 CDF off and the rest earns points
 set role authenticated;
 select t.as('00000000-0000-0000-0000-00000000000c');
-select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","loyalty_no":"123456789012345","points_used":100000,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1,"price":%s}]}')$$,
+select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","loyalty_no":"123456789012345","points_used":400,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1,"price":%s}]}')$$,
   gen_random_uuid(), t.nextno(t.get('dev2')), t.get('dev2'), t.get('lrate'), t.get('lotion'), t.get('lsale')), 'has only', 'more points than the card has are refused');
-select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","loyalty_no":"7","points_used":1,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1,"price":%s}]}')$$,
-  gen_random_uuid(), t.nextno(t.get('dev2')), t.get('dev2'), t.get('lrate'), t.get('lotion'), t.get('lsale')), 'has only', 'a new card has no points to use');
+-- QS-0003: the points a sale earns can be used on that same sale, with the balance; never more, so never below zero
+reset role;
+select t.put('le7', app.points_for(t.get('lsale')::bigint - 10)::text);
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","loyalty_no":"7","points_used":%s,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1,"price":%s}]}')$$,
+  gen_random_uuid(), t.nextno(t.get('dev2')), t.get('dev2'), t.get('lrate'), t.get('lsale')::bigint / 10 - 1, t.get('lotion'), t.get('lsale')), 'this sale earns', 'a card with no points cannot use more than the sale earns');
+select t.put('li7', gen_random_uuid()::text);
+select public.submit_invoice(jsonb_build_object('id', t.get('li7'), 'no', t.nextno(t.get('dev2')), 'device_id', t.get('dev2'), 'rate', t.get('lrate')::numeric, 'vat_rate', 16, 'customer', 'A',
+  'loyalty_no', '7', 'points_used', 1, 'point_value', 10, 'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', 1, 'price', t.get('lsale')::bigint))));
+reset role;
+select t.ok(t.get('le7')::numeric >= 1 and (select points_used = 1 and points_earned = t.get('le7')::numeric and points_balance = t.get('le7')::numeric - 1 from invoices where id = t.get('li7')::uuid)
+  and (select points from loyalty_cards where no = '7') = t.get('le7')::numeric - 1, 'a new card (0 points) uses a point that its first sale earns');
+-- everything used (the balance and all the points this sale earns): the card ends at zero
+select t.put('lb7', (select points::text from loyalty_cards where no = '7'));
+select t.put('lall', (select max(t.get('lb7')::numeric + e)::text from generate_series(0, app.points_for(t.get('lsale')::bigint)::int) e
+  where app.points_for(t.get('lsale')::bigint - round((t.get('lb7')::numeric + e) * 10)::bigint) = e and round((t.get('lb7')::numeric + e) * 10) < t.get('lsale')::bigint));
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
+select t.fails(format($$select public.submit_invoice('{"id":"%s","no":"%s","device_id":"%s","rate":%s,"vat_rate":16,"customer":"A","loyalty_no":"7","points_used":%s,"point_value":10,"items":[{"product_id":"%s","unit":"pcs","mult":1,"qty":1,"price":%s}]}')$$,
+  gen_random_uuid(), t.nextno(t.get('dev2')), t.get('dev2'), t.get('lrate'), t.get('lall')::numeric + 1, t.get('lotion'), t.get('lsale')), 'this sale earns', 'one point more than the balance and this sale''s points is refused');
+select t.put('li8', gen_random_uuid()::text);
+select public.submit_invoice(jsonb_build_object('id', t.get('li8'), 'no', t.nextno(t.get('dev2')), 'device_id', t.get('dev2'), 'rate', t.get('lrate')::numeric, 'vat_rate', 16, 'customer', 'A',
+  'loyalty_no', '7', 'points_used', t.get('lall')::numeric, 'point_value', 10, 'items', jsonb_build_array(jsonb_build_object('product_id', t.get('lotion'), 'unit', 'pcs', 'mult', 1, 'qty', 1, 'price', t.get('lsale')::bigint))));
+reset role;
+select t.ok(t.get('lall')::numeric > t.get('lb7')::numeric and (select points_used = t.get('lall')::numeric and points_balance = 0 from invoices where id = t.get('li8')::uuid)
+  and (select points from loyalty_cards where no = '7') = 0, 'the balance and all of this sale''s points used: the card ends at zero');
+select t.ok(t.unbalanced() = 0, 'sales using their own points keep the books balanced');
+set role authenticated;
+select t.as('00000000-0000-0000-0000-00000000000c');
 reset role;
 select t.put('lbal1', (select points::text from loyalty_cards where no = '123456789012345'));
 set role authenticated;
