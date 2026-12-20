@@ -6,6 +6,8 @@
 //   {action:'hello'}                                   → who they are, change requests used this month, the push key
 //   {action:'chat', message, history?, pending?}       → {kind, reply, pending?, request?}
 //   multipart: action=transcribe, file=<audio>          → {text, lang}  (Sarvam AI speech to text, Gujarati and English)
+//   {action:'speak', text, lang}                       → {audio (base64 WAV), used, limit} (Sarvam AI text to speech;
+//                                                        counted per client per month up to ASSIST_SPEECH_MONTHLY)
 //   {action:'subscribe', subscription, lang, test?}   → {ok, test?: 'ok'|'failed'|'gone'} (test: a first notification is sent at once)
 //   {action:'unsubscribe', endpoint}
 //
@@ -19,6 +21,9 @@
 //   OPENAI_MODEL        optional; default gpt-4.1-mini (gpt-4.1-nano was retired by OpenAI)
 //   SARVAM_API_KEY      speech to text
 //   SARVAM_MODEL        optional; default saarika:v2.5
+//   SARVAM_TTS_MODEL    optional; default bulbul:v4-flash (if Sarvam refuses it, bulbul:v3 is tried)
+//   SARVAM_TTS_SPEAKER  optional: a Sarvam voice name; Sarvam's default voice otherwise
+//   ASSIST_SPEECH_MONTHLY  optional: spoken answers per client per month (default 200); then text only
 //   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT  the push key pair: phones subscribe with the public half; the
 //                       first notification (on turning them on) and assist-live's "it's live" are sent with both
 //   ASSIST_ALLOWED_ORIGIN  optional: https://assist.getquicksales.com (comma separated; default that one)
@@ -43,7 +48,7 @@ function corsFor(req: Request): Record<string, string> {
 const json = (req: Request, body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsFor(req), 'Content-Type': 'application/json' } });
 
-export const LIMITS = { message: 2000, history: 12, pending: 10, audioBytes: 3_000_000 };
+export const LIMITS = { message: 2000, history: 12, pending: 10, audioBytes: 3_000_000, spoken: 500 };
 const ROLE_LABEL = { admin: 'Admin', shopadmin: 'Shop Admin' } as const;
 type Lang = 'gu' | 'en';
 export const isGujarati = (s: string) => /[\u0A80-\u0AFF]/.test(s);
@@ -108,15 +113,16 @@ export function settingsSnapshot(s: Settings, shops: Shop[]) {
 
 // ---- the AI ---------------------------------------------------------------------------------------------------------
 
-export interface Sorted { kind: 'answer' | 'change' | 'clarify' | 'other'; reply: string; lang: Lang; summary_en: string; summary_client: string }
+export interface Sorted { kind: 'answer' | 'change' | 'clarify' | 'other'; reply: string; lang: Lang; summary_en: string; summary_client: string; spoken: string }
 
 const SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['kind', 'reply', 'lang', 'summary_en', 'summary_client'],
+  required: ['kind', 'reply', 'lang', 'spoken', 'summary_en', 'summary_client'],
   properties: {
     kind: { type: 'string', enum: ['answer', 'change', 'clarify', 'other'] },
     reply: { type: 'string' },
     lang: { type: 'string', enum: ['gu', 'en'] },
+    spoken: { type: 'string' },
     summary_en: { type: 'string' },
     summary_client: { type: 'string' },
   },
@@ -165,6 +171,8 @@ ${c.me.role === 'admin' ? `- Supplier credit: payables gives each supplier's unp
 You cannot change anything in QuickSales or in their shop, and you never say you changed or will change something yourself. Only the QuickSales team makes changes.
 
 Language: if the latest message is Gujarati (in Gujarati script, or Gujarati written in English letters), set lang "gu" and write "reply" and "summary_client" in Gujarati script, keeping QuickSales screen and button names in English. Otherwise set lang "en" and write in simple English. Keep replies short: a few sentences or a short list of steps; an answer about their data may be longer to show the working. Write plain text: the chat shows no markdown, so no **, # or tables; put one step or figure per line (e.g. "Gross: 57 000 CDF") and use - for lists.
+
+Always write "spoken": what the app reads aloud, in the same language as "reply" (Gujarati script for "gu"): one or two short, natural sentences with the gist, as a person would say it, e.g. "Rice sold most this month, 42 bags, and you have 6 left." No lists, steps, symbols or calculation breakdowns (the full answer stays on the screen; say "the details are on the screen" when there are some). Round figures to what is easy to hear.
 
 For "change" only (empty strings otherwise):
 - "summary_en": a clean English summary for the developer, from everything the person said about this request in the conversation: what to change, on which screen, for whom, and any numbers or examples they gave. Write it as an instruction ("Add …", "Show …"), 1 to 4 sentences.
@@ -240,6 +248,7 @@ async function askAI(system: string, history: Turn[], message: string, tools: un
     s.lang = s.lang === 'gu' || s.lang === 'en' ? s.lang : isGujarati(message) ? 'gu' : 'en';
     s.summary_en = String(s.summary_en ?? '').trim();
     s.summary_client = String(s.summary_client ?? '').trim();
+    s.spoken = String(s.spoken ?? '').trim().slice(0, LIMITS.spoken);
     // a change with no summary is not ready to pass on: ask instead
     if (s.kind === 'change' && s.summary_en.length < 3) s.kind = 'clarify';
     return s;
@@ -290,8 +299,9 @@ async function chat(c: Ctx, body: Record<string, unknown>) {
   const look = (name: string, args: Record<string, unknown>) => lookUp({ url: c.tenant.url, key: c.tenant.key, token: c.token }, c.me.role, name, args);
   const sorted = await askAI(systemPrompt(c, shopName, settingsSnapshot(settings, shops), requests, shopClock(String(settings.tz ?? ''))), history, message, toolsFor(c.me.role), look);
 
-  if (sorted.kind === 'clarify') return { kind: 'clarify', reply: sorted.reply, lang: sorted.lang, pending: [...pending, message] };
-  if (sorted.kind !== 'change') return { kind: sorted.kind, reply: sorted.reply, lang: sorted.lang };
+  const spoken = sorted.spoken || undefined;
+  if (sorted.kind === 'clarify') return { kind: 'clarify', reply: sorted.reply, lang: sorted.lang, spoken, pending: [...pending, message] };
+  if (sorted.kind !== 'change') return { kind: sorted.kind, reply: sorted.reply, lang: sorted.lang, spoken };
 
   const saved = await rpc<{ id: number; tag: string; used: number; limit: number }>('assist_add_request', {
     p: {
@@ -301,7 +311,7 @@ async function chat(c: Ctx, body: Record<string, unknown>) {
     },
   });
   return {
-    kind: 'change', lang: sorted.lang,
+    kind: 'change', lang: sorted.lang, spoken,
     reply: `${sorted.reply}\n\n${savedNote(sorted.lang, saved.tag, saved.used, saved.limit)}`,
     request: { tag: saved.tag, used: saved.used, limit: saved.limit, over: saved.used > saved.limit, last_included: saved.used === saved.limit },
   };
@@ -329,6 +339,29 @@ async function transcribe(form: FormData) {
   const text = String(body?.transcript ?? '').trim();
   const lang: Lang = String(body?.language_code ?? '').startsWith('gu') || isGujarati(text) ? 'gu' : 'en';
   return { text, lang };
+}
+
+// ---- text to speech -------------------------------------------------------------------------------------------------
+
+/** A short answer read aloud by Sarvam AI (Bulbul): a WAV, base64. Throws Refused('tts', 502) if it cannot. */
+async function speech(text: string, lang: Lang): Promise<string> {
+  const key = env('SARVAM_API_KEY');
+  if (!key) throw new Refused('stt_unconfigured', 503);
+  const models = [...new Set([env('SARVAM_TTS_MODEL', 'bulbul:v4-flash'), 'bulbul:v3'])];
+  for (const model of models) {
+    const speaker = env('SARVAM_TTS_SPEAKER');
+    const res = await fetch(env('SARVAM_TTS_URL', 'https://api.sarvam.ai/text-to-speech'), {   // the URL is overridden only by the tests
+      method: 'POST', headers: { 'api-subscription-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, target_language_code: lang === 'gu' ? 'gu-IN' : 'en-IN', model, speech_sample_rate: 22050, ...(speaker ? { speaker } : {}) }),
+    });
+    const body = await res.json().catch(() => null);
+    const audio = Array.isArray(body?.audios) && typeof body.audios[0] === 'string' ? body.audios[0] : '';
+    if (res.ok && audio) return audio;
+    console.error(`Sarvam TTS (${model}): HTTP ${res.status}`, JSON.stringify(body).slice(0, 300));
+    // a model or voice it does not know: try the next model; anything else (no credits, a bad key): stop
+    if (![400, 404, 422].includes(res.status)) break;
+  }
+  throw new Refused('tts', 502);
 }
 
 // ---- the requests ---------------------------------------------------------------------------------------------------
@@ -360,6 +393,17 @@ export async function handle(req: Request): Promise<Response> {
         if (!form) throw new Refused('bad_request', 400);
         if (!await rpc<boolean>('assist_use', { p_subdomain: c.tenant.subdomain, p_daily_limit: daily })) throw new Refused('busy', 429);
         return json(req, await transcribe(form));
+      case 'speak': {
+        const text = clean(body.text, LIMITS.spoken);
+        if (!text) throw new Refused('empty', 400);
+        const lang: Lang = body.lang === 'gu' || isGujarati(text) ? 'gu' : 'en';
+        const zone = await tz();
+        const monthly = Number(env('ASSIST_SPEECH_MONTHLY', '200')) || 200;
+        const use = await rpc<{ ok: boolean; used: number; limit: number }>('assist_speak_use', { p_subdomain: c.tenant.subdomain, p_tz: zone, p_limit: monthly });
+        if (!use.ok) return json(req, { error: 'speech_limit', used: use.used, limit: use.limit }, 429);
+        try { return json(req, { audio: await speech(text, lang), type: 'audio/wav', used: use.used, limit: use.limit }); }
+        catch (e) { await rpc('assist_speak_undo', { p_subdomain: c.tenant.subdomain, p_tz: zone }).catch(() => undefined); throw e; }
+      }
       case 'subscribe': {
         const s = body.subscription as { endpoint?: string; keys?: { p256dh?: string; auth?: string } } | undefined;
         if (!s?.endpoint || !pushEndpointOk(s.endpoint) || !s.keys?.p256dh || !s.keys?.auth) throw new Refused('bad_subscription', 400);

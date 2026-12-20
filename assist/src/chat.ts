@@ -2,7 +2,11 @@
 // change request that is still being made clear (sent back until the request is saved).
 
 export interface Saved { tag: string; used: number; limit: number; note: string }
-export interface Msg { id: string; role: 'user' | 'assistant'; text: string; voice?: boolean; tag?: string; error?: boolean; ask?: boolean; saved?: Saved; at?: number }
+export interface Msg {
+  id: string; role: 'user' | 'assistant'; text: string; voice?: boolean; tag?: string; error?: boolean; ask?: boolean; saved?: Saved; at?: number;
+  /** an answer's short version to read aloud, and its language */
+  spoken?: string; lang?: 'gu' | 'en';
+}
 export interface ChatState { messages: Msg[]; pending: string[] }
 
 export const HISTORY_TURNS = 12;
@@ -15,12 +19,12 @@ export function historyFor(s: ChatState): { role: 'user' | 'assistant'; text: st
   return s.messages.filter((m) => !m.error).slice(-HISTORY_TURNS).map((m) => ({ role: m.role, text: m.text }));
 }
 
-export interface Reply { kind: 'answer' | 'change' | 'clarify' | 'other'; reply: string; pending?: string[]; request?: { tag: string; used: number; limit: number } }
+export interface Reply { kind: 'answer' | 'change' | 'clarify' | 'other'; reply: string; lang?: 'gu' | 'en'; spoken?: string; pending?: string[]; request?: { tag: string; used: number; limit: number } }
 
 /** The state after the server answered: "clarify" keeps the words so far; anything else ends the request. */
 export function afterReply(s: ChatState, r: Reply, id: string, at = Date.now()): ChatState {
   return {
-    messages: [...s.messages, { id, role: 'assistant' as const, ...shape(r), at }].slice(-KEEP),
+    messages: [...s.messages, { id, role: 'assistant' as const, ...shape(r), ...(r.spoken ? { spoken: r.spoken, lang: r.lang } : {}), at }].slice(-KEEP),
     pending: r.kind === 'clarify' ? (r.pending ?? []) : [],
   };
 }

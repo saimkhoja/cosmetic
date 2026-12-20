@@ -78,6 +78,8 @@ export function transcribe(t: Tenant, audio: Blob) {
   f.set('file', new File([audio], `speech.${ext}`, { type: audio.type || 'audio/webm' }));
   return assist<{ text: string; lang: 'gu' | 'en' }>(t, f);
 }
+/** A short answer read aloud: a base64 WAV, counted against the client's spoken answers this month. */
+export const speak = (t: Tenant, text: string, lang?: string) => assist<{ audio: string; type: string; used: number; limit: number }>(t, { action: 'speak', text, lang });
 /** Saves this phone for "it's live" notifications. `test`: the server sends a first notification at once and says how it went. */
 export const subscribe = (t: Tenant, subscription: PushSubscriptionJSON, lang: string, test = false) =>
   assist<{ ok: true; test?: 'ok' | 'failed' | 'gone' }>(t, { action: 'subscribe', subscription, lang, test });

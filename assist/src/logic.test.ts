@@ -67,3 +67,25 @@ describe('words on screen', () => {
     expect(defaultLang('en-GB')).toBe('en');
   });
 });
+
+describe('spoken answers', () => {
+  it('keeps the short version to read aloud, with its language', () => {
+    const s = afterReply({ messages: [], pending: [] }, { kind: 'answer', reply: 'Rice: 42 bags...', spoken: 'Rice sold most.', lang: 'en' }, 'a');
+    expect(s.messages[0]).toMatchObject({ id: 'a', spoken: 'Rice sold most.', lang: 'en' });
+    const none = afterReply({ messages: [], pending: [] }, { kind: 'answer', reply: 'Hi' }, 'b');
+    expect(none.messages[0].spoken).toBeUndefined();
+  });
+  it('turns the server\'s base64 sound into a WAV', async () => {
+    const { base64ToBlob } = await import('./speech');
+    const b = base64ToBlob(btoa('RIFF1234'), 'audio/wav');
+    expect(b.type).toBe('audio/wav');
+    expect(new TextDecoder().decode(new Uint8Array(await b.arrayBuffer()))).toBe('RIFF1234');
+  });
+  it('has the limit and failure messages in both languages', () => {
+    for (const l of ['en', 'gu'] as const) {
+      expect(errorText(STRINGS[l], 'speech_limit')).not.toBe(STRINGS[l].err.server);
+      expect(errorText(STRINGS[l], 'tts')).not.toBe(STRINGS[l].err.server);
+      expect(STRINGS[l].listen).toBeTruthy();
+    }
+  });
+});

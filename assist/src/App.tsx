@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent as RPointerEvent } from 'react';
-import { ArrowUp, Bell, Check, ChevronLeft, CircleHelp, Eye, EyeOff, Languages, LoaderCircle, LogOut, Mic, TriangleAlert, X } from 'lucide-react';
+import { ArrowUp, Bell, Check, ChevronLeft, CircleHelp, Eye, EyeOff, Languages, LoaderCircle, LogOut, Mic, Square, TriangleAlert, Volume2, X } from 'lucide-react';
+import { base64ToBlob, keep, kept, play, unlockAudio } from './speech';
 import * as api from './api';
 import { afterReply, historyFor, load, storageKey, type ChatState, type Msg, type Saved } from './chat';
 import { currentPushEndpoint, MAX_SECONDS, PushError, pushState, record, turnOnPush, type PushState, type Recording } from './device';
@@ -139,6 +140,8 @@ function Chat(p: { t: Strings; lang: UiLang; onLang: () => void; tenant: api.Ten
   const [pushLater, setPushLater] = useState(() => localStorage.getItem(PUSH_LATER_KEY) === '1');
   const [rec, setRec] = useState<{ level: () => number } | null>(null);
   const [menu, setMenu] = useState(false);
+  const [speaking, setSpeaking] = useState<{ id: string; loading: boolean } | null>(null);
+  const stopSound = useRef<(() => void) | null>(null);
   const mounted = useRef(Date.now());
   const thread = useRef<HTMLElement>(null);
   const stateRef = useRef(state);
@@ -166,14 +169,41 @@ function Chat(p: { t: Strings; lang: UiLang; onLang: () => void; tenant: api.Ten
     setBusy('thinking'); setHint('');
     try {
       const r = await api.chat(tenant, m, historyFor(before), before.pending);
-      setState((s) => afterReply(s, r, newId()));
+      const id = newId();
+      setState((s) => afterReply(s, r, id));
       if (r.request) { p.onUsed(r.request.used); buzz(14); }
+      // asked by voice: the short version is read aloud at once; typed questions get a Listen button instead
+      if (voice && r.spoken) void listen({ id, spoken: r.spoken, lang: r.lang });
     } catch (e) {
       const c = codeOf(e);
       if (c === 'login') { p.onSignOut(); return; }
       setState((s) => ({ ...s, messages: [...s.messages.map((x) => x.id === mine.id ? { ...x, error: true } : x), { id: newId(), role: 'assistant', text: errorText(t, c), error: true, at: Date.now() }] }));
     } finally { setBusy(''); }
   };
+
+  /** Reads an answer's short version aloud, or stops it. The sound is kept on the phone, so a replay costs nothing. */
+  const listen = async (m: Pick<Msg, 'id' | 'spoken' | 'lang'>) => {
+    const wasThis = speaking?.id === m.id;
+    stopSound.current?.(); stopSound.current = null;
+    if (wasThis || !m.spoken) { setSpeaking(null); return; }
+    setSpeaking({ id: m.id, loading: true });
+    try {
+      let blob = await kept(m.id);
+      if (!blob) {
+        const out = await api.speak(tenant, m.spoken, m.lang);
+        blob = base64ToBlob(out.audio, out.type);
+        void keep(m.id, blob);
+      }
+      setSpeaking((s) => s?.id === m.id ? { id: m.id, loading: false } : s);
+      stopSound.current = play(blob, () => setSpeaking((s) => s?.id === m.id ? null : s));
+    } catch (e) {
+      setSpeaking((s) => s?.id === m.id ? null : s);
+      const c = codeOf(e);
+      if (c === 'login') { p.onSignOut(); return; }
+      setHint(errorText(t, c === 'speech_limit' || c === 'tts' ? c : 'tts'));
+    }
+  };
+  useEffect(() => () => stopSound.current?.(), []);
 
   const onVoice = async (audio: Blob) => {
     setBusy('transcribing');
@@ -252,13 +282,13 @@ function Chat(p: { t: Strings; lang: UiLang; onLang: () => void; tenant: api.Ten
           </section>
         ) : (
           <div className="msgs">
-            {state.messages.map((m) => <Message key={m.id} m={m} t={t} fresh={(m.at ?? 0) > mounted.current} />)}
+            {state.messages.map((m) => <Message key={m.id} m={m} t={t} fresh={(m.at ?? 0) > mounted.current} speaking={speaking?.id === m.id ? (speaking.loading ? 'loading' : 'playing') : ''} onListen={() => void listen(m)} />)}
             {busy ? <div className="msg ai pending"><Orb size={26} state="thinking" /><span className="shimmer">{busy === 'thinking' ? t.thinking : t.transcribing}…</span></div> : null}
           </div>
         )}
       </main>
 
-      <footer className="dock">
+      <footer className="dock" onPointerDown={unlockAudio}>
         {showPush ? (
           <div className="toast">
             <span className="toast-icon"><Bell size={18} /></span>
@@ -289,7 +319,7 @@ function Meter({ used, limit }: { used: number; limit: number }) {
   return <div className="meter" aria-hidden="true">{Array.from({ length: limit }, (_, i) => <i key={i} className={i < used ? 'on' : ''} />)}</div>;
 }
 
-function Message({ m, t, fresh }: { m: Msg; t: Strings; fresh: boolean }) {
+function Message({ m, t, fresh, speaking, onListen }: { m: Msg; t: Strings; fresh: boolean; speaking: '' | 'loading' | 'playing'; onListen: () => void }) {
   if (m.role === 'user') {
     return <div className={`msg me${m.error ? ' failed' : ''}${fresh ? ' fresh' : ''}`}><div className="bubble">{m.voice ? <Mic size={14} className="voice-mark" /> : null}{m.text}</div></div>;
   }
@@ -300,6 +330,12 @@ function Message({ m, t, fresh }: { m: Msg; t: Strings; fresh: boolean }) {
         {m.ask ? <div className="ask"><CircleHelp size={14} />{t.oneQuestion}</div> : null}
         <Reveal text={m.text} animate={fresh} />
         {m.saved ? <RequestCard s={m.saved} t={t} /> : m.tag ? <div className="tag-line">{t.requestSaved} {m.tag}</div> : null}
+        {m.spoken && !m.error ? (
+          <button type="button" className={`listen${speaking ? ' on' : ''}`} onClick={onListen} aria-pressed={!!speaking}>
+            {speaking === 'loading' ? <LoaderCircle size={15} className="spin" /> : speaking ? <Square size={13} fill="currentColor" /> : <Volume2 size={15} />}
+            {speaking === 'loading' ? t.loadingSpeech : speaking ? t.stopListening : t.listen}
+          </button>
+        ) : null}
       </div>
     </div>
   );
