@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Icon } from '../lib/icons';
@@ -50,20 +50,29 @@ export function ShopHome() {
   );
 }
 
+/** Rows of the shop's stock drawn at first; more on "Show more". A big catalogue (thousands of items) took seconds to
+ *  draw, and again on every letter typed in the search. */
+const STOCK_ROWS = 100;
 export function ShopStock() {
   const { profile } = useAuth();
   const sid = profile!.shop_id!;
   const products = useProducts(), stock = useStock(sid), settings = useSettings(), ranks = useRanks(sid), shops = useShops();
   const [tickets, setTickets] = useState(false), [q0, setQ] = useState('');
   const arrivals = useArrivals(), [received, setReceived] = useState(false);
-  const rate = settings.data?.rate ?? 0, at = new Map((stock.data ?? []).map((r) => [r.product_id, r])), hot = hotSet(ranks.data);
-  const live = hotSort((products.data ?? []).filter((p) => p.active), ranks.data), ql = q0.trim().toLowerCase();
+  const rate = settings.data?.rate ?? 0;
+  // worked out once per download, not on every letter typed: the same list each time also keeps its search texts cached
+  const at = useMemo(() => new Map((stock.data ?? []).map((r) => [r.product_id, r])), [stock.data]), hot = useMemo(() => hotSet(ranks.data), [ranks.data]);
+  const live = useMemo(() => hotSort((products.data ?? []).filter((p) => p.active), ranks.data), [products.data, ranks.data]);
+  // the search follows the typing without holding it up: the list catches up when the typing pauses
+  const qd = useDeferredValue(q0), ql = qd.trim().toLowerCase();
   // a scanned (or typed) barcode shows that item alone; otherwise the name, code, category or part of a barcode
-  const code = q0.replace(/\s+/g, ''), hit = code ? findByCode(live, code) : undefined, byCode = hit && hasBarcode(hit, code) ? hit : undefined;
-  const tx = ql && !byCode ? searchTexts(live) : [];
-  const list = byCode ? [byCode] : live.filter((_, i) => !ql || tx[i].includes(ql));
+  const code = qd.replace(/\s+/g, ''), hit = code ? findByCode(live, code) : undefined, byCode = hit && hasBarcode(hit, code) ? hit : undefined;
+  const list = useMemo(() => { if (byCode) return [byCode]; if (!ql) return live; const tx = searchTexts(live); return live.filter((_, i) => tx[i].includes(ql)); }, [live, ql, byCode]);
+  // the first rows only are drawn; "Show more" draws more, and the search finds any item
+  const [shown, setShown] = useState(STOCK_ROWS);
+  useEffect(() => setShown(STOCK_ROWS), [ql]);
   const countSheet = () => stockCountHTML(settings.data?.company ?? {}, shops.data?.find((x) => x.id === sid)?.name ?? 'Shop', profile!.name, [...live].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)).map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })));
-  const v = stockValue(live.map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })), rate), low = live.filter((p) => at.has(p.id) && at.get(p.id)!.qty <= 5).length;
+  const { v, low } = useMemo(() => ({ v: stockValue(live.map((p) => ({ p, qty: at.get(p.id)?.qty ?? 0 })), rate), low: live.filter((p) => at.has(p.id) && at.get(p.id)!.qty <= 5).length }), [live, at, rate]);
   return (
     <>
       <Head t="Shop stock" s={`Prices come from the Admin and are locked. ${settings.data?.features?.stock_only ? 'Items with none left cannot be sold (Settings: sell only what is in stock).' : 'Items can still be sold when stock reaches zero; the shortage shows here in red.'} Best sellers of the last 30 days come first.`}
@@ -76,11 +85,12 @@ export function ShopStock() {
         onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.select(); } }} /></div>
         {byCode ? <span className="chip ok" id="stockscan"><Icon n="check" /> Barcode {code}: {byCode.name}</span> : null}</div>
       <div className="card p0"><div className="tw">{list.length ? <table className="t"><thead><tr><th>Item</th><th>Category</th><th>Sold as</th><th className="r">In shop</th><th className="r">Value</th><th>Prices</th></tr></thead><tbody>
-        {list.map((p) => { const s = at.get(p.id), q = s?.qty ?? 0; return <tr key={p.id}><td><b>{p.name}</b>{hot.has(p.id) ? <> <span className="chip hot">Hot</span></> : null}<div className="code">{p.sku}{p.is_bundle ? `, set of ${p.pieces_per_set}${s?.open_pieces ? `, ${s.open_pieces} pieces already sold from an open set` : ''}` : ''}</div></td><td>{p.category}</td>
+        {list.slice(0, shown).map((p) => { const s = at.get(p.id), q = s?.qty ?? 0; return <tr key={p.id}><td><b>{p.name}</b>{hot.has(p.id) ? <> <span className="chip hot">Hot</span></> : null}<div className="code">{p.sku}{p.is_bundle ? `, set of ${p.pieces_per_set}${s?.open_pieces ? `, ${s.open_pieces} pieces already sold from an open set` : ''}` : ''}</div></td><td>{p.category}</td>
           <td>{unitsOf(p).map((u, k) => <span key={k}><span className="uchip">{unitLabel(u)}</span> </span>)}</td>
           <td className="r"><span className={`chip ${q < 0 ? 'bad' : q <= 5 ? 'warn' : 'ok'}`}>{q < 0 ? Math.abs(q) + ' on order' : q}</span>{q > 0 && ctnTxt(p, q) ? <div className="code">{ctnTxt(p, q)}</div> : null}</td>
           <td className="r nw">{q > 0 ? <><b>{fUSD(pcValue(p) * q)}</b><div className="code">{fCDF(toCDF(pcValue(p), rate) * q)}</div></> : <b>-</b>}</td>
           <td>{unitsOf(p).map((u, k) => <div key={k} style={{ whiteSpace: 'nowrap' }}><Icon n="lock" /> <b>{fCDF(toCDF(u.usd, rate))}</b> <span className="code">per {unitLabel(u)}</span></div>)}</td></tr>; })}
+        {list.length > shown ? <tr><td colSpan={6}><button className="btn sm" id="stockmore" onClick={() => setShown((n) => n + STOCK_ROWS)}>Show {Math.min(STOCK_ROWS, list.length - shown)} more</button> <span className="code">{list.length - shown} more items{ql ? ' match' : ''}. Search to find any item.</span></td></tr> : null}
       </tbody></table> : <Empty i="box" t={products.isLoading ? 'Loading' : 'No items found'} />}</div></div>
       {received ? <ArrivalsModal list={arrivals.data ?? []} onClose={() => setReceived(false)} /> : null}
       {tickets ? <TicketsModal products={live} rate={rate} shopName={shops.data?.find((x) => x.id === sid)?.name ?? ''} onClose={() => setTickets(false)} /> : null}

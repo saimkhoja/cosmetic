@@ -18,14 +18,16 @@ export async function all<T>(make: (from: number, to: number) => PromiseLike<{ d
   }
 }
 /** The catalogue, costs and stock are big for a large shop: kept 5 minutes and not fetched again just because the
- *  window comes back into view. Saving anything refreshes them at once (useRefresh). */
-const BIG = { staleTime: 5 * 60_000, refetchOnWindowFocus: false } as const;
+ *  window comes back into view. Saving anything refreshes them at once (useRefresh). They stay in memory for an hour after
+ *  the last screen using them closes, so going back to a screen shows them at once (and refreshes them in the background
+ *  if older than 5 minutes) rather than downloading thousands of items again before anything appears. */
+const BIG = { staleTime: 5 * 60_000, gcTime: 60 * 60_000, refetchOnWindowFocus: false } as const;
 export const useSettings = (enabled = true) => useQuery({ queryKey: ['settings'], enabled, queryFn: async () => rows<Settings>(await supabase.from('settings').select('*'))[0] });
 export const useShops = () => useQuery({ queryKey: ['shops'], queryFn: async () => rows<Shop>(await supabase.from('shops').select('*').order('name')) });
 export const useProducts = () => useQuery({ queryKey: ['products'], ...BIG, queryFn: async () => (await all<Product>((a, b) => supabase.from('products').select('*').order('name').order('id').range(a, b))).map(asSold) });
 export const useCosts = (enabled: boolean) => useQuery({ queryKey: ['costs'], enabled, ...BIG, queryFn: () => all<Cost>((a, b) => supabase.from('product_costs').select('*').order('product_id').range(a, b)) });
 export const useStock = (shopId?: string | null, enabled = true) => useQuery({
-  queryKey: ['stock', shopId ?? 'all'], enabled, staleTime: 60_000, refetchOnWindowFocus: false,
+  queryKey: ['stock', shopId ?? 'all'], enabled, staleTime: 60_000, gcTime: 60 * 60_000, refetchOnWindowFocus: false,
   queryFn: () => all<StockRow>((a, b) => { let q = supabase.from('shop_stock').select('*'); if (shopId) q = q.eq('shop_id', shopId); return q.order('shop_id').order('product_id').range(a, b); }),
 });
 export const useDeliveries = (shopId?: string | null, enabled = true) => useQuery({
