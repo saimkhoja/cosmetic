@@ -161,12 +161,23 @@ function DeliveryForm({ d, pid, sid, uid, draft, onRestart, onClose, onSent }: {
   const [reason, setReason] = useState('');
   // quantities with up to 3 decimals (kg, pcs by weight); cartons must make whole pcs
   const pcsOf = (p: Product) => entryPcs(p, lines[p.id], true), ctnBad = (p: Product) => entryBad(p, lines[p.id]);
-  // store stock not yet promised to deliveries waiting at a shop (this one excluded when editing)
-  const avail = (p: Product) => p.wh_qty - sum((dels.data ?? []).filter((x) => x.status === 'pending' && x.id !== d?.id), (x) => sum(x.delivery_items.filter((i) => i.product_id === p.id), (i) => i.qty));
-  const stockAt = (s: string, p: string) => stock.data?.find((r) => r.shop_id === s && r.product_id === p)?.qty ?? 0;
-  const all = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]), chosen = all.filter((p) => pcsOf(p) > 0), k = sel.length;
+  // store stock not yet promised to deliveries waiting at a shop (this one excluded when editing). Added up once per
+  // download, not for each row drawn on every key: with thousands of items that made each key take a second
+  const promised = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const x of dels.data ?? []) if (x.status === 'pending' && x.id !== d?.id) for (const i of x.delivery_items) m.set(i.product_id, (m.get(i.product_id) ?? 0) + i.qty);
+    return m;
+  }, [dels.data, d?.id]);
+  const avail = (p: Product) => p.wh_qty - (promised.get(p.id) ?? 0);
+  const shopQty = useMemo(() => new Map((stock.data ?? []).map((r) => [r.shop_id + '|' + r.product_id, r.qty])), [stock.data]);
+  const stockAt = (s: string, p: string) => shopQty.get(s + '|' + p) ?? 0;
+  const all = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]), k = sel.length;
+  // the items with a quantity typed: looked for among the lines entered, not the whole catalogue on every key
+  const at = useMemo(() => new Map(all.map((p, i) => [p.id, i])), [all]);
+  const typed = Object.keys(lines).filter((id) => at.has(id)).sort((x, y) => at.get(x)! - at.get(y)!).map((id) => all[at.get(id)!]);   // in catalogue order, as before
+  const chosen = typed.filter((p) => pcsOf(p) > 0);
   // more than the store has can still be sent, in red: on order, the store stock goes below 0 when it is received
-  const short = chosen.filter((p) => avail(p) < pcsOf(p) * Math.max(1, k)), bad = all.filter(ctnBad);
+  const short = chosen.filter((p) => avail(p) < pcsOf(p) * Math.max(1, k)), bad = typed.filter(ctnBad);
   const units = q3(sum(chosen, pcsOf));
   const setLine = (p: Product, patch: Partial<Line>) => setLines((x) => ({ ...x, [p.id]: { ...(x[p.id] ?? blankLine(p)), ...patch } }));
   const toggle = (s: string, on: boolean) => setSel(d ? [s] : on ? [...new Set([...sel, s])] : sel.filter((x) => x !== s));
