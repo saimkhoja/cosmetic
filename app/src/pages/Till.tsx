@@ -473,12 +473,16 @@ export default function Till() {
     queueOpen(record('parked', { ...x, t: saleRef.current.t || x.t }), 0);
     return [...l, x];
   };
+  // with the Till passcode on for taking items off (Settings), parking a sale and bringing one back need it too
   const park = () => {
     if (!priced.length) return;
     if (parked.length >= 20) { toast('20 sales are parked already. Finish or delete one first.', 'warn'); return; }
-    saveParked(withCurrent(parked)); toast(`Sale for ${custName(customer)} parked. Open Parked to finish it.`); resetSale('parked');
-    setTimeout(() => (optCust ? scan : custIn).current?.focus(), 50);
+    guarded(`parked the sale for ${custName(customer)}, ${fCDF(T.total)}`, () => {
+      saveParked(withCurrent(parked)); toast(`Sale for ${custName(customer)} parked. Open Parked to finish it.`); resetSale('parked');
+      setTimeout(() => (optCust ? scan : custIn).current?.focus(), 50);
+    });
   };
+  const resumeGuarded = (x: Parked) => { setShowParked(false); guarded(`took back the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}`, () => resume(x)); };
   const resume = (x: Parked) => {
     const rest = parked.filter((y) => y.id !== x.id), swap = priced.length > 0;
     saveParked(swap ? withCurrent(rest) : rest); setTok(x.tok ?? null);
@@ -617,7 +621,7 @@ export default function Till() {
           {!navigator.onLine ? <Note warn i="wifioff">No connection now: promo items cannot be recorded until the till is online.</Note> : null}
           <PromoPicker products={snap.products} stockOf={(id) => { const p = byId.get(id); return p ? left(p) : 0; }} rate={rate} lines={promoLn} setLines={setPromoLn} />
         </Modal> : null}
-      {showParked ? <ParkedModal list={parked} onResume={resume} onDelete={unpark} onClose={() => setShowParked(false)} /> : null}
+      {showParked ? <ParkedModal list={parked} onResume={resumeGuarded} onDelete={unpark} onClose={() => setShowParked(false)} /> : null}
       {tickets && tickets0 ? <TicketsModal products={hotSort(snap.products, snap.ranks)} rate={rate} shopName={snap.shop.name} onClose={() => setTickets(false)} /> : null}
       {view ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<button className="btn" onClick={() => setView(null)}>Close</button>}><div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, snap.settings.company, snap.shop, { copy: 'client', cash: cashStep }) }} /></Modal> : null}
     </>
@@ -715,7 +719,8 @@ function ParkedModal({ list, onResume, onDelete, onClose }: { list: Parked[]; on
 /** The change as given: Francs, or whole dollars plus Francs. */
 const changeText = (inv: Invoice) => (inv.change_usd ? `$${inv.change_usd} + ${fCDF(inv.change_cdf ?? 0)}` : fCDF(inv.change));
 /** With the Till passcode switch on, a till operator types or scans the Till passcode the Admin gave them to take
- *  something off a sale (remove a line, lower a quantity, clear the sale, delete a parked sale); the server checks it
+ *  something off a sale (remove a line, lower a quantity, clear the sale) or for a parked sale (park it, take it back,
+ *  delete it); the server checks it
  *  and writes what was done in the activity log. It needs the connection. */
 function TillPassModal({ what, onOk, onClose }: { what: string; onOk: () => void; onClose: () => void }) {
   const a = useAction(), [code, setCode] = useState('');
