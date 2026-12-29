@@ -473,16 +473,15 @@ export default function Till() {
     queueOpen(record('parked', { ...x, t: saleRef.current.t || x.t }), 0);
     return [...l, x];
   };
-  // with the Till passcode on for taking items off (Settings), parking a sale and bringing one back need it too
   const park = () => {
     if (!priced.length) return;
     if (parked.length >= 20) { toast('20 sales are parked already. Finish or delete one first.', 'warn'); return; }
-    guarded(`parked the sale for ${custName(customer)}, ${fCDF(T.total)}`, () => {
-      saveParked(withCurrent(parked)); toast(`Sale for ${custName(customer)} parked. Open Parked to finish it.`); resetSale('parked');
-      setTimeout(() => (optCust ? scan : custIn).current?.focus(), 50);
-    });
+    saveParked(withCurrent(parked)); toast(`Sale for ${custName(customer)} parked. Open Parked to finish it.`); resetSale('parked');
+    setTimeout(() => (optCust ? scan : custIn).current?.focus(), 50);
   };
-  const resumeGuarded = (x: Parked) => { setShowParked(false); guarded(`took back the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}`, () => resume(x)); };
+  // with the Till passcode on for taking items off (Settings), opening Parked needs it: once, then a sale can be taken
+  // back or deleted. Parking a sale is free
+  const openParked = () => guarded(`opened the parked sales (${parked.length})`, () => setShowParked(true));
   const resume = (x: Parked) => {
     const rest = parked.filter((y) => y.id !== x.id), swap = priced.length > 0;
     saveParked(swap ? withCurrent(rest) : rest); setTok(x.tok ?? null);
@@ -494,7 +493,7 @@ export default function Till() {
     toast(`Sale for ${custName(x.customer)} back on the till${swap ? `; the sale for ${custName(customer)} is parked` : ''}`);
     setTimeout(() => scan.current?.focus(), 50);
   };
-  const unpark = (x: Parked) => { if (confirm(`Delete the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}? Nothing was sold.`)) guarded(`deleted the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}`, () => { saveParked(parkedRef.current.filter((y) => y.id !== x.id)); queueOpen(record('cleared', x, 'parked sale deleted'), 0); }); };
+  const unpark = (x: Parked) => { if (confirm(`Delete the parked sale for ${custName(x.customer)}, ${fCDF(x.total)}? Nothing was sold.`)) { saveParked(parkedRef.current.filter((y) => y.id !== x.id)); queueOpen(record('cleared', x, 'parked sale deleted'), 0); } };   // Parked was opened with the passcode
   const approve = async (o: SaleOrder) => {
     const { lines, missing } = orderLines(o);
     if (missing.length) { toast(`Open the order with Edit: ${missing.join(', ')} can no longer be sold this way`, 'warn'); setEditing(o); return; }
@@ -532,7 +531,7 @@ export default function Till() {
     </section>
     <section className="cart" id="cart">
       <div className="cart-h"><b><Icon n="cart" /> {sells ? 'Current sale' : 'New order'}</b><span className="chip">{T.count} {T.count === 1 ? 'item' : 'items'}</span>
-        {parked.length ? <button id="parked" className="btn sm ghost" onClick={() => setShowParked(true)} title="Sales put aside on this till"><Icon n="pause" /><span className="lbl">Parked</span><em className="badge">{parked.length}</em></button> : null}
+        {parked.length ? <button id="parked" className="btn sm ghost" onClick={openParked} title="Sales put aside on this till"><Icon n="pause" /><span className="lbl">Parked</span><em className="badge">{parked.length}</em></button> : null}
         {sells && last ? <button className="btn sm" onClick={() => setView(last)} title={`Last sale ${last.no}, ${fCDF(last.total)}`} aria-label="Last sale"><Icon n="receipt" /><span className="lbl">Last sale</span></button> : null}
         {cart.length || customer ? <button className="iconbtn dark" onClick={() => (cart.length ? guarded(`cleared the sale for ${custName(customer)}: ${T.count} ${T.count === 1 ? 'item' : 'items'}, ${fCDF(T.total)}`, () => resetSale('cleared')) : resetSale())} title="Clear" aria-label="Clear sale"><Icon n="trash" /></button> : null}</div>
       {priced.length ? <div className="lhead" aria-hidden="true"><span>#</span><span>Item</span><span className="c">Qty</span><span className="r">Price</span><span className="r">Amount</span><span /></div> : null}
@@ -621,7 +620,7 @@ export default function Till() {
           {!navigator.onLine ? <Note warn i="wifioff">No connection now: promo items cannot be recorded until the till is online.</Note> : null}
           <PromoPicker products={snap.products} stockOf={(id) => { const p = byId.get(id); return p ? left(p) : 0; }} rate={rate} lines={promoLn} setLines={setPromoLn} />
         </Modal> : null}
-      {showParked ? <ParkedModal list={parked} onResume={resumeGuarded} onDelete={unpark} onClose={() => setShowParked(false)} /> : null}
+      {showParked ? <ParkedModal list={parked} onResume={resume} onDelete={unpark} onClose={() => setShowParked(false)} /> : null}
       {tickets && tickets0 ? <TicketsModal products={hotSort(snap.products, snap.ranks)} rate={rate} shopName={snap.shop.name} onClose={() => setTickets(false)} /> : null}
       {view ? <Modal title={'Invoice ' + view.no} icon="receipt" onClose={() => setView(null)} foot={<button className="btn" onClick={() => setView(null)}>Close</button>}><div className="rwrap" dangerouslySetInnerHTML={{ __html: receiptHTML(view, snap.settings.company, snap.shop, { copy: 'client', cash: cashStep }) }} /></Modal> : null}
     </>
@@ -719,8 +718,7 @@ function ParkedModal({ list, onResume, onDelete, onClose }: { list: Parked[]; on
 /** The change as given: Francs, or whole dollars plus Francs. */
 const changeText = (inv: Invoice) => (inv.change_usd ? `$${inv.change_usd} + ${fCDF(inv.change_cdf ?? 0)}` : fCDF(inv.change));
 /** With the Till passcode switch on, a till operator types or scans the Till passcode the Admin gave them to take
- *  something off a sale (remove a line, lower a quantity, clear the sale) or for a parked sale (park it, take it back,
- *  delete it); the server checks it
+ *  something off a sale (remove a line, lower a quantity, clear the sale) or to open Parked; the server checks it
  *  and writes what was done in the activity log. It needs the connection. */
 function TillPassModal({ what, onOk, onClose }: { what: string; onOk: () => void; onClose: () => void }) {
   const a = useAction(), [code, setCode] = useState('');
