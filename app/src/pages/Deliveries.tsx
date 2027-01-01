@@ -7,7 +7,7 @@ import { ctnTxt, hotSort, pcValue, stockValue } from '../lib/units';
 import { searchTexts } from '../lib/items';
 import { dt, fCDF, fUSD, ld, sum, toCDF, today } from '../lib/format';
 import { downloadExcel } from '../lib/excel';
-import { deliveryNoteHTML, printHTML, stockCountHTML, stockReportHTML, stockValueHTML, type StockReportRow } from '../lib/print';
+import { costValue, costValueHTML, deliveryNoteHTML, printHTML, stockCountHTML, stockReportHTML, stockValueHTML, type StockReportRow } from '../lib/print';
 import { Dual, Dual2, Empty, Head, Kpi, Modal, Note, useAction, useToast } from '../components/ui';
 import { QtyCell } from './Inventory';
 import { anyQty, clearDraft, hasDraft, loadDraft, saveDraft } from '../lib/draft';
@@ -245,11 +245,14 @@ export function ShopStockAll() {
   const isAdmin = profile!.role === 'admin', costs = useCosts(isAdmin), rate = settings.data?.rate ?? 0;
   const cost = useMemo(() => new Map((costs.data ?? []).map((c) => [c.product_id, Number(c.cost_usd)])), [costs.data]), live = useMemo(() => (products.data ?? []).filter((p) => p.active), [products.data]);
   const qtyAt = (sid: string | null, p: Product) => (sid ? at.get(sid + '|' + p.id) ?? 0 : p.wh_qty);
-  const worth = (sid: string | null) => { const r = live.map((p) => ({ p, qty: qtyAt(sid, p) })); return { v: stockValue(r, rate), cost: sum(r.filter((x) => x.qty > 0), (x) => (cost.get(x.p.id) ?? 0) * x.qty) }; };
+  // at cost: stock on hand less stock sold on order (below 0), each at cost
+  const costOf = (p: Product) => cost.get(p.id) ?? 0;
+  const worth = (sid: string | null) => { const r = live.map((p) => ({ p, qty: qtyAt(sid, p) })); return { v: stockValue(r, rate), cost: costValue(r, costOf).net }; };
   // each outlet's stock value: worked out once per change of the stock, prices or costs, not on every key typed
   const values = useMemo(() => isAdmin ? new Map([null, ...(shops.data ?? []).filter((s) => s.active).map((s) => s.id)].map((id) => [id, worth(id)])) : new Map(), [isAdmin, live, at, cost, rate, shops.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const worthOf = (sid: string | null) => values.get(sid) ?? worth(sid);
   const one = only !== 'all' && isAdmin ? only : null;
+  const [atCost, setAtCost] = useState<{ sid: string | null; name: string } | null>(null);
   // without a central store nothing is sent from it: the Admin adds stock straight into the shops (typed or from Excel)
   const noStore = useNoStore(), [stockIn, setStockIn] = useState(false);
   return (
@@ -263,7 +266,7 @@ export function ShopStockAll() {
         <select className="input" style={{ width: 'auto' }} value={only} onChange={(e) => setOnly(e.target.value)}><option value="all">All outlets</option>{(shops.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
         <span className="chip warn">5 or fewer</span><span className="chip bad">None or sold on order</span></div>
       {isAdmin ? <div className="kpis" id="stockvalue">{[{ id: null, name: 'Central store' }, ...cols].map((o) => { const { v, cost: c } = worthOf(o.id); return (
-        <Kpi key={o.id ?? 'store'} i={o.id ? 'store' : 'warehouse'} l={o.name}><Dual2 b={fUSD(v.usd)} s={`at selling price, ${fCDF(v.cdf)}`} /><div className="code">At cost {fUSD(c)} · {v.lines} items in stock</div></Kpi>); })}</div> : null}
+        <Kpi key={o.id ?? 'store'} i={o.id ? 'store' : 'warehouse'} l={o.name}><Dual2 b={fUSD(v.usd)} s={`at selling price, ${fCDF(v.cdf)}`} /><div className="code"><button type="button" className="linkbtn" id={'atcost-' + (o.id ?? 'store')} title="See the stock at cost item by item" onClick={() => setAtCost({ sid: o.id, name: o.name })}>At cost {c < 0 ? '-' + fUSD(-c) : fUSD(c)}</button> · {v.lines} items in stock</div></Kpi>); })}</div> : null}
       <div className="card p0"><div className="tw">{!list.length ? <Empty i="search" t={products.isLoading ? 'Loading' : 'No items match your search'} /> :
         <table className="t"><thead><tr><th>Item</th><th className="r">Central store</th>{cols.map((s) => <th key={s.id} className="r">{s.name}</th>)}{one ? <th className="r">Value at selling price</th> : null}<th /></tr></thead><tbody>
           {list.slice(0, shown).map((p) => <tr key={p.id}><td><b>{p.name}</b><div className="code">{p.sku} · {p.category}</div></td><td className="r"><QtyCell p={p} q={p.wh_qty} cls={p.wh_qty <= p.reorder ? 'bad' : ''} /></td>
@@ -274,6 +277,8 @@ export function ShopStockAll() {
         </tbody></table>}</div></div>
       {send ? <DeliveryModal d={null} pid={send.pid || undefined} sid={send.sid} onClose={() => setSend(null)} /> : null}
       {stockIn ? <StockInModal sid={only !== 'all' ? only : undefined} onClose={() => setStockIn(false)} /> : null}
+      {atCost ? <CostModal name={atCost.name} rows={live.map((p) => ({ p, qty: qtyAt(atCost.sid, p) })).filter((r) => r.qty !== 0).sort((a, b) => a.p.category.localeCompare(b.p.category) || a.p.name.localeCompare(b.p.name))} costOf={costOf}
+        html={(rows) => costValueHTML(settings.data?.company ?? {}, atCost.name, profile!.name, rows, costOf)} onClose={() => setAtCost(null)} /> : null}
       {report ? <StockReport first={only} cost={cost} onClose={() => setReport(false)} /> : null}
       {count ? <CountSheet onClose={() => setCount(false)} first={only} values={isAdmin} print={(where, sid, zero, values, excel) => {
         const all = live.map((p) => ({ p, qty: qtyAt(sid, p) })).filter((r) => zero || r.qty !== 0).sort((a, b) => a.p.category.localeCompare(b.p.category) || a.p.name.localeCompare(b.p.name));
@@ -281,6 +286,34 @@ export function ShopStockAll() {
         if (excel) downloadExcel(h, values ? 'Stock valuation' : 'Stock count sheet'); else printHTML(h); setCount(false);
       }} /> : null}
     </>
+  );
+}
+
+/** An outlet's stock at cost, item by item: stock on hand in plus, stock sold on order in minus, the total of both;
+ *  downloaded as Excel, or printed or saved as PDF. */
+function CostModal({ name, rows, costOf, html, onClose }: { name: string; rows: { p: Product; qty: number }[]; costOf: (p: Product) => number; html: (rows: { p: Product; qty: number }[]) => string; onClose: () => void }) {
+  const [q, setQ] = useState(''), [shown, setShown] = useState(ROWS), qd = useDeferredValue(q).trim().toLowerCase();
+  const t = useMemo(() => costValue(rows, costOf), [rows, costOf]);
+  const list = useMemo(() => { if (!qd) return rows; const s = searchTexts(rows.map((r) => r.p)); return rows.filter((_, i) => s[i].includes(qd)); }, [rows, qd]);
+  useEffect(() => setShown(ROWS), [qd]);
+  const money = (n: number) => (n < 0 ? '-' + fUSD(-n) : fUSD(n));
+  return (
+    <Modal title={'Stock at cost: ' + name} icon="box" xl onClose={onClose} foot={<><button className="btn" onClick={onClose}>Close</button>
+      <button className="btn" id="costexcel" onClick={() => downloadExcel(html(rows), 'Stock at cost ' + name)}><Icon n="download" /> Excel</button>
+      <button className="btn primary" id="costpdf" onClick={() => printHTML(html(rows))}><Icon n="printer" /> Print or PDF</button></>}>
+      <div className="kpis" id="costsum">
+        <Kpi i="box" l="Stock on hand" tone="ok"><b>{fUSD(t.have)}</b><div className="code">{rows.filter((r) => r.qty > 0).length} items</div></Kpi>
+        <Kpi i="alert" l="Stock sold on order" tone="warn"><b>{money(-t.owed)}</b><div className="code">{rows.filter((r) => r.qty < 0).length} items</div></Kpi>
+        <Kpi i="tag" l="Total at cost"><b>{money(t.net)}</b><div className="code">on hand less sold on order</div></Kpi></div>
+      <div className="toolbar"><div className="search"><Icon n="search" /><input placeholder="Search by name, code or category" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
+      <div className="tw">{!list.length ? <Empty i="search" t={rows.length ? 'No items match your search' : 'No stock here'} /> :
+        <table className="t" id="costtable"><thead><tr><th>Item</th><th className="r">Stock</th><th className="r">Cost per pc</th><th className="r">Value at cost</th></tr></thead><tbody>
+          {list.slice(0, shown).map((r) => <tr key={r.p.id}><td><b>{r.p.name}</b><div className="code">{r.p.sku} · {r.p.category}</div></td>
+            <td className="r"><span className={`chip ${r.qty < 0 ? 'bad' : 'ok'}`}>{r.qty < 0 ? Math.abs(r.qty) + ' sold on order' : r.qty}</span></td>
+            <td className="r">{fUSD(costOf(r.p))}</td><td className="r" style={r.qty < 0 ? { color: 'var(--bad)' } : undefined}><b>{money(costOf(r.p) * r.qty)}</b></td></tr>)}
+          {list.length > shown ? <tr><td colSpan={4}><button className="btn sm" onClick={() => setShown((n) => n + ROWS)}>Show {Math.min(ROWS, list.length - shown)} more</button> <span className="code">{list.length - shown} more items. The download has them all.</span></td></tr> : null}
+        </tbody><tfoot><tr><td colSpan={3} className="r"><b>Total at cost</b></td><td className="r"><b>{money(t.net)}</b></td></tr></tfoot></table>}</div>
+    </Modal>
   );
 }
 

@@ -310,11 +310,27 @@ export function stockCountHTML(c: Company, where: string, by: string, rows: { p:
 
 /** Stock valuation: each item's stock at its selling price per pc (as at the till), the total at selling price and, for the Admin, at cost. */
 export function stockValueHTML(c: Company, where: string, by: string, rows: { p: Product; qty: number }[], rate: number, costOf?: (p: Product) => number) {
-  const v = stockValue(rows, rate), cost = costOf ? sum(rows.filter((r) => r.qty > 0), (r) => costOf(r.p) * r.qty) : null;
+  const v = stockValue(rows, rate), cost = costOf ? costValue(rows, costOf).net : null;
   const body = `<table class="t"><thead><tr><th>#</th><th>Item</th><th>Category</th><th class="r">Stock</th><th class="r">Price per pc</th><th class="r">Value</th></tr></thead><tbody>
   ${rows.map((r, i) => { const pr = toCDF(pcValue(r.p), rate); return `<tr><td>${i + 1}</td><td><b>${esc(r.p.name)}</b><br><small>${esc(r.p.sku)}</small></td><td>${esc(r.p.category)}</td><td class="r">${r.qty} ${esc(r.p.stock_unit)}</td><td class="r">${fCDF(pr)}</td><td class="r"><b>${r.qty > 0 ? fCDF(pr * r.qty) : '-'}</b></td></tr>`; }).join('') || '<tr><td colspan="6">No items</td></tr>'}</tbody></table>
-  <p style="color:#000;margin-top:14px"><b>Total at selling price: ${fCDF(v.cdf)} (${fUSD(v.usd)})</b>, ${v.lines} items, ${v.units} units in stock, at 1 USD = ${fCDF(rate)}.${cost !== null ? ` At cost: ${fUSD(cost)}.` : ''} Stock sold on order counts as none.</p>`;
+  <p style="color:#000;margin-top:14px"><b>Total at selling price: ${fCDF(v.cdf)} (${fUSD(v.usd)})</b>, ${v.lines} items, ${v.units} units in stock, at 1 USD = ${fCDF(rate)}.${cost !== null ? ` At cost: ${fUSD(cost)} (stock on hand less stock sold on order).` : ''} At selling price, stock sold on order counts as none.</p>`;
   return bookHTML(c, 'Stock valuation', where + ', ' + today(), body, by);
+}
+
+/** Stock at cost: stock on hand at cost, less the stock sold on order (below 0) at cost. */
+export function costValue(rows: { p: Product; qty: number }[], costOf: (p: Product) => number) {
+  const have = sum(rows.filter((r) => r.qty > 0), (r) => costOf(r.p) * r.qty), owed = sum(rows.filter((r) => r.qty < 0), (r) => costOf(r.p) * -r.qty);
+  return { have, owed, net: have - owed };
+}
+/** Stock at cost, item by item: stock on hand in plus, stock sold on order in minus, and the total of both. */
+export function costValueHTML(c: Company, where: string, by: string, rows: { p: Product; qty: number }[], costOf: (p: Product) => number) {
+  const t = costValue(rows, costOf), minus = (n: number) => (n < 0 ? '-' + fUSD(-n) : fUSD(n));
+  const body = `<table class="t"><thead><tr><th>#</th><th>Item</th><th>Category</th><th class="r">Stock</th><th class="r">Cost per pc USD</th><th class="r">Value at cost USD</th></tr></thead><tbody>
+  ${rows.map((r, i) => `<tr><td>${i + 1}</td><td><b>${esc(r.p.name)}</b><br><small>${esc(r.p.sku)}</small></td><td>${esc(r.p.category)}</td><td class="r">${r.qty} ${esc(r.p.stock_unit)}${r.qty < 0 ? ' (sold on order)' : ''}</td><td class="r">${fUSD(costOf(r.p))}</td><td class="r"><b>${minus(costOf(r.p) * r.qty)}</b></td></tr>`).join('') || '<tr><td colspan="6">No items</td></tr>'}</tbody>
+  <tfoot><tr><td colspan="5" class="r">Stock on hand (${rows.filter((r) => r.qty > 0).length} items)</td><td class="r">${fUSD(t.have)}</td></tr>
+  <tr><td colspan="5" class="r">Stock sold on order (${rows.filter((r) => r.qty < 0).length} items)</td><td class="r">${minus(-t.owed)}</td></tr>
+  <tr><td colspan="5" class="r"><b>Total at cost</b></td><td class="r"><b>${minus(t.net)}</b></td></tr></tfoot></table>`;
+  return bookHTML(c, 'Stock at cost', where + ', ' + today(), body, by);
 }
 
 /** A plain A4 document with the company heading, used by the book keeping reports. */
